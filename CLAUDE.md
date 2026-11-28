@@ -1606,6 +1606,29 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
   _headers no-cache) = client pills + action chips + days filter + a table (when · client
   · action · site · type · IP). HTML/network-first (no `?v=`/SW bump). **Single-cert download beacon DONE (27 Nov 2026 — see
   above).** **TODO/next:** optional email alert (config `client:activity:notify:<tid>`).
+- **Compliance SCHEDULES — "what's due between these dates" (28 Nov 2026, Jamie):**
+  a **📅 Schedules** card on **compliance.html** → **compliance-schedule.html**, a
+  cross-scheme planning report. Pick a **chart** (Co-op / Fareham / Chapplins /
+  Projects / **All charts**), tick which **certificate types** (per-scheme list, a
+  union under All), set a **from/to** date range (quick chips: This month · Next 30
+  days · Next 3 months · Next 6 months · This year; + an **Include anything already
+  overdue** box that extends `from` to 1970) → a month-grouped, due-date-sorted
+  table (Due · In Ndays · [Chart, when All] · Store · Site · Postcode · Certificate
+  +📄-on-file), overdue rows red / ≤30-day amber, each store links to
+  site-folder.html. ⬇ Excel (ml-xlsx.js) · ⬇ CSV · 🖨 Print. **FRONT-END ONLY, no
+  worker change** — reads **GET /compliance/stores?scheme=** per accessible scheme
+  (cached), builds the schedule in the browser from each store's `due:{type:date}` +
+  `files`; archived (`active===0`) stores skipped; `ev` also reads the legacy
+  `forecourt` due/doc. **Portal staff only:** the page offers only schemes the user
+  has at **view+** (reuses compliance.html's `level(scheme)`), the card shows only
+  when ≥1 chart is accessible, and a **client login is bounced** (isClient →
+  /main.html; the portal-config client wall already blocks the page anyway — it's
+  not in a client's allow-list). authFetch adds the Bearer token; portal-config's
+  bridge adds X-Device-Id to the direct MOSTLANE_API call. `_headers` no-cache;
+  network-first HTML (no `?v=`/SW bump). NOT a sidebar item (would need a
+  portal-config `?v=` sweep) — reached from the compliance landing page. Smoke-tested
+  headless (scratchpad cschedule-smoke.cjs: type+date filtering, overdue toggle,
+  cross-scheme All + Chart column, archived skipped, Excel export).
 - `compliance.js` — **Multi-scheme compliance charts** (Southern Co-op + Fareham
   Borough Council), scheme-aware. Every /compliance/* route takes `?scheme=`
   (default `coop`; `fareham` = fareham.html). `compliance_stores`/`compliance_files`

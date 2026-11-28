@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <script src="/portal-config.js?v=52"></script>
+  <link rel="stylesheet" href="/portal.css?v=1">
+  <script src="auth.js"></script>
+  <script src="/ml-xlsx.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Compliance Schedules — Mostlane Portal</title>
+  <style>
+    *{box-sizing:border-box;}
+    html{background:#eef1f4;}
+    body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:transparent;color:#16202e;}
+    header.page{background:linear-gradient(180deg,#1A4F8F,#003468);color:#fff;padding:14px 18px;display:flex;align-items:center;gap:12px;}
+    header.page h1{font-size:18px;margin:0;flex:1;color:#fff;}
+    .wrap{max-width:620px;margin:16px auto;padding:0 16px;}
+    @media(min-width:900px){ .wrap{max-width:1040px;} }
+    .panel{background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 2px 10px rgba(6,24,54,.06);padding:14px 16px;margin-bottom:14px;}
+    .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#64748b;margin:0 0 9px;font-weight:700;}
+    .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+    .chip{border:1px solid #cbd5e1;background:#f8fafc;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:600;cursor:pointer;color:#16202e;user-select:none;}
+    .chip:hover{background:#eef4ff;}
+    .chip.on{background:#003468;border-color:#003468;color:#fff;}
+    .tpill{display:inline-flex;align-items:center;gap:7px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;padding:7px 11px;font-size:14px;cursor:pointer;user-select:none;}
+    .tpill input{width:16px;height:16px;margin:0;}
+    .tpill.on{background:#eef4ff;border-color:#86b2f0;}
+    .dates{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;}
+    .field{display:flex;flex-direction:column;gap:4px;}
+    .field label{font-size:12px;color:#64748b;font-weight:600;}
+    .field input[type=date]{border:1px solid #cbd5e1;border-radius:9px;padding:8px 10px;font:inherit;background:#fff;color:#16202e;}
+    .ov{display:inline-flex;align-items:center;gap:7px;font-size:14px;cursor:pointer;user-select:none;}
+    .ov input{width:16px;height:16px;}
+    .link{background:none;border:0;color:#1A4F8F;font:inherit;font-weight:600;cursor:pointer;padding:0;text-decoration:underline;}
+    .sumbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:0 2px 10px;}
+    .sumbar .big{font-size:15px;font-weight:700;}
+    .sumbar .muted{color:#64748b;font-size:13px;}
+    .exp{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;}
+    .btn{border:1px solid #cbd5e1;background:#fff;border-radius:9px;padding:8px 13px;font:inherit;font-weight:600;cursor:pointer;color:#16202e;}
+    .btn:hover{background:#f1f5f9;}
+    .btn.pri{background:#003468;border-color:#003468;color:#fff;}
+    .btn:disabled{opacity:.5;cursor:default;}
+    .tblwrap{overflow-x:auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 2px 10px rgba(6,24,54,.06);}
+    table{border-collapse:collapse;width:100%;font-size:14px;}
+    thead th{background:#003468;color:#fff;text-align:left;padding:9px 11px;position:sticky;top:0;font-weight:600;white-space:nowrap;font-size:12.5px;}
+    tbody td{padding:8px 11px;border-top:1px solid #eef1f4;vertical-align:middle;}
+    tbody tr.zeb td{background:#f7fafc;}
+    tbody tr.ov td{background:#fef2f2;}
+    tbody tr.ov.zeb td{background:#fde9e9;}
+    tbody tr.soon td{background:#fff8ec;}
+    tbody tr.soon.zeb td{background:#fdf1dc;}
+    tbody tr:hover>td{background:#eef4ff;}
+    td.code{font-weight:700;white-space:nowrap;}
+    td.due{white-space:nowrap;}
+    .days{font-weight:700;white-space:nowrap;}
+    .days.od{color:#b91c1c;}
+    .days.sn{color:#b45309;}
+    .days.ok{color:#15803d;}
+    .mhead td{background:#e8eef6;font-weight:700;color:#003468;font-size:13px;padding:7px 11px;border-top:2px solid #cfe0f3;}
+    .sch{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 7px;background:#eef2f7;color:#334155;white-space:nowrap;}
+    .doc{color:#15803d;font-weight:700;}
+    .nodoc{color:#b45309;}
+    a.store{color:#16202e;text-decoration:none;}
+    a.store:hover{text-decoration:underline;}
+    .empty{padding:30px 16px;text-align:center;color:#64748b;}
+    .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:10px 12px;margin-bottom:12px;}
+    .note{color:#64748b;font-size:12.5px;margin:2px 2px 0;}
+    @media print{
+      .noprint{display:none!important;}
+      header.page{background:#003468!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+      .tblwrap{border:0;box-shadow:none;}
+      thead th{position:static;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+      .wrap{max-width:none;}
+    }
+  </style>
+</head>
+<body>
+  <header class="page">
+    <a class="ml-back" href="compliance.html" title="Back" style="text-decoration:none;">‹ Back</a>
+    <h1>📅 Compliance schedules</h1>
+  </header>
+
+  <div class="wrap">
+    <div id="errBox"></div>
+
+    <div class="panel noprint">
+      <h2>Chart</h2>
+      <div class="row" id="schemeChips"></div>
+    </div>
+
+    <div class="panel noprint">
+      <h2>Certificate types</h2>
+      <div class="row" id="typePills" style="margin-bottom:8px;"></div>
+      <div class="row">
+        <button class="link" id="allTypes" type="button">Select all</button>
+        <span style="color:#cbd5e1;">·</span>
+        <button class="link" id="noTypes" type="button">Clear</button>
+      </div>
+    </div>
+
+    <div class="panel noprint">
+      <h2>Due between</h2>
+      <div class="dates" style="margin-bottom:10px;">
+        <div class="field"><label for="fromD">From</label><input type="date" id="fromD"></div>
+        <div class="field"><label for="toD">To</label><input type="date" id="toD"></div>
+        <label class="ov"><input type="checkbox" id="incOverdue"> Include anything already overdue</label>
+      </div>
+      <div class="row" id="rangeChips"></div>
+    </div>
+
+    <div class="sumbar">
+      <span class="big" id="sumCount">—</span>
+      <span class="muted" id="sumSub"></span>
+      <span class="exp noprint">
+        <button class="btn" id="btnXlsx" type="button" disabled>⬇ Excel</button>
+        <button class="btn" id="btnCsv" type="button" disabled>⬇ CSV</button>
+        <button class="btn" id="btnPrint" type="button" disabled>🖨 Print</button>
+      </span>
+    </div>
+
+    <div class="tblwrap" id="tblWrap"><div class="empty" id="emptyBox">Loading…</div></div>
+    <p class="note noprint" id="asOf"></p>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  /* ── scheme + type catalogue (mirrors the worker SCHEME_DEFAULTS / TYPE_LABELS) ── */
+  var SCHEMES = {
+    coop:      { label:"Southern Co-op", types:["fiveYear","pat","em","pv","ev","pump"] },
+    fareham:   { label:"Fareham Borough Council", types:["fiveYear","emMonthly","emYearly","pat","pv"] },
+    chapplins: { label:"Chapplins", types:["fiveYear","gas","epc","alarms","fire","legionella"] },
+    projects:  { label:"Projects", types:["elec","gas","bldg"] }
+  };
+  var TYPE_LABEL = { fiveYear:"5 Year (EICR)", pat:"PAT", em:"Emergency Lighting", emMonthly:"EM Monthly",
+    emYearly:"EM Yearly", pv:"PV", ev:"EV / Forecourt", pump:"Pump", elec:"Electrical Certificate",
+    bldg:"Building Control", gas:"Gas Safety", epc:"EPC", alarms:"Smoke/CO Alarms",
+    fire:"Fire / Emergency Lighting", legionella:"Legionella" };
+  var TYPE_ORDER = ["fiveYear","elec","emMonthly","em","emYearly","pat","pv","ev","gas","epc","alarms","fire","legionella","pump","bldg"];
+  function orderTypes(arr){ var o=arr.slice(); o.sort(function(a,b){ return TYPE_ORDER.indexOf(a)-TYPE_ORDER.indexOf(b); }); return o; }
+
+  /* ── permissions: which schemes this portal user may see (view+) ── */
+  function perms(){ try{ return JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}"); }catch(e){ return {}; } }
+  function isClient(){ var p=perms(); var st=String(p.StaffType||localStorage.getItem("mostlaneStaffType")||"").toLowerCase();
+    return st==="client" || !!(localStorage.getItem("mostlaneClientRole")||sessionStorage.getItem("mostlaneClientRole")); }
+  function isField(){ var p=perms(); if(p.FullAccess==="Yes") return false;
+    var st=String(p.StaffType||localStorage.getItem("mostlaneStaffType")||sessionStorage.getItem("mostlaneStaffType")||"").toLowerCase();
+    return st==="field" || (st!=="office" && (p.SLA==="Yes"||p.StoryMode==="Yes")); }
+  function level(scheme){ var p=perms(); if(p.FullAccess==="Yes") return "edit";
+    try{ var raw=sessionStorage.getItem("mostlaneComplianceAccess")||localStorage.getItem("mostlaneComplianceAccess");
+      if(raw){ var m=JSON.parse(raw)||{}; if(m && m[scheme]!=null) return m[scheme]||"none"; } }catch(e){}
+    if(p.Compliance==="Yes") return isField()?"view":"edit"; return "none"; }
+
+  // Portal-only — a client login must never reach a cross-scheme schedule.
+  if(isClient()){ location.replace("/main.html"); return; }
+
+  var ACCESS = ["coop","fareham","chapplins","projects"].filter(function(s){ return level(s)!=="none"; });
+  if(!ACCESS.length){
+    document.getElementById("tblWrap").innerHTML='<div class="empty">You don\'t have access to any compliance charts yet. Ask an administrator.</div>';
+    document.querySelectorAll(".panel").forEach(function(p){ p.style.display="none"; });
+    return;
+  }
+
+  /* ── state ── */
+  var scope = ACCESS.indexOf("coop")>=0 ? "coop" : ACCESS[0];   // Co-op is the main chart
+  var selTypes = new Set();
+  var DATA = {};          // scheme -> stores[] (cached)
+  var lastRows = [];      // current result set (for export)
+  var loadedAt = null;
+
+  function mlToken(){ try{ return localStorage.getItem("mostlaneToken")||""; }catch(e){ return ""; } }
+  function authFetch(path){ var h={}; var t=mlToken(); if(t) h.Authorization="Bearer "+t;
+    // portal-config's fetch bridge adds X-Device-Id to direct MOSTLANE_API calls.
+    return Promise.race([
+      fetch((window.MOSTLANE_API||"")+path, { headers:h }),
+      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error("timeout")); }, 20000); })
+    ]);
+  }
+  async function loadScheme(s){
+    if(DATA[s]) return DATA[s];
+    var r = await authFetch("/compliance/stores?scheme="+encodeURIComponent(s));
+    if(!r.ok) throw new Error(SCHEMES[s].label+": "+r.status);
+    var j = await r.json();
+    DATA[s] = (j && j.stores) ? j.stores : [];
+    return DATA[s];
+  }
+
+  /* ── date helpers ── */
+  function parseDue(v){
+    if(!v) return null;
+    var s=String(v).replace(/[^0-9/\-]/g,"").trim();   // strip stray 📄 etc.
+    if(!s) return null;
+    var m;
+    if((m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return new Date(+m[1], +m[2]-1, +m[3]);
+    if((m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/))){ var y=+m[3]; if(y<100) y+=2000; return new Date(y, +m[2]-1, +m[1]); }
+    var t=Date.parse(s); return isNaN(t)?null:new Date(new Date(t).getFullYear(), new Date(t).getMonth(), new Date(t).getDate());
+  }
+  function midnight(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function today(){ return midnight(new Date()); }
+  function ymd(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+  function fmtDue(d){ return d.toLocaleDateString("en-GB",{day:"2-digit",month:"short",year:"numeric"}); }
+  function monthKey(d){ return d.toLocaleDateString("en-GB",{month:"long",year:"numeric"}); }
+  function daysBetween(a,b){ return Math.round((b-a)/86400000); }
+
+  /* ── build the scheme chips ── */
+  function buildSchemeChips(){
+    var el=document.getElementById("schemeChips"); el.innerHTML="";
+    var opts=ACCESS.slice();
+    ACCESS.forEach(function(s){
+      var c=document.createElement("span"); c.className="chip"+(scope===s?" on":""); c.textContent=SCHEMES[s].label;
+      c.onclick=function(){ scope=s; resetTypes(); buildSchemeChips(); buildTypePills(); run(); };
+      el.appendChild(c);
+    });
+    if(ACCESS.length>1){
+      var all=document.createElement("span"); all.className="chip"+(scope==="all"?" on":""); all.textContent="All charts";
+      all.onclick=function(){ scope="all"; resetTypes(); buildSchemeChips(); buildTypePills(); run(); };
+      el.appendChild(all);
+    }
+  }
+  function typesForScope(){
+    if(scope==="all"){ var seen={}, out=[]; ACCESS.forEach(function(s){ SCHEMES[s].types.forEach(function(t){ if(!seen[t]){ seen[t]=1; out.push(t); } }); }); return orderTypes(out); }
+    return orderTypes(SCHEMES[scope].types);
+  }
+  function resetTypes(){ selTypes=new Set(typesForScope()); }   // default: all ticked
+  function buildTypePills(){
+    var el=document.getElementById("typePills"); el.innerHTML="";
+    typesForScope().forEach(function(t){
+      var lab=document.createElement("label"); lab.className="tpill"+(selTypes.has(t)?" on":"");
+      var cb=document.createElement("input"); cb.type="checkbox"; cb.checked=selTypes.has(t);
+      cb.onchange=function(){ if(cb.checked) selTypes.add(t); else selTypes.delete(t); lab.classList.toggle("on",cb.checked); run(); };
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(" "+(TYPE_LABEL[t]||t)));
+      el.appendChild(lab);
+    });
+  }
+
+  /* ── date range chips ── */
+  function setRange(from,to){ document.getElementById("fromD").value=ymd(from); document.getElementById("toD").value=ymd(to); run(); }
+  function buildRangeChips(){
+    var el=document.getElementById("rangeChips"); el.innerHTML="";
+    var now=today();
+    var mk=[
+      ["This month", function(){ return [new Date(now.getFullYear(),now.getMonth(),1), new Date(now.getFullYear(),now.getMonth()+1,0)]; }],
+      ["Next 30 days", function(){ return [now, new Date(now.getFullYear(),now.getMonth(),now.getDate()+30)]; }],
+      ["Next 3 months", function(){ return [now, new Date(now.getFullYear(),now.getMonth()+3,now.getDate())]; }],
+      ["Next 6 months", function(){ return [now, new Date(now.getFullYear(),now.getMonth()+6,now.getDate())]; }],
+      ["This year", function(){ return [new Date(now.getFullYear(),0,1), new Date(now.getFullYear(),11,31)]; }]
+    ];
+    mk.forEach(function(p){
+      var c=document.createElement("span"); c.className="chip"; c.textContent=p[0];
+      c.onclick=function(){ var r=p[1](); document.getElementById("incOverdue").checked=false; setRange(r[0],r[1]); };
+      el.appendChild(c);
+    });
+  }
+
+  /* ── scan the loaded stores for due certs in range ── */
+  function dueFor(store,type){
+    var d=parseDue(store.due && store.due[type]);
+    if(!d && type==="ev") d=parseDue(store.due && store.due.forecourt);   // legacy forecourt key
+    return d;
+  }
+  function hasDoc(store,type){
+    var f=store.files||{};
+    return !!(f[type] || (type==="ev" && f.forecourt));
+  }
+  function scan(fromD,toD){
+    var schemes = scope==="all" ? ACCESS : [scope];
+    var rows=[];
+    schemes.forEach(function(s){
+      (DATA[s]||[]).forEach(function(st){
+        if(st.active===0) return;                        // skip archived / closed sites
+        SCHEMES[s].types.forEach(function(t){
+          if(!selTypes.has(t)) return;
+          var d=dueFor(st,t); if(!d) return;
+          if(d<fromD || d>toD) return;
+          rows.push({ scheme:s, schemeLabel:SCHEMES[s].label, code:String(st.code||""),
+            site:String(st.siteNumber||st.code||""), name:st.name||"", postcode:st.postcode||"",
+            type:t, typeLabel:TYPE_LABEL[t]||t, due:d, doc:hasDoc(st,t) });
+        });
+      });
+    });
+    rows.sort(function(a,b){ return a.due-b.due || a.schemeLabel.localeCompare(b.schemeLabel) || a.name.localeCompare(b.name); });
+    return rows;
+  }
+
+  /* ── render ── */
+  function render(rows){
+    lastRows=rows;
+    var now=today();
+    var allScope = scope==="all";
+    var cols = allScope ? 7 : 6;
+    var over = rows.filter(function(r){ return r.due<now; }).length;
+    var sites = {}; rows.forEach(function(r){ sites[r.scheme+"|"+r.code]=1; });
+    document.getElementById("sumCount").textContent = rows.length + (rows.length===1?" certificate due":" certificates due");
+    document.getElementById("sumSub").textContent = rows.length ? ("· "+over+" overdue · across "+Object.keys(sites).length+" sites") : "";
+    ["btnXlsx","btnCsv","btnPrint"].forEach(function(id){ document.getElementById(id).disabled = !rows.length; });
+
+    if(!rows.length){ document.getElementById("tblWrap").innerHTML='<div class="empty">Nothing due for the selected types in this date range.</div>'; return; }
+
+    var h='<table><thead><tr><th>Due</th><th>In</th>'+(allScope?'<th>Chart</th>':'')+
+      '<th>Store</th><th>Site</th><th>Postcode</th><th>Certificate</th></tr></thead><tbody>';
+    var curMonth=null, zeb=false;
+    rows.forEach(function(r){
+      var mk=monthKey(r.due);
+      if(mk!==curMonth){ curMonth=mk; zeb=false; h+='<tr class="mhead"><td colspan="'+(cols+1)+'">'+esc(mk)+'</td></tr>'; }
+      var dn=daysBetween(now,r.due);
+      var cls = dn<0 ? "ov" : (dn<=30 ? "soon" : "");
+      var dcls = dn<0 ? "od" : (dn<=30 ? "sn" : "ok");
+      var inTxt = dn<0 ? ("overdue "+(-dn)+"d") : (dn===0 ? "today" : (dn+"d"));
+      h+='<tr class="'+cls+(zeb?" zeb":"")+'">'+
+        '<td class="due">'+esc(fmtDue(r.due))+'</td>'+
+        '<td><span class="days '+dcls+'">'+esc(inTxt)+'</span></td>'+
+        (allScope?'<td><span class="sch">'+esc(r.schemeLabel)+'</span></td>':'')+
+        '<td class="code">'+esc(r.code)+'</td>'+
+        '<td><a class="store" href="site-folder.html?site='+encodeURIComponent(r.site)+'">'+esc(r.name||"—")+'</a></td>'+
+        '<td>'+esc(r.postcode||"")+'</td>'+
+        '<td>'+esc(r.typeLabel)+(r.doc?' <span class="doc" title="A certificate is on file">📄</span>':' <span class="nodoc" title="No certificate on file">—</span>')+'</td>'+
+        '</tr>';
+      zeb=!zeb;
+    });
+    h+='</tbody></table>';
+    document.getElementById("tblWrap").innerHTML=h;
+  }
+
+  function err(msg){ document.getElementById("errBox").innerHTML = msg ? '<div class="err">'+esc(msg)+'</div>' : ""; }
+
+  var runToken=0;
+  async function run(){
+    err("");
+    var fromV=document.getElementById("fromD").value, toV=document.getElementById("toD").value;
+    var fromD=parseDue(fromV)||today(), toD=parseDue(toV)||new Date(2999,0,1);
+    if(document.getElementById("incOverdue").checked) fromD=new Date(1970,0,1);
+    if(toD<fromD){ var t=fromD; fromD=toD; toD=t; }
+    var schemes = scope==="all" ? ACCESS : [scope];
+    var my=++runToken;
+    document.getElementById("emptyBox") && (document.getElementById("tblWrap").innerHTML='<div class="empty">Loading…</div>');
+    try{
+      await Promise.all(schemes.map(loadScheme));
+      if(my!==runToken) return;                 // a newer run superseded this one
+      loadedAt=new Date();
+      document.getElementById("asOf").textContent="Due dates as of "+loadedAt.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})+". Only portal staff can see this schedule.";
+      render(scan(fromD,toD));
+    }catch(e){
+      if(my!==runToken) return;
+      err("Couldn't load the compliance charts — "+(e&&e.message||e)+". Check your connection and try again.");
+      document.getElementById("tblWrap").innerHTML='<div class="empty">Couldn\'t load. <button class="link" onclick="location.reload()">Try again</button></div>';
+    }
+  }
+
+  /* ── exports ── */
+  function rangeLabel(){ var f=document.getElementById("fromD").value, t=document.getElementById("toD").value; return (f||"")+"_to_"+(t||""); }
+  function exportRows(){
+    // header + one row per due cert; codes kept as text so leading zeros survive
+    var head=["Due date","Days (−overdue)","Chart","Store code","Site","Postcode","Certificate","On file"];
+    var body=lastRows.map(function(r){
+      return [ fmtDue(r.due), daysBetween(today(),r.due), r.schemeLabel, {v:r.code,text:true}, r.name, r.postcode, r.typeLabel, r.doc?"Yes":"No" ];
+    });
+    return { head:head, body:body };
+  }
+  document.getElementById("btnXlsx").onclick=function(){
+    if(!lastRows.length||!window.MLXlsx) return;
+    var e=exportRows();
+    var rows=[ e.head.map(function(h){ return {v:h,bold:true}; }) ].concat(e.body);
+    MLXlsx.download("compliance-schedule_"+rangeLabel()+".xlsx", [{ name:"Due", rows:rows }]);
+  };
+  document.getElementById("btnCsv").onclick=function(){
+    if(!lastRows.length) return;
+    var e=exportRows();
+    function cell(v){ v=(v&&typeof v==="object")?v.v:v; v=String(v==null?"":v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
+    var csv=[e.head].concat(e.body).map(function(r){ return r.map(cell).join(","); }).join("\r\n");
+    var blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"});
+    var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="compliance-schedule_"+rangeLabel()+".csv";
+    document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },4000);
+  };
+  document.getElementById("btnPrint").onclick=function(){ window.print(); };
+
+  /* ── wire up ── */
+  document.getElementById("allTypes").onclick=function(){ selTypes=new Set(typesForScope()); buildTypePills(); run(); };
+  document.getElementById("noTypes").onclick=function(){ selTypes=new Set(); buildTypePills(); run(); };
+  document.getElementById("fromD").onchange=run;
+  document.getElementById("toD").onchange=run;
+  document.getElementById("incOverdue").onchange=run;
+
+  // defaults: Co-op (or first accessible), all types, today → +3 months
+  resetTypes();
+  buildSchemeChips(); buildTypePills(); buildRangeChips();
+  (function(){ var now=today(); document.getElementById("fromD").value=ymd(now); document.getElementById("toD").value=ymd(new Date(now.getFullYear(),now.getMonth()+3,now.getDate())); })();
+  run();
+})();
+</script>
+</body>
+</html>
