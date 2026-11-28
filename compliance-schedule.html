@@ -60,6 +60,10 @@
     .sch{display:inline-block;font-size:11px;font-weight:700;border-radius:6px;padding:1px 7px;background:#eef2f7;color:#334155;white-space:nowrap;}
     .doc{color:#15803d;font-weight:700;}
     .nodoc{color:#b45309;}
+    td.cost{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600;}
+    td.cost.nil{color:#94a3b8;font-weight:400;}
+    tr.totrow td{background:#eef4ff!important;font-weight:700;color:#003468;border-top:2px solid #cfe0f3;}
+    tr.totrow td.tot-lbl{text-align:right;}
     a.store{color:#16202e;text-decoration:none;}
     a.store:hover{text-decoration:underline;}
     .empty{padding:30px 16px;text-align:center;color:#64748b;}
@@ -141,6 +145,14 @@
   var TYPE_ORDER = ["fiveYear","elec","emMonthly","em","emYearly","pat","pv","ev","gas","epc","alarms","fire","legionella","pump","bldg"];
   function orderTypes(arr){ var o=arr.slice(); o.sort(function(a,b){ return TYPE_ORDER.indexOf(a)-TYPE_ORDER.indexOf(b); }); return o; }
 
+  /* ── per-certificate cost, ex-VAT (shown to Full-Access users only).
+        Pump is monthly, EICR 5-yearly, everything else yearly — but each row is
+        one due event, so the figure shown is the cost of that one certificate. ── */
+  var COST = { fiveYear:960, em:161, emMonthly:161, emYearly:161, pat:70, pv:495, ev:310, forecourt:310, pump:120 };
+  function costFor(t){ return COST[t]!=null ? COST[t] : null; }
+  function totalCost(rows){ return rows.reduce(function(a,r){ var c=costFor(r.type); return a+(c||0); },0); }
+  function fmtMoney(n){ return "£"+Number(n).toLocaleString("en-GB"); }
+
   /* ── permissions: which schemes this portal user may see (view+) ── */
   function perms(){ try{ return JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}"); }catch(e){ return {}; } }
   function isClient(){ var p=perms(); var st=String(p.StaffType||localStorage.getItem("mostlaneStaffType")||"").toLowerCase();
@@ -152,6 +164,7 @@
     try{ var raw=sessionStorage.getItem("mostlaneComplianceAccess")||localStorage.getItem("mostlaneComplianceAccess");
       if(raw){ var m=JSON.parse(raw)||{}; if(m && m[scheme]!=null) return m[scheme]||"none"; } }catch(e){}
     if(p.Compliance==="Yes") return isField()?"view":"edit"; return "none"; }
+  function isFull(){ return perms().FullAccess==="Yes"; }   // "All Access" — only these users see costs
 
   // Portal-only — a client login must never reach a cross-scheme schedule.
   if(isClient()){ location.replace("/main.html"); return; }
@@ -288,26 +301,32 @@
   function render(rows){
     lastRows=rows;
     var now=today();
+    var full = isFull();
     var allScope = scope==="all";
-    var cols = allScope ? 7 : 6;
+    var cols = (allScope ? 7 : 6) + (full ? 1 : 0);
     var over = rows.filter(function(r){ return r.due<now; }).length;
     var sites = {}; rows.forEach(function(r){ sites[r.scheme+"|"+r.code]=1; });
+    var totCost = full ? totalCost(rows) : 0;
     document.getElementById("sumCount").textContent = rows.length + (rows.length===1?" certificate due":" certificates due");
-    document.getElementById("sumSub").textContent = rows.length ? ("· "+over+" overdue · across "+Object.keys(sites).length+" sites") : "";
+    var sub = rows.length ? ("· "+over+" overdue · across "+Object.keys(sites).length+" sites") : "";
+    if(full && rows.length) sub += " · "+fmtMoney(totCost)+" total";
+    document.getElementById("sumSub").textContent = sub;
     ["btnXlsx","btnCsv","btnPrint"].forEach(function(id){ document.getElementById(id).disabled = !rows.length; });
 
     if(!rows.length){ document.getElementById("tblWrap").innerHTML='<div class="empty">Nothing due for the selected types in this date range.</div>'; return; }
 
     var h='<table><thead><tr><th>Due</th><th>In</th>'+(allScope?'<th>Chart</th>':'')+
-      '<th>Store</th><th>Site</th><th>Postcode</th><th>Certificate</th></tr></thead><tbody>';
+      '<th>Store</th><th>Site</th><th>Postcode</th><th>Certificate</th>'+(full?'<th style="text-align:right;">Cost</th>':'')+'</tr></thead><tbody>';
     var curMonth=null, zeb=false;
     rows.forEach(function(r){
       var mk=monthKey(r.due);
-      if(mk!==curMonth){ curMonth=mk; zeb=false; h+='<tr class="mhead"><td colspan="'+(cols+1)+'">'+esc(mk)+'</td></tr>'; }
+      if(mk!==curMonth){ curMonth=mk; zeb=false; h+='<tr class="mhead"><td colspan="'+cols+'">'+esc(mk)+'</td></tr>'; }
       var dn=daysBetween(now,r.due);
       var cls = dn<0 ? "ov" : (dn<=30 ? "soon" : "");
       var dcls = dn<0 ? "od" : (dn<=30 ? "sn" : "ok");
       var inTxt = dn<0 ? ("overdue "+(-dn)+"d") : (dn===0 ? "today" : (dn+"d"));
+      var cst="";
+      if(full){ var c=costFor(r.type); cst = c!=null ? '<td class="cost">'+esc(fmtMoney(c))+'</td>' : '<td class="cost nil" title="No standard price set for this certificate">—</td>'; }
       h+='<tr class="'+cls+(zeb?" zeb":"")+'">'+
         '<td class="due">'+esc(fmtDue(r.due))+'</td>'+
         '<td><span class="days '+dcls+'">'+esc(inTxt)+'</span></td>'+
@@ -316,9 +335,11 @@
         '<td><a class="store" href="site-folder.html?site='+encodeURIComponent(r.site)+'">'+esc(r.name||"—")+'</a></td>'+
         '<td>'+esc(r.postcode||"")+'</td>'+
         '<td>'+esc(r.typeLabel)+(r.doc?' <span class="doc" title="A certificate is on file">📄</span>':' <span class="nodoc" title="No certificate on file">—</span>')+'</td>'+
+        cst+
         '</tr>';
       zeb=!zeb;
     });
+    if(full && rows.length){ h+='<tr class="totrow"><td class="tot-lbl" colspan="'+(cols-1)+'">Total of priced certificates</td><td class="cost">'+esc(fmtMoney(totCost))+'</td></tr>'; }
     h+='</tbody></table>';
     document.getElementById("tblWrap").innerHTML=h;
   }
@@ -352,23 +373,34 @@
   function rangeLabel(){ var f=document.getElementById("fromD").value, t=document.getElementById("toD").value; return (f||"")+"_to_"+(t||""); }
   function exportRows(){
     // header + one row per due cert; codes kept as text so leading zeros survive
-    var head=["Due date","Days (−overdue)","Chart","Store code","Site","Postcode","Certificate","On file"];
+    var full=isFull();
+    var head=["Due date","Days (−overdue)","Chart","Store code","Site","Postcode","Certificate","On file"].concat(full?["Cost (£)"]:[]);
     var body=lastRows.map(function(r){
-      return [ fmtDue(r.due), daysBetween(today(),r.due), r.schemeLabel, {v:r.code,text:true}, r.name, r.postcode, r.typeLabel, r.doc?"Yes":"No" ];
+      var base=[ fmtDue(r.due), daysBetween(today(),r.due), r.schemeLabel, {v:r.code,text:true}, r.name, r.postcode, r.typeLabel, r.doc?"Yes":"No" ];
+      if(full){ var c=costFor(r.type); base.push(c!=null?{v:c,money:true}:""); }
+      return base;
     });
-    return { head:head, body:body };
+    return { head:head, body:body, full:full };
   }
   document.getElementById("btnXlsx").onclick=function(){
     if(!lastRows.length||!window.MLXlsx) return;
     var e=exportRows();
     var rows=[ e.head.map(function(h){ return {v:h,bold:true}; }) ].concat(e.body);
+    if(e.full){
+      var tr=new Array(e.head.length).fill("");
+      tr[0]={v:"Total",bold:true};
+      tr[e.head.length-1]={v:totalCost(lastRows),money:true,bold:true};
+      rows.push(tr);
+    }
     MLXlsx.download("compliance-schedule_"+rangeLabel()+".xlsx", [{ name:"Due", rows:rows }]);
   };
   document.getElementById("btnCsv").onclick=function(){
     if(!lastRows.length) return;
     var e=exportRows();
     function cell(v){ v=(v&&typeof v==="object")?v.v:v; v=String(v==null?"":v); return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; }
-    var csv=[e.head].concat(e.body).map(function(r){ return r.map(cell).join(","); }).join("\r\n");
+    var lines=[e.head].concat(e.body);
+    if(e.full){ var tr=new Array(e.head.length).fill(""); tr[0]="Total"; tr[e.head.length-1]=totalCost(lastRows); lines.push(tr); }
+    var csv=lines.map(function(r){ return r.map(cell).join(","); }).join("\r\n");
     var blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"});
     var a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="compliance-schedule_"+rangeLabel()+".csv";
     document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },4000);

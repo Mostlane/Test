@@ -1626,9 +1626,21 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
   not in a client's allow-list). authFetch adds the Bearer token; portal-config's
   bridge adds X-Device-Id to the direct MOSTLANE_API call. `_headers` no-cache;
   network-first HTML (no `?v=`/SW bump). NOT a sidebar item (would need a
-  portal-config `?v=` sweep) — reached from the compliance landing page. Smoke-tested
-  headless (scratchpad cschedule-smoke.cjs: type+date filtering, overdue toggle,
-  cross-scheme All + Chart column, archived skipped, Excel export).
+  portal-config `?v=` sweep) — reached from the compliance landing page.
+  **Costs — FULL-ACCESS ONLY (28 Nov 2026, Jamie):** a **Cost** column + a
+  "Total of priced certificates" row + a "· £X total" on the summary, shown only to
+  `isFull()` (FullAccess==="Yes"); non-full office/compliance users see no cost column
+  anywhere (table, summary, Excel, CSV). Per-certificate ex-VAT prices in the `COST`
+  map (keyed by type): **fiveYear/EICR £960, em/emMonthly/emYearly £161, pat £70,
+  pv £495, ev(+forecourt) £310, pump £120**; a type with no price (gas/epc/alarms/
+  fire/legionella/elec/bldg) shows "—" and adds 0 to the total. Each row is ONE due
+  event so the figure is the cost of that one certificate (pump is monthly / EICR
+  5-yearly, but the chart holds a single next-due date per store+type, so a type
+  appears at most once per store in the window — no annualised multiplication). Excel/
+  CSV carry the Cost column + a Total row for full users only (`exportRows().full`).
+  Smoke-tested headless (scratchpad cschedule-smoke.cjs: type+date filtering, overdue
+  toggle, cross-scheme All + Chart column, archived skipped, Excel export, **and the
+  cost column/total shown for a full user + hidden for a non-full office user**).
 - `compliance.js` — **Multi-scheme compliance charts** (Southern Co-op + Fareham
   Borough Council), scheme-aware. Every /compliance/* route takes `?scheme=`
   (default `coop`; `fareham` = fareham.html). `compliance_stores`/`compliance_files`
