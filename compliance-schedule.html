@@ -69,6 +69,14 @@
     .empty{padding:30px 16px;text-align:center;color:#64748b;}
     .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:10px 12px;margin-bottom:12px;}
     .note{color:#64748b;font-size:12.5px;margin:2px 2px 0;}
+    .brkgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px 22px;}
+    @media(max-width:620px){ .brkgrid{grid-template-columns:1fr;} }
+    .brkh{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#64748b;font-weight:700;margin:0 0 6px;}
+    table.mini{border-collapse:collapse;width:100%;font-size:13.5px;}
+    table.mini th{text-align:left;color:#64748b;font-weight:600;font-size:12px;padding:4px 8px;border-bottom:1px solid #e2e8f0;}
+    table.mini td{padding:4px 8px;border-top:1px solid #f1f5f9;}
+    table.mini th.n,table.mini td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;}
+    table.mini tr.mtot td{border-top:2px solid #cfe0f3;font-weight:700;color:#003468;}
     @media print{
       .noprint{display:none!important;}
       header.page{background:#003468!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
@@ -122,6 +130,14 @@
       </span>
     </div>
 
+    <div class="panel brk" id="brkPanel" style="display:none;">
+      <h2>Breakdown</h2>
+      <div class="brkgrid">
+        <div><div class="brkh">By store type</div><div id="brkType"></div></div>
+        <div><div class="brkh">By month</div><div id="brkMonth"></div></div>
+      </div>
+    </div>
+
     <div class="tblwrap" id="tblWrap"><div class="empty" id="emptyBox">Loading…</div></div>
     <p class="note noprint" id="asOf"></p>
   </div>
@@ -152,6 +168,12 @@
   function costFor(t){ return COST[t]!=null ? COST[t] : null; }
   function totalCost(rows){ return rows.reduce(function(a,r){ var c=costFor(r.type); return a+(c||0); },0); }
   function fmtMoney(n){ return "£"+Number(n).toLocaleString("en-GB"); }
+
+  /* ── store-type (category) + month breakdowns ── */
+  function prettyCat(c){ c=String(c==null?"":c).trim(); if(!c) return "Uncategorised"; return /^[a-z]+$/.test(c) ? c.charAt(0).toUpperCase()+c.slice(1) : c; }
+  function groupBy(rows, keyFn){ var map={}, order=[]; rows.forEach(function(r){ var k=keyFn(r); if(!(k in map)){ map[k]={label:k,count:0,cost:0}; order.push(k); } map[k].count++; map[k].cost+=costFor(r.type)||0; }); return order.map(function(k){ return map[k]; }); }
+  function typeGroups(rows){ return groupBy(rows,function(r){ return r.cat; }).sort(function(a,b){ return b.count-a.count || a.label.localeCompare(b.label); }); }
+  function monthGroups(rows){ return groupBy(rows,function(r){ return monthKey(r.due); }); }   // rows are due-sorted, so months come out chronological
 
   /* ── permissions: which schemes this portal user may see (view+) ── */
   function perms(){ try{ return JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}"); }catch(e){ return {}; } }
@@ -289,12 +311,31 @@
           if(d<fromD || d>toD) return;
           rows.push({ scheme:s, schemeLabel:SCHEMES[s].label, code:String(st.code||""),
             site:String(st.siteNumber||st.code||""), name:st.name||"", postcode:st.postcode||"",
-            type:t, typeLabel:TYPE_LABEL[t]||t, due:d, doc:hasDoc(st,t) });
+            cat:prettyCat(st.category), type:t, typeLabel:TYPE_LABEL[t]||t, due:d, doc:hasDoc(st,t) });
         });
       });
     });
     rows.sort(function(a,b){ return a.due-b.due || a.schemeLabel.localeCompare(b.schemeLabel) || a.name.localeCompare(b.name); });
     return rows;
+  }
+
+  /* ── breakdown panel (counts per month + overall store-type split) ── */
+  function miniTable(groups, full, lblHead){
+    var tot=groups.reduce(function(a,g){ return a+g.count; },0);
+    var totC=groups.reduce(function(a,g){ return a+g.cost; },0);
+    var h='<table class="mini"><thead><tr><th>'+esc(lblHead)+'</th><th class="n">Count</th>'+(full?'<th class="n">Cost</th>':'')+'</tr></thead><tbody>';
+    groups.forEach(function(g){
+      h+='<tr><td>'+esc(g.label)+'</td><td class="n">'+g.count+'</td>'+(full?'<td class="n">'+esc(g.cost?fmtMoney(g.cost):"—")+'</td>':'')+'</tr>';
+    });
+    h+='<tr class="mtot"><td>Total</td><td class="n">'+tot+'</td>'+(full?'<td class="n">'+esc(fmtMoney(totC))+'</td>':'')+'</tr></tbody></table>';
+    return h;
+  }
+  function renderBreakdown(rows, full){
+    var panel=document.getElementById("brkPanel");
+    if(!rows.length){ panel.style.display="none"; return; }
+    panel.style.display="";
+    document.getElementById("brkType").innerHTML=miniTable(typeGroups(rows), full, "Store type");
+    document.getElementById("brkMonth").innerHTML=miniTable(monthGroups(rows), full, "Month");
   }
 
   /* ── render ── */
@@ -312,6 +353,7 @@
     if(full && rows.length) sub += " · "+fmtMoney(totCost)+" total";
     document.getElementById("sumSub").textContent = sub;
     ["btnXlsx","btnCsv","btnPrint"].forEach(function(id){ document.getElementById(id).disabled = !rows.length; });
+    renderBreakdown(rows, full);
 
     if(!rows.length){ document.getElementById("tblWrap").innerHTML='<div class="empty">Nothing due for the selected types in this date range.</div>'; return; }
 
@@ -382,6 +424,13 @@
     });
     return { head:head, body:body, full:full };
   }
+  function groupSheet(name, keyHead, groups, full){
+    var head=[{v:keyHead,bold:true},{v:"Count",bold:true}].concat(full?[{v:"Cost (£)",bold:true}]:[]);
+    var body=groups.map(function(g){ return [g.label, g.count].concat(full?[g.cost?{v:g.cost,money:true}:""]:[]); });
+    var tr=[{v:"Total",bold:true},{v:groups.reduce(function(a,g){return a+g.count;},0),bold:true}]
+      .concat(full?[{v:groups.reduce(function(a,g){return a+g.cost;},0),money:true,bold:true}]:[]);
+    return { name:name, rows:[head].concat(body).concat([tr]) };
+  }
   document.getElementById("btnXlsx").onclick=function(){
     if(!lastRows.length||!window.MLXlsx) return;
     var e=exportRows();
@@ -392,7 +441,10 @@
       tr[e.head.length-1]={v:totalCost(lastRows),money:true,bold:true};
       rows.push(tr);
     }
-    MLXlsx.download("compliance-schedule_"+rangeLabel()+".xlsx", [{ name:"Due", rows:rows }]);
+    var sheets=[{ name:"Due", rows:rows },
+      groupSheet("By store type","Store type",typeGroups(lastRows),e.full),
+      groupSheet("By month","Month",monthGroups(lastRows),e.full)];
+    MLXlsx.download("compliance-schedule_"+rangeLabel()+".xlsx", sheets);
   };
   document.getElementById("btnCsv").onclick=function(){
     if(!lastRows.length) return;
