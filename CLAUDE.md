@@ -1638,9 +1638,20 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
   5-yearly, but the chart holds a single next-due date per store+type, so a type
   appears at most once per store in the window — no annualised multiplication). Excel/
   CSV carry the Cost column + a Total row for full users only (`exportRows().full`).
+  **Breakdown panel (28 Nov 2026, Jamie):** above the table, a "Breakdown" panel with
+  two mini-tables — **By store type** (an OVERALL split by the store `category` —
+  Retail / Cobra / ELS / ELS Private on Co-op, whatever categories exist on other
+  schemes; `prettyCat` → "Uncategorised" for blank, capitalises an all-lowercase key
+  like chapplins) and **By month** (counts per month, chronological) — each with a
+  Count column, a Total row, and a Cost column + £ totals for full users only. The
+  category comes straight off `compliance_stores.category` (already a clean label in
+  D1; `scan()` carries it as `row.cat`). `typeGroups`/`monthGroups`/`groupBy` build
+  them; the Excel export gains **"By store type"** and **"By month"** sheets alongside
+  the "Due" sheet (cost columns full-only). It prints with the page.
   Smoke-tested headless (scratchpad cschedule-smoke.cjs: type+date filtering, overdue
-  toggle, cross-scheme All + Chart column, archived skipped, Excel export, **and the
-  cost column/total shown for a full user + hidden for a non-full office user**).
+  toggle, cross-scheme All + Chart column, archived skipped, Excel export, the cost
+  column/total shown for a full user + hidden for a non-full office user, **and the
+  by-type / by-month breakdown with costs full-only**).
 - `compliance.js` — **Multi-scheme compliance charts** (Southern Co-op + Fareham
   Borough Council), scheme-aware. Every /compliance/* route takes `?scheme=`
   (default `coop`; `fareham` = fareham.html). `compliance_stores`/`compliance_files`
