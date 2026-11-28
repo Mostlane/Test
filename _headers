@@ -185,6 +185,8 @@
   Cache-Control: no-cache, no-store, must-revalidate
 /compliance-review.html
   Cache-Control: no-cache
+/compliance-schedule.html
+  Cache-Control: no-cache
 /programmes.html
   Cache-Control: no-cache
 /programme-edit.html
