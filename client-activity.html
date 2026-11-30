@@ -35,6 +35,7 @@
     .act.view{background:#e0f2fe;color:#075985;} .act.list{background:#eef2f6;color:#334155;}
     .act.dl{background:#fde8e8;color:#b00020;}
     .store{font-weight:600;color:var(--brand);}
+    .loc{color:#334155;font-size:12.5px;font-weight:600;font-variant-numeric:normal;}
     .ip{color:#90a0b3;font-size:11.5px;font-variant-numeric:tabular-nums;}
     .empty{padding:24px;text-align:center;color:#6b7a90;}
   </style>
@@ -76,7 +77,7 @@
       </div>
       <div id="tableWrap">
         <table>
-          <thead><tr><th>When</th><th>Client</th><th>Action</th><th>Site</th><th>Type</th><th>IP</th></tr></thead>
+          <thead><tr><th>When</th><th>Client</th><th>Action</th><th>Site</th><th>Type</th><th>Location / IP</th></tr></thead>
           <tbody id="rows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
         </table>
       </div>
@@ -144,7 +145,7 @@
           + '<td><span class="act '+a.cls+'">'+a.label+'</span></td>'
           + '<td>'+site+'</td>'
           + '<td class="muted">'+(r.doc_type?esc(r.doc_type):"")+'</td>'
-          + '<td class="ip">'+esc(r.ip||"")+'</td></tr>';
+          + '<td class="ip">'+(r.loc?'<div class="loc">📍 '+esc(r.loc)+'</div>':'')+esc(r.ip||"")+'</td></tr>';
       }).join("");
     }
   </script>

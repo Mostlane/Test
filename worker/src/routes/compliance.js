@@ -118,6 +118,8 @@ async function ensure(env) {
     at         TEXT NOT NULL
   )`).run();
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_clientact ON client_activity(tenant_id, at)").run(); } catch {}
+  // Rough location of the request (Cloudflare's own lookup — town / region / country).
+  try { await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN loc TEXT").run(); } catch {}
   READY = true;
 }
 
@@ -501,9 +503,11 @@ export async function handle(request, env, ctx, url, sess) {
     const o = opts || {};
     const ip = request.headers.get("CF-Connecting-IP") || "";
     const ua = (request.headers.get("User-Agent") || "").slice(0, 300);
+    const cf = request.cf || {};
+    const loc = [cf.city, cf.region, cf.country].filter(Boolean).join(", ").slice(0, 120);
     const p = env.DB.prepare(
-      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, new Date().toISOString()).run().catch(() => {});
+      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, new Date().toISOString(), loc || null).run().catch(() => {});
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };
   const alertDownload = (opts) => {
@@ -542,7 +546,7 @@ export async function handle(request, env, ctx, url, sess) {
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const whoFilter = (q.get("user") || "").trim();
     const actFilter = (q.get("action") || "").trim();
-    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, at FROM client_activity WHERE tenant_id=? AND at>=?";
+    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, at FROM client_activity WHERE tenant_id=? AND at>=?";
     const binds = [tid, since];
     if (whoFilter) { sql += " AND username=?"; binds.push(whoFilter); }
     if (actFilter) { sql += " AND action=?"; binds.push(actFilter); }
