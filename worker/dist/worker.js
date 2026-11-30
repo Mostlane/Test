@@ -15529,6 +15529,20 @@ async function handle8(request, env, ctx, url, sess) {
     alertDownload({ code });
     return jr2({ ok: true }, headers);
   }
+  if (sub === "/client-downloads" && method === "GET") {
+    if (isClient) return jr2({ ok: true, codes: {} }, headers);
+    const pp = await permissionsFor(env, tid, me).catch(() => ({}));
+    if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes"))) return jr2({ ok: true, codes: {} }, headers);
+    const codes = {};
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT code, COUNT(*) AS n, MAX(at) AS last, GROUP_CONCAT(DISTINCT username) AS who FROM client_activity WHERE tenant_id=? AND scheme=? AND action IN ('pack_download','file_download') AND COALESCE(code,'')<>'' AND viewas_by IS NULL GROUP BY code"
+      ).bind(tid, scheme).all();
+      for (const r of results || []) codes[pad4(r.code)] = { n: r.n, last: r.last, who: r.who || "" };
+    } catch {
+    }
+    return jr2({ ok: true, codes }, headers);
+  }
   if (sub === "/client-activity/notify") {
     const pp = await permissionsFor(env, tid, me).catch(() => ({}));
     if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes")))
