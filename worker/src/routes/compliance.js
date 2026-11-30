@@ -120,6 +120,7 @@ async function ensure(env) {
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_clientact ON client_activity(tenant_id, at)").run(); } catch {}
   // Rough location of the request (Cloudflare's own lookup — town / region / country).
   try { await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN loc TEXT").run(); } catch {}
+  try { await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN viewas_by TEXT").run(); } catch {}
   READY = true;
 }
 
@@ -506,8 +507,8 @@ export async function handle(request, env, ctx, url, sess) {
     const cf = request.cf || {};
     const loc = [cf.city, cf.region, cf.country].filter(Boolean).join(", ").slice(0, 120);
     const p = env.DB.prepare(
-      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, new Date().toISOString(), loc || null).run().catch(() => {});
+      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc, viewas_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, new Date().toISOString(), loc || null, (sess && sess.session && sess.session.viewas_by) || null).run().catch(() => {});
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };
   const alertDownload = (opts) => {
@@ -546,7 +547,7 @@ export async function handle(request, env, ctx, url, sess) {
     const since = new Date(Date.now() - days * 86400000).toISOString();
     const whoFilter = (q.get("user") || "").trim();
     const actFilter = (q.get("action") || "").trim();
-    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, at FROM client_activity WHERE tenant_id=? AND at>=?";
+    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, viewas_by, at FROM client_activity WHERE tenant_id=? AND at>=?";
     const binds = [tid, since];
     if (whoFilter) { sql += " AND username=?"; binds.push(whoFilter); }
     if (actFilter) { sql += " AND action=?"; binds.push(actFilter); }
@@ -555,7 +556,24 @@ export async function handle(request, env, ctx, url, sess) {
     const { results: whoRows } = await env.DB.prepare(
       "SELECT username, client_org, COUNT(*) AS n, MAX(at) AS last FROM client_activity WHERE tenant_id=? GROUP BY username ORDER BY last DESC"
     ).bind(tid).all();
-    return jr({ ok: true, rows: results || [], clients: whoRows || [], days }, headers);
+    // Which STAFF (non-client) accounts have signed in from the same IP addresses —
+    // tells "me testing as the client" apart from the real client.
+    const staffAtIp = {};
+    const ips = [...new Set((results || []).map((r) => r.ip).filter(Boolean))].slice(0, 90);
+    if (ips.length) {
+      try {
+        const { results: hits } = await env.DB.prepare(
+          "SELECT DISTINCT lh.ip, lh.username, u.profile FROM login_history lh JOIN users u ON u.tenant_id = lh.tenant_id AND u.username = lh.username " +
+          "WHERE lh.tenant_id = ? AND lh.outcome IN ('success','master','viewas') AND lh.ip IN (" + ips.map(() => "?").join(",") + ")"
+        ).bind(tid, ...ips).all();
+        for (const h of hits || []) {
+          let st = ""; try { st = String((JSON.parse(h.profile || "{}") || {}).staffType || "").toLowerCase(); } catch {}
+          if (st === "client") continue;
+          (staffAtIp[h.ip] = staffAtIp[h.ip] || []).includes(h.username) || staffAtIp[h.ip].push(h.username);
+        }
+      } catch {}
+    }
+    return jr({ ok: true, rows: results || [], clients: whoRows || [], days, staffAtIp }, headers);
   }
 
   // ── Restricted per-store COMMENTS (Southern Co-op chart) ─────────────────────
