@@ -389,7 +389,9 @@ var init_complianceaccess = __esm({
       { key: "summary", label: "\uFF05 Summary", def: true },
       { key: "search", label: "Search by date / type", def: true },
       { key: "closedSites", label: "See closed sites", def: false },
-      { key: "flags", label: "See \u{1F6A9} unsatisfactory flags", def: false }
+      { key: "flags", label: "See \u{1F6A9} unsatisfactory flags", def: false },
+      { key: "schedule", label: "\u{1F4C5} 5-year test schedule (read-only)", def: false },
+      { key: "scheduleCosts", label: "\u2026with costs on the schedule (quotes / orders)", def: false }
     ];
   }
 });
@@ -15192,6 +15194,14 @@ async function ensure2(env) {
     await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_clientact ON client_activity(tenant_id, at)").run();
   } catch {
   }
+  try {
+    await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN loc TEXT").run();
+  } catch {
+  }
+  try {
+    await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN viewas_by TEXT").run();
+  } catch {
+  }
   READY2 = true;
 }
 function schemeOf(q) {
@@ -15472,9 +15482,11 @@ async function handle8(request, env, ctx, url, sess) {
     const o = opts || {};
     const ip = request.headers.get("CF-Connecting-IP") || "";
     const ua = (request.headers.get("User-Agent") || "").slice(0, 300);
+    const cf = request.cf || {};
+    const loc = [cf.city, cf.region, cf.country].filter(Boolean).join(", ").slice(0, 120);
     const p = env.DB.prepare(
-      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, (/* @__PURE__ */ new Date()).toISOString()).run().catch(() => {
+      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc, viewas_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, (/* @__PURE__ */ new Date()).toISOString(), loc || null, sess && sess.session && sess.session.viewas_by || null).run().catch(() => {
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };
@@ -15484,10 +15496,26 @@ async function handle8(request, env, ctx, url, sess) {
     const what = o.code ? "store " + o.code : "the whole estate";
     if (ctx && ctx.waitUntil) ctx.waitUntil((async () => {
       try {
+        const cfgKey = "client:activity:notify:" + tid;
+        let cfg = {};
+        try {
+          const r = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, cfgKey).first();
+          cfg = r && r.value ? JSON.parse(r.value) : {};
+        } catch {
+        }
+        const now2 = Date.now();
+        if (cfg.off || cfg.mutedUntil && Date.parse(cfg.mutedUntil) > now2) return;
+        const last = (cfg.last || {})[me];
+        if (last && now2 - Date.parse(last) < 30 * 6e4) return;
+        cfg.last = Object.assign({}, cfg.last || {}, { [me]: new Date(now2).toISOString() });
+        try {
+          await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, cfgKey, JSON.stringify(cfg)).run();
+        } catch {
+        }
         const { sendToPermission: sendToPermission2 } = await Promise.resolve().then(() => (init_push(), push_exports));
         await sendToPermission2(env, tid, ["FullAccess", "Compliance"], {
           title: "\u{1F4E5} Client downloaded documents",
-          body: `${me} downloaded compliance documents \u2014 ${what}.`,
+          body: `${me} downloaded compliance documents \u2014 ${what}. (Further downloads in the next 30 min are logged without an alert.)`,
           url: "/client-activity.html",
           tag: "client-download:" + Date.now()
         }, null, { officeOnly: true });
@@ -15501,6 +15529,37 @@ async function handle8(request, env, ctx, url, sess) {
     alertDownload({ code });
     return jr2({ ok: true }, headers);
   }
+  if (sub === "/client-activity/notify") {
+    const pp = await permissionsFor(env, tid, me).catch(() => ({}));
+    if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes")))
+      return jr2({ error: "Needs compliance access" }, headers, 403);
+    const cfgKey = "client:activity:notify:" + tid;
+    let cfg = {};
+    try {
+      const r = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, cfgKey).first();
+      cfg = r && r.value ? JSON.parse(r.value) : {};
+    } catch {
+    }
+    if (method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      if (typeof b.off === "boolean") {
+        cfg.off = b.off;
+        if (!b.off) delete cfg.mutedUntil;
+      }
+      if (b.mins != null) {
+        const m = Math.max(0, Math.min(60 * 24 * 30, Number(b.mins) || 0));
+        if (m) cfg.mutedUntil = new Date(Date.now() + m * 6e4).toISOString();
+        else {
+          delete cfg.mutedUntil;
+          cfg.off = false;
+        }
+      }
+      cfg.by = me;
+      await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, cfgKey, JSON.stringify(cfg)).run();
+    }
+    const muted = !!cfg.off || !!(cfg.mutedUntil && Date.parse(cfg.mutedUntil) > Date.now());
+    return jr2({ ok: true, off: !!cfg.off, mutedUntil: cfg.mutedUntil || null, muted, by: cfg.by || "" }, headers);
+  }
   if (sub === "/client-activity" && method === "GET") {
     const pp = await permissionsFor(env, tid, me).catch(() => ({}));
     if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes")))
@@ -15509,7 +15568,7 @@ async function handle8(request, env, ctx, url, sess) {
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const whoFilter = (q.get("user") || "").trim();
     const actFilter = (q.get("action") || "").trim();
-    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, at FROM client_activity WHERE tenant_id=? AND at>=?";
+    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, viewas_by, at FROM client_activity WHERE tenant_id=? AND at>=?";
     const binds = [tid, since];
     if (whoFilter) {
       sql += " AND username=?";
@@ -15524,7 +15583,26 @@ async function handle8(request, env, ctx, url, sess) {
     const { results: whoRows } = await env.DB.prepare(
       "SELECT username, client_org, COUNT(*) AS n, MAX(at) AS last FROM client_activity WHERE tenant_id=? GROUP BY username ORDER BY last DESC"
     ).bind(tid).all();
-    return jr2({ ok: true, rows: results || [], clients: whoRows || [], days }, headers);
+    const staffAtIp = {};
+    const ips = [...new Set((results || []).map((r) => r.ip).filter(Boolean))].slice(0, 90);
+    if (ips.length) {
+      try {
+        const { results: hits } = await env.DB.prepare(
+          "SELECT DISTINCT lh.ip, lh.username, u.profile FROM login_history lh JOIN users u ON u.tenant_id = lh.tenant_id AND u.username = lh.username WHERE lh.tenant_id = ? AND lh.outcome IN ('success','master','viewas') AND lh.ip IN (" + ips.map(() => "?").join(",") + ")"
+        ).bind(tid, ...ips).all();
+        for (const h of hits || []) {
+          let st = "";
+          try {
+            st = String((JSON.parse(h.profile || "{}") || {}).staffType || "").toLowerCase();
+          } catch {
+          }
+          if (st === "client") continue;
+          (staffAtIp[h.ip] = staffAtIp[h.ip] || []).includes(h.username) || staffAtIp[h.ip].push(h.username);
+        }
+      } catch {
+      }
+    }
+    return jr2({ ok: true, rows: results || [], clients: whoRows || [], days, staffAtIp }, headers);
   }
   let _canComment = null;
   const canCommentGate = async () => {
@@ -17627,6 +17705,48 @@ async function handle9(request, env, ctx, url, sess) {
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
   const office = perms.FullAccess === "Yes" || perms.SLAAdmin === "Yes" || perms.Compliance === "Yes";
+  if (url.pathname === "/concerto/client-schedule" && request.method === "GET") {
+    const tools = resolveClientTools(sess.user.profile);
+    const pf = (() => {
+      try {
+        return JSON.parse(sess.user.profile || "{}") || {};
+      } catch {
+        return {};
+      }
+    })();
+    if (tools) {
+      if (String(pf.clientOrg || "").toLowerCase() !== "coop" || !tools.schedule) return error("The schedule isn't switched on for your login", 403, env, request);
+    } else if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
+    const showMoney = tools ? !!tools.scheduleCosts : await canSeeMoney(env, tid, me);
+    const out = await buildSchedule(env, tid, { type: "fiveYear", status: "all", money: showMoney });
+    const stg = Object.fromEntries(FY_STAGES.map((x) => [x.key, x]));
+    const num5 = (v) => v == null || v === "" || isNaN(Number(v)) ? null : Number(v);
+    const rows = (out.rows || []).filter((r) => !r.inactive && r.storeCode).map((r) => {
+      const c = r.case || {};
+      const st = stg[c.stage12] || stg.needs_booking;
+      const tj = c.testJob || null;
+      const lines = (c.remedialLines || []).map((x) => ({ code: x.code || "", description: x.description || "", cost: showMoney ? num5(x.materialCost) : void 0 }));
+      return {
+        storeCode: r.storeCode,
+        siteName: r.siteName,
+        category: r.category || "",
+        concertoDue: r.nextDate || null,
+        due: r.chartDue || null,
+        lastTested: r.lastDone && r.lastDone.date || null,
+        booked: tj && !(c.steps || []).some((s) => s.key === "tested" && s.done) ? tj.date || null : null,
+        tested: ((c.steps || []).find((s) => s.key === "tested" && s.done) || {}).at || null,
+        stage: { key: st.key, label: st.label, light: st.light },
+        cert: fyDocStatus(r.chartDue, c, r.lastDone, out.today || todayIso()),
+        outcome: c.outcome || "",
+        remedials: lines,
+        quote: c.quote ? { ref: c.quote.ref || "", value: showMoney ? num5(c.quote.value) : void 0, at: c.quote.at || null } : null,
+        order: c.order ? { number: c.order.number || "", value: showMoney ? num5(c.order.value) : void 0, at: c.order.at || null } : null,
+        worksBooked: c.worksJob && c.worksJob.scheduledAt ? String(c.worksJob.scheduledAt).slice(0, 10) : null,
+        certUpdated: c.certUpdated ? c.certUpdated.date : null
+      };
+    });
+    return json({ ok: true, money: showMoney, today: out.today || todayIso(), rows }, {}, env, request);
+  }
   if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
   const money3 = await canSeeMoney(env, tid, me);
   const path = url.pathname, method = request.method.toUpperCase();
@@ -18062,6 +18182,7 @@ var init_concerto = __esm({
   "src/routes/concerto.js"() {
     init_http();
     init_auth();
+    init_complianceaccess();
     init_sla();
     init_once();
     ensureTables2 = onceMigration(ensureTables__raw);
@@ -32048,6 +32169,10 @@ async function handle13(request, env, ctx, url, sess) {
     if (!user) return error("Unknown user", 404, env, request);
     await logLogin(env, sess.tenantId, request, username, "viewas");
     const { token, expires } = await createSession(env, username, request.headers.get("X-Device-Id") || null, sess.tenantId);
+    try {
+      await env.DB.prepare("UPDATE sessions SET viewas_by = ? WHERE token = ?").bind(sess.user.username, await hashToken(token)).run();
+    } catch {
+    }
     const perms = await permissionsFor(env, sess.tenantId, username);
     return json({ ok: true, token, expires, user: shapeUser(user, perms) }, {}, env, request);
   }

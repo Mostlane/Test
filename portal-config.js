@@ -360,7 +360,7 @@
         // Compliance-only client: the ONE page they may see is their org's
         // compliance chart (plus the auth pages). Anything else bounces there.
         // (Southern Co-op also gets the whole-estate pack page.)
-        var CPAGES = ({ fbc: ["fareham.html"], coop: ["eicr-portal.html", "compliance-pack.html"] })[org] || ["fareham.html"];
+        var CPAGES = ({ fbc: ["fareham.html"], coop: ["eicr-portal.html", "compliance-pack.html", "client-schedule.html"] })[org] || ["fareham.html"];
         if (AUTH.indexOf(page) === -1 && CPAGES.indexOf(page) === -1) { location.replace("/" + CPAGES[0]); return; }
       } else {
         // Jobs client: the walled jobs portal (client-home.html is standalone and
@@ -968,6 +968,12 @@
         // Carry the impersonated user's staff type so field/office/CLIENT gating
         // (the client wall + landing) behaves as that user, not the owner.
         setBoth("mostlaneStaffType", u.StaffType || "field");
+        // Same as login.html, so the compliance pages / client wall see exactly what
+        // a real sign-in as this person would (compliance level, client org + role).
+        setBoth("mostlaneComplianceAccess", JSON.stringify(u.ComplianceAccess || {}));
+        setBoth("mostlaneClientOrg", u.ClientOrg || "");
+        setBoth("mostlaneClientRole", u.ClientRole || "");
+        setBoth("firstName", u.FirstName || ""); setBoth("lastName", u.LastName || "");
         sessionStorage.setItem("mostlaneFolder", u.SharePointPath || "");
         sessionStorage.setItem("mostlaneVehicle", u.VehicleAssigned || "");
         sessionStorage.setItem("mostlaneEmployment", u.EmploymentType || "");
@@ -1039,7 +1045,10 @@
               user: localStorage.getItem("mostlaneUser") || OWNER,
               perms: localStorage.getItem("mostlanePermissions") || "{}",
               staff: localStorage.getItem("mostlaneStaffType") || sessionStorage.getItem("mostlaneStaffType") || "",
-              master: sessionStorage.getItem("mostlaneMasterLogin") || ""
+              master: sessionStorage.getItem("mostlaneMasterLogin") || "",
+              comp: localStorage.getItem("mostlaneComplianceAccess") || "",
+              first: localStorage.getItem("firstName") || "",
+              last: localStorage.getItem("lastName") || ""
             }));
             applySession(d);
             // A client account lands in its own walled portal; everyone else on main.
@@ -1087,6 +1096,10 @@
             var realStaff = stash.staff;
             if (realStaff === undefined || realStaff === null) { try { realStaff = (JSON.parse(stash.perms || "{}").StaffType) || "office"; } catch (e) { realStaff = "office"; } }
             setBoth("mostlaneStaffType", realStaff || "office");
+            setBoth("mostlaneComplianceAccess", stash.comp || "{}");
+            setBoth("mostlaneClientOrg", ""); setBoth("mostlaneClientRole", "");
+            if (stash.first != null) setBoth("firstName", stash.first);
+            if (stash.last != null) setBoth("lastName", stash.last);
             if (stash.master) sessionStorage.setItem("mostlaneMasterLogin", stash.master);
             else sessionStorage.removeItem("mostlaneMasterLogin");
             localStorage.removeItem("mostlaneViewAsReal");
