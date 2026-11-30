@@ -396,6 +396,18 @@ function yearStatus(r, cd){
   if (cd.rolled) return { key:"rolled", label:"⚠ Concerto moved it on — no test found here", cls:"amber" };
   return { key:"due", label:r.statusLabel, cls:"" };
 }
+function yearRowHtml(x, i){
+  const r = x.r, cd = x.cd;
+    const lc = r.lastClosed;
+    return `<tr class="${i%2?"zeb":""}" data-open="${esc(r.code)}">
+      <td class="due">${cd.extraConc!==undefined ? (cd.extraConc ? `<span title="Concerto has this site down for ${esc(fmtD(cd.extraConc))}">Concerto ${esc(fmtD(cd.extraConc))}</span>` : `<span class="sub">Not on Concerto</span>`) : esc(fmtD(cd.date))}${cd.rolled?`<div class="sub">now ${esc(fmtD(cd.next))}</div>`:""}${r.concerto&&r.concerto.released?`<div class="sub">${esc(r.concerto.orderNr)}</div>`:""}</td>
+      <td class="code">${esc(r.code)}</td>
+      <td>${esc(r.name)}${r.flag?`<div class="flag">⚑ ${esc(r.flag)}</div>`:""}</td>
+      <td class="due hide-s">${dueCell(r)}</td>
+      <td><span class="pill ${x.ys.cls}">${esc(x.ys.label)}</span>${signedBadge(r, !r.caseId && x.ys.key==="closed")}${r.caseId&&r.daysInStatus!=null&&r.status!=="due"?`<div class="sub">${r.daysInStatus} working day${r.daysInStatus===1?"":"s"}</div>`:""}${r.caseId&&r.alert?`<div class="alert ${r.alert}">${esc(r.alertText)}</div>`:(!r.caseId&&x.ys.key==="due"&&r.alert?`<div class="alert ${r.alert}">${esc(r.alertText)}</div>`:"")}${!r.caseId&&lc&&x.ys.key==="closed"?`<div class="sub">closed ${esc(fmtD(lc.closedAt))}</div>`:""}</td>
+      <td class="hide-s">${codesHtml(r.remedials)}${jobLine(r.test,"Test")}${r.worksOnTestJob?`<div class="sub">🔧 Remedials done on the test job — ${esc(r.worksOnTestJob.by||"")} ${esc(fmtD(r.worksOnTestJob.date))}</div>`:jobLine(r.works,"Works")}${r.order?`<div class="sub">Order ${esc(r.order.number)}${r.order.value!=null?" · "+money(r.order.value):""}</div>`:""}${r.invoices&&r.invoices.test?`<div class="sub">Test ${r.invoices.test.done?"✓ invoiced":"not invoiced"}${r.invoices.works?" · works "+(r.invoices.works.done?"✓ invoiced":"not invoiced"):""}</div>`:""}${r.note?`<div class="sub">📝 ${esc(r.note.slice(0,80))}</div>`:""}</td>
+      <td class="act">${(r.caseId || x.ys.key==="due" || x.ys.key==="rolled") ? actions(r, "office") : ""}</td></tr>`;
+}
 function renderYear(){
   const ys = g("yearSel"); const now = new Date().getFullYear();
   if (!ys.options.length) { ys.innerHTML = [now-1, now, now+1, now+2, now+3, now+4].map(y=>`<option value="${y}">${y}</option>`).join(""); }
@@ -414,17 +426,26 @@ function renderYear(){
     const r = x.r, cd = x.cd;
     const m = new Date(cd.date+"T12:00:00Z").toLocaleDateString("en-GB",{month:"long",year:"numeric"});
     if (m !== month) { month = m; html += `<tr><td colspan="7" style="background:#dbe5f0;font-weight:800;color:var(--brand);cursor:default">${esc(m)}</td></tr>`; }
-    const lc = r.lastClosed;
-    html += `<tr class="${i%2?"zeb":""}" data-open="${esc(r.code)}">
-      <td class="due">${esc(fmtD(cd.date))}${cd.rolled?`<div class="sub">now ${esc(fmtD(cd.next))}</div>`:""}${r.concerto&&r.concerto.released?`<div class="sub">${esc(r.concerto.orderNr)}</div>`:""}</td>
-      <td class="code">${esc(r.code)}</td>
-      <td>${esc(r.name)}${r.flag?`<div class="flag">⚑ ${esc(r.flag)}</div>`:""}</td>
-      <td class="due hide-s">${dueCell(r)}</td>
-      <td><span class="pill ${x.ys.cls}">${esc(x.ys.label)}</span>${signedBadge(r, !r.caseId && x.ys.key==="closed")}${r.caseId&&r.daysInStatus!=null&&r.status!=="due"?`<div class="sub">${r.daysInStatus} working day${r.daysInStatus===1?"":"s"}</div>`:""}${r.caseId&&r.alert?`<div class="alert ${r.alert}">${esc(r.alertText)}</div>`:(!r.caseId&&x.ys.key==="due"&&r.alert?`<div class="alert ${r.alert}">${esc(r.alertText)}</div>`:"")}${!r.caseId&&lc&&x.ys.key==="closed"?`<div class="sub">closed ${esc(fmtD(lc.closedAt))}</div>`:""}</td>
-      <td class="hide-s">${codesHtml(r.remedials)}${jobLine(r.test,"Test")}${r.worksOnTestJob?`<div class="sub">🔧 Remedials done on the test job — ${esc(r.worksOnTestJob.by||"")} ${esc(fmtD(r.worksOnTestJob.date))}</div>`:jobLine(r.works,"Works")}${r.order?`<div class="sub">Order ${esc(r.order.number)}${r.order.value!=null?" · "+money(r.order.value):""}</div>`:""}${r.invoices&&r.invoices.test?`<div class="sub">Test ${r.invoices.test.done?"✓ invoiced":"not invoiced"}${r.invoices.works?" · works "+(r.invoices.works.done?"✓ invoiced":"not invoiced"):""}</div>`:""}${r.note?`<div class="sub">📝 ${esc(r.note.slice(0,80))}</div>`:""}</td>
-      <td class="act">${(r.caseId || x.ys.key==="due" || x.ys.key==="rolled") ? actions(r, "office") : ""}</td></tr>`;
+    html += yearRowHtml(x, i);
   });
   html += list.length ? "" : `<tr><td colspan="7" class="empty">Nothing on Concerto's ${YEAR} schedule${YF?" with that status":""}.</td></tr>`;
+  // Open cases we've booked/started this year for sites Concerto does NOT have down for
+  // this year — so a test booked "early" (or against a wrong Concerto date) isn't lost.
+  if (!YF) {
+    const inYear = new Set(yearRows().map(r => r.code));
+    const extra = (D ? D.rows : []).filter(r => r.caseId && !inYear.has(r.code) && matchQ(r)).filter(r => {
+      const d = (r.test && r.test.scheduledAt) || r.statusAt || "";
+      return d ? yr(d) === String(YEAR) : String(YEAR) === String(now);
+    }).map(r => {
+      const d = (r.test && r.test.scheduledAt) || r.statusAt || "";
+      const c = r.concerto;
+      return { r, cd: { date: String(d).slice(0,10), extraConc: c ? (c.next || c.last || "") : null }, ys: yearStatus(r, {}) };
+    }).sort((a,b)=> String(a.cd.date).localeCompare(String(b.cd.date)) || a.r.code.localeCompare(b.r.code));
+    if (extra.length) {
+      html += `<tr><td colspan="7" style="background:#fde68a;font-weight:800;color:#78350f;cursor:default">Booked by us, not on Concerto's ${YEAR} list <span style="font-weight:600">· ${extra.length} — check Concerto's date for these</span></td></tr>`;
+      extra.forEach((x, i) => { html += yearRowHtml(x, i); });
+    }
+  }
   html += `</tbody></table></div>`;
   g("body").innerHTML = html;
 }
