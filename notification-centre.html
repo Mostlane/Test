@@ -63,16 +63,25 @@
     <p id="pushHint" class="sub" style="margin:10px 0 0;"></p>
   </div>
 
-  <div class="card" id="pushStatusCard">
-    <h2>📱 Who has notifications on</h2>
-    <p class="sub">Every active user and whether they currently have push notifications enabled on at least one device. <b>On</b> = push notifications are enabled on at least one device; <b>Off</b> = push isn't enabled (they've never turned it on, turned it off, or reinstalled). This is separate from device registration — an <b>Off</b> user may still have a phone registered for login, shown as "device registered · notifications off". Each of a user's devices is listed with its type (e.g. <i>iPhone · Safari</i>, from the browser it enabled on — the portal doesn't ask people to name a device) and when the server last successfully delivered a push to it.</p>
-    <p class="sub" id="psSummary" style="font-weight:600;color:#334155;">Loading…</p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-      <button class="btn small grey" id="psRefresh">↻ Refresh</button>
-      <label style="display:inline-flex;gap:6px;align-items:center;font-size:13px;cursor:pointer;"><input type="checkbox" id="psOffOnly"> Show only <b>Off</b></label>
+  <style>
+    #pushStatusCard>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:#0f2438;margin:0;}
+    #pushStatusCard>summary::-webkit-details-marker{display:none;}
+    #pushStatusCard>summary .chev{margin-left:auto;transition:transform .15s;color:#64748b;font-size:13px;font-weight:400;}
+    #pushStatusCard[open]>summary .chev{transform:rotate(90deg);}
+    #pushStatusCard .psbody{margin-top:12px;}
+  </style>
+  <details class="card" id="pushStatusCard">
+    <summary>📱 Who has notifications on <span class="chev">▸</span></summary>
+    <div class="psbody">
+      <p class="sub">Every active user and whether they currently have push notifications enabled on at least one device. <b>On</b> = push notifications are enabled on at least one device; <b>Off</b> = push isn't enabled (they've never turned it on, turned it off, or reinstalled). This is separate from device registration — an <b>Off</b> user may still have a phone registered for login, shown as "device registered · notifications off". Each of a user's devices is listed with its type (e.g. <i>iPhone · Safari</i>, from the browser it enabled on — the portal doesn't ask people to name a device) and when the server last successfully delivered a push to it.</p>
+      <p class="sub" id="psSummary" style="font-weight:600;color:#334155;">Loading…</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <button class="btn small grey" id="psRefresh">↻ Refresh</button>
+        <label style="display:inline-flex;gap:6px;align-items:center;font-size:13px;cursor:pointer;"><input type="checkbox" id="psOffOnly"> Show only <b>Off</b></label>
+      </div>
+      <div id="psList"><div class="empty">Loading…</div></div>
     </div>
-    <div id="psList"><div class="empty">Loading…</div></div>
-  </div>
+  </details>
 
   <div class="card" id="memoCard" style="display:none;">
     <h2>📢 Company memos</h2>
@@ -639,6 +648,11 @@ async function loadPushStatus(){
 function initPushStatus(){
   document.getElementById("psRefresh").addEventListener("click", loadPushStatus);
   document.getElementById("psOffOnly").addEventListener("change", loadPushStatus);
+  // Collapsed by default — load the list only the first time it's opened.
+  const card = document.getElementById("pushStatusCard");
+  card.addEventListener("toggle", function(){
+    if(this.open && !this._loaded){ this._loaded = true; loadPushStatus(); }
+  });
 }
 
 (async function(){
@@ -653,7 +667,6 @@ function initPushStatus(){
   initMuteForm();
   initPushStatus();
   await initPush();
-  await loadPushStatus();
   await loadUsers();
   await load();
 })();
