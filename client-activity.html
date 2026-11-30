@@ -55,6 +55,20 @@
   <div class="wrap">
     <p class="muted" style="margin:2px 2px 12px;">What your external client logins have looked at and downloaded. Opening a site's documents or a certificate is logged as a view; downloading a pack or saving a single certificate is logged and sends the office a notification.</p>
 
+    <div class="card" id="notifyCard">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <b>🔔 Download alerts</b>
+        <span class="muted" id="notifyState">Checking…</span>
+        <span style="flex:1"></span>
+        <button class="btn ghost sm" data-snooze="60">Snooze 1 hour</button>
+        <button class="btn ghost sm" data-snooze="240">4 hours</button>
+        <button class="btn ghost sm" data-snooze="today">Rest of today</button>
+        <button class="btn ghost sm" data-snooze="off">Turn off</button>
+        <button class="btn ghost sm" data-snooze="0" id="notifyOn" style="display:none">Turn back on</button>
+      </div>
+      <div class="muted" style="margin-top:6px;font-size:12.5px;">Downloads are always logged below. When alerts are on you get at most one per client every 30 minutes.</div>
+    </div>
+
     <div class="card">
       <div class="muted" style="font-weight:700;margin-bottom:8px;">Clients</div>
       <div class="clients" id="clients"><span class="muted">Loading…</span></div>
@@ -112,7 +126,26 @@
         load();
       });
       load();
+      loadNotify();
+      g("notifyCard").addEventListener("click", async e => {
+        const b = e.target.closest("[data-snooze]"); if (!b) return;
+        const v = b.getAttribute("data-snooze");
+        let body;
+        if (v === "off") body = { off: true };
+        else if (v === "today") { const d = new Date(); const end = new Date(d); end.setHours(23,59,0,0); body = { mins: Math.max(1, Math.round((end - d) / 60000)) }; }
+        else body = { mins: Number(v), off: false };
+        try { const r = await authFetch("/compliance/client-activity/notify", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) }); showNotify(await r.json()); } catch { g("notifyState").textContent = "Couldn't save — try again."; }
+      });
     })();
+    async function loadNotify(){ try { const r = await authFetch("/compliance/client-activity/notify"); showNotify(await r.json()); } catch { g("notifyState").textContent = ""; } }
+    function showNotify(d){
+      if (!d || !d.ok) { g("notifyState").textContent = (d && d.error) || ""; return; }
+      let t = "On";
+      if (d.off) t = "Off" + (d.by ? " (turned off by " + d.by + ")" : "");
+      else if (d.muted && d.mutedUntil) t = "Snoozed until " + new Date(d.mutedUntil).toLocaleString("en-GB",{weekday:"short",hour:"2-digit",minute:"2-digit"});
+      g("notifyState").textContent = t;
+      g("notifyOn").style.display = d.muted ? "" : "none";
+    }
 
     function fmt(iso){ try { const d=new Date(iso); return d.toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}); } catch { return esc(iso); } }
     function orgName(o){ return ORG[String(o||"").toLowerCase()] || (o?String(o).toUpperCase():""); }
