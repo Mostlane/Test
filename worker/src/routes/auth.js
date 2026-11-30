@@ -17,7 +17,7 @@
 import { json, error } from "../lib/http.js";
 import {
   verifyPassword, hashPassword, validatePassword, createSession, destroySession,
-  requireSession, permissionsFor, revokeUserSessions,
+  requireSession, permissionsFor, revokeUserSessions, hashToken,
 } from "../lib/auth.js";
 import { tenantDB } from "../lib/tenantdb.js";
 import { resolveComplianceAccess } from "../lib/complianceaccess.js";
@@ -233,6 +233,8 @@ export async function handle(request, env, ctx, url, sess) {
     // Bound to the OWNER's device (the header the bridge sends) so the
     // impersonated token is useless anywhere else.
     const { token, expires } = await createSession(env, username, request.headers.get("X-Device-Id") || null, sess.tenantId);
+    // Mark the session as View As so client-activity logs can tell staff from the real client.
+    try { await env.DB.prepare("UPDATE sessions SET viewas_by = ? WHERE token = ?").bind(sess.user.username, await hashToken(token)).run(); } catch {}
     const perms = await permissionsFor(env, sess.tenantId, username);
     return json({ ok: true, token, expires, user: shapeUser(user, perms) }, {}, env, request);
   }

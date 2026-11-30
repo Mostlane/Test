@@ -35,6 +35,11 @@
     .act.view{background:#e0f2fe;color:#075985;} .act.list{background:#eef2f6;color:#334155;}
     .act.dl{background:#fde8e8;color:#b00020;}
     .store{font-weight:600;color:var(--brand);}
+    .who{display:inline-block;margin-top:3px;font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 7px;}
+    .who.staff{background:#ede9fe;color:#5b21b6;}
+    .who.maybe{background:#fef3c7;color:#92400e;}
+    .who.real{background:#dcfce7;color:#166534;}
+    tr.notclient td{opacity:.7;}
     .loc{color:#334155;font-size:12.5px;font-weight:600;font-variant-numeric:normal;}
     .ip{color:#90a0b3;font-size:11.5px;font-variant-numeric:tabular-nums;}
     .empty{padding:24px;text-align:center;color:#6b7a90;}
@@ -140,8 +145,15 @@
       g("rows").innerHTML = rows.map(r => {
         const a = ACTS[r.action] || {cls:"list", label:esc(r.action)};
         const site = r.code ? ('<span class="store">'+esc(r.code)+'</span>') : (r.detail ? esc(r.detail) : '<span class="muted">—</span>');
-        return '<tr><td class="when">'+fmt(r.at)+'</td>'
-          + '<td>'+esc(r.username)+'<br><span class="muted">'+esc(orgName(r.client_org))+'</span></td>'
+        // Who it really was: a View As session, or a staff login from the same IP.
+        const staff = (d.staffAtIp || {})[r.ip] || [];
+        const who = r.viewas_by
+          ? '<div class="who staff" title="This was a staff member using View As, not the client">🕵️ '+esc(r.viewas_by)+' (View As)</div>'
+          : staff.length
+            ? '<div class="who maybe" title="A staff member has signed in from this same IP address — probably not the real client">⚠ Same IP as '+esc(staff.join(", "))+'</div>'
+            : '<div class="who real" title="No staff login has come from this IP address">✓ Client</div>';
+        return '<tr'+(r.viewas_by||staff.length?' class="notclient"':'')+'><td class="when">'+fmt(r.at)+'</td>'
+          + '<td>'+esc(r.username)+'<br><span class="muted">'+esc(orgName(r.client_org))+'</span>'+who+'</td>'
           + '<td><span class="act '+a.cls+'">'+a.label+'</span></td>'
           + '<td>'+site+'</td>'
           + '<td class="muted">'+(r.doc_type?esc(r.doc_type):"")+'</td>'

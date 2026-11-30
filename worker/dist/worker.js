@@ -15196,6 +15196,10 @@ async function ensure2(env) {
     await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN loc TEXT").run();
   } catch {
   }
+  try {
+    await env.DB.prepare("ALTER TABLE client_activity ADD COLUMN viewas_by TEXT").run();
+  } catch {
+  }
   READY2 = true;
 }
 function schemeOf(q) {
@@ -15479,8 +15483,8 @@ async function handle8(request, env, ctx, url, sess) {
     const cf = request.cf || {};
     const loc = [cf.city, cf.region, cf.country].filter(Boolean).join(", ").slice(0, 120);
     const p = env.DB.prepare(
-      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, (/* @__PURE__ */ new Date()).toISOString(), loc || null).run().catch(() => {
+      "INSERT INTO client_activity (tenant_id, username, client_org, action, scheme, code, doc_type, detail, ip, ua, at, loc, viewas_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    ).bind(tid, me, clientOrg, action, scheme, o.code || null, o.type || null, o.detail || null, ip, ua, (/* @__PURE__ */ new Date()).toISOString(), loc || null, sess && sess.session && sess.session.viewas_by || null).run().catch(() => {
     });
     if (ctx && ctx.waitUntil) ctx.waitUntil(p);
   };
@@ -15515,7 +15519,7 @@ async function handle8(request, env, ctx, url, sess) {
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const whoFilter = (q.get("user") || "").trim();
     const actFilter = (q.get("action") || "").trim();
-    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, at FROM client_activity WHERE tenant_id=? AND at>=?";
+    let sql = "SELECT username, client_org, action, scheme, code, doc_type, detail, ip, loc, viewas_by, at FROM client_activity WHERE tenant_id=? AND at>=?";
     const binds = [tid, since];
     if (whoFilter) {
       sql += " AND username=?";
@@ -15530,7 +15534,26 @@ async function handle8(request, env, ctx, url, sess) {
     const { results: whoRows } = await env.DB.prepare(
       "SELECT username, client_org, COUNT(*) AS n, MAX(at) AS last FROM client_activity WHERE tenant_id=? GROUP BY username ORDER BY last DESC"
     ).bind(tid).all();
-    return jr2({ ok: true, rows: results || [], clients: whoRows || [], days }, headers);
+    const staffAtIp = {};
+    const ips = [...new Set((results || []).map((r) => r.ip).filter(Boolean))].slice(0, 90);
+    if (ips.length) {
+      try {
+        const { results: hits } = await env.DB.prepare(
+          "SELECT DISTINCT lh.ip, lh.username, u.profile FROM login_history lh JOIN users u ON u.tenant_id = lh.tenant_id AND u.username = lh.username WHERE lh.tenant_id = ? AND lh.outcome IN ('success','master','viewas') AND lh.ip IN (" + ips.map(() => "?").join(",") + ")"
+        ).bind(tid, ...ips).all();
+        for (const h of hits || []) {
+          let st = "";
+          try {
+            st = String((JSON.parse(h.profile || "{}") || {}).staffType || "").toLowerCase();
+          } catch {
+          }
+          if (st === "client") continue;
+          (staffAtIp[h.ip] = staffAtIp[h.ip] || []).includes(h.username) || staffAtIp[h.ip].push(h.username);
+        }
+      } catch {
+      }
+    }
+    return jr2({ ok: true, rows: results || [], clients: whoRows || [], days, staffAtIp }, headers);
   }
   let _canComment = null;
   const canCommentGate = async () => {
@@ -32054,6 +32077,10 @@ async function handle13(request, env, ctx, url, sess) {
     if (!user) return error("Unknown user", 404, env, request);
     await logLogin(env, sess.tenantId, request, username, "viewas");
     const { token, expires } = await createSession(env, username, request.headers.get("X-Device-Id") || null, sess.tenantId);
+    try {
+      await env.DB.prepare("UPDATE sessions SET viewas_by = ? WHERE token = ?").bind(sess.user.username, await hashToken(token)).run();
+    } catch {
+    }
     const perms = await permissionsFor(env, sess.tenantId, username);
     return json({ ok: true, token, expires, user: shapeUser(user, perms) }, {}, env, request);
   }
