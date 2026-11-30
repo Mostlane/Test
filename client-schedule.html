@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <script src="/portal-config.js?v=54"></script>
+  <title>Mostlane • 5-Year Test Schedule</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover"/>
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  <link rel="stylesheet" href="/portal.css?v=1">
+  <script src="auth.js"></script>
+  <style>
+  :root{ --line:#e2e8f0; --ink:#0f172a; --muted:#64748b; --brand:#003366; }
+  *{box-sizing:border-box}
+  html{background:#f4f6f9} body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:transparent;color:var(--ink);}
+  header.page{background:var(--brand);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  header.page h1{font-size:18px;margin:0;font-weight:700;flex:1;min-width:160px;}
+  .wrap{max-width:1300px;margin:0 auto;padding:16px;}
+  .intro{font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.5;}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;}
+  .bar input,.bar select{font:inherit;font-size:14px;padding:9px 11px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;}
+  .bar input{flex:1;min-width:180px;}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;}
+  .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer;color:var(--ink);}
+  .chip.on{background:var(--brand);color:#fff;border-color:var(--brand);}
+  .chip .n{opacity:.7;margin-left:4px;}
+  .tw{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:auto;}
+  table{width:100%;border-collapse:collapse;font-size:13.5px;}
+  thead th{background:var(--brand);color:#fff;text-align:left;padding:10px;font-weight:700;position:sticky;top:0;white-space:nowrap;cursor:pointer;}
+  td{padding:9px 10px;border-top:1px solid var(--line);vertical-align:top;}
+  tr.zeb>td{background:#f8fafc;}
+  td.code{font-weight:800;white-space:nowrap;}
+  td.d{white-space:nowrap;}
+  .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap;}
+  .l-red{background:#fee2e2;color:#991b1b;} .l-amber{background:#fef3c7;color:#92400e;} .l-green{background:#dcfce7;color:#166534;} .l-grey{background:#e2e8f0;color:#334155;}
+  .sub{font-size:12px;color:var(--muted);margin-top:3px;}
+  .rem{margin:4px 0 0;padding-left:16px;font-size:12.5px;}
+  .money{font-variant-numeric:tabular-nums;font-weight:700;}
+  .empty{padding:24px;text-align:center;color:var(--muted);}
+  @media(max-width:760px){ .hide-s{display:none;} }
+  </style>
+</head>
+<body>
+  <header class="page">
+    <a class="ml-back" href="/eicr-portal.html" title="Back">‹ Back</a>
+    <h1>📅 5-Year Electrical Test Schedule</h1>
+  </header>
+  <div class="wrap">
+    <p class="intro">Every site's 5-year electrical test (EICR): when it's due, when it was last tested, and where it is now. Read-only.</p>
+    <div class="bar">
+      <input id="q" type="search" placeholder="Search store name or number…">
+      <select id="yr"></select>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="tw"><table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="rows"><tr><td class="empty" colspan="8">Loading schedule…</td></tr></tbody>
+    </table></div>
+  </div>
+<script>
+(function(){
+  var g = function(id){ return document.getElementById(id); };
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function fd(iso){ var m = String(iso||"").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3]+"/"+m[2]+"/"+m[1].slice(2) : ""; }
+  function gbp(v){ return v == null ? "" : "£" + Number(v).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function authFetch(path){
+    var h = {}; try { var t = localStorage.getItem("mostlaneToken"); if (t) h.Authorization = "Bearer " + t; } catch(e){}
+    return fetch((window.MOSTLANE_API || "") + path, { headers: h });
+  }
+  // A client login has nowhere else to go — Back returns to their chart.
+  var D = null, STAGE = "", SORT = "due", DIR = 1;
+  var GROUPS = [
+    { key:"", label:"All" },
+    { key:"todo", label:"To be tested", f:function(r){ return r.stage.key === "needs_booking" || r.stage.key === "awaiting_assignment"; } },
+    { key:"booked", label:"Booked", f:function(r){ return r.stage.key === "scheduled"; } },
+    { key:"done", label:"Tested — satisfactory", f:function(r){ return ["complete_satisfactory","certificate_updated","closed","invoiced","awaiting_review"].indexOf(r.stage.key) !== -1; } },
+    { key:"rem", label:"Remedials", f:function(r){ return r.stage.key.indexOf("remedials") === 0 || r.stage.key === "orders_received"; } },
+  ];
+  function yearOf(r){ return String(r.concertoDue || r.due || "").slice(0,4); }
+  function visible(){
+    var q = g("q").value.trim().toLowerCase(), y = g("yr").value;
+    var grp = GROUPS.filter(function(x){ return x.key === STAGE; })[0];
+    return D.rows.filter(function(r){
+      if (y && yearOf(r) !== y && String(r.tested||"").slice(0,4) !== y) return false;
+      if (grp && grp.f && !grp.f(r)) return false;
+      if (q && (r.storeCode + " " + r.siteName).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    }).sort(function(a,b){
+      var k = SORT === "code" ? [a.storeCode,b.storeCode] : SORT === "site" ? [a.siteName,b.siteName] : SORT === "concerto" ? [a.concertoDue||"9",b.concertoDue||"9"] : [a.due||"9",b.due||"9"];
+      return String(k[0]).localeCompare(String(k[1])) * DIR;
+    });
+  }
+  function render(){
+    var base = D.rows.filter(function(r){ var y = g("yr").value; return !y || yearOf(r) === y || String(r.tested||"").slice(0,4) === y; });
+    g("chips").innerHTML = GROUPS.map(function(x){
+      var n = x.f ? base.filter(x.f).length : base.length;
+      return '<button class="chip' + (STAGE === x.key ? " on" : "") + '" data-k="' + x.key + '">' + esc(x.label) + '<span class="n">' + n + '</span></button>';
+    }).join("");
+    var cols = [["code","Store"],["site","Site"],["concerto","Due (Concerto)"],["due","Certificate valid to"],["","Last tested"],["","Status"],["","Certificate"]];
+    if (D.money) cols.push(["","Costs"]);
+    g("head").innerHTML = cols.map(function(c,i){ return '<th' + (i>=4 && i<=4 ? ' class="hide-s"' : '') + (c[0] ? ' data-s="'+c[0]+'"' : '') + '>' + c[1] + (SORT===c[0] ? (DIR>0?" ▲":" ▼") : "") + '</th>'; }).join("");
+    var list = visible();
+    if (!list.length) { g("rows").innerHTML = '<tr><td class="empty" colspan="' + cols.length + '">Nothing matches.</td></tr>'; return; }
+    g("rows").innerHTML = list.map(function(r,i){
+      var stSub = r.booked ? '<div class="sub">Booked ' + fd(r.booked) + '</div>' : r.tested ? '<div class="sub">Tested ' + fd(r.tested) + '</div>' : "";
+      if (r.worksBooked) stSub += '<div class="sub">Remedial works booked ' + fd(r.worksBooked) + '</div>';
+      if (r.certUpdated) stSub += '<div class="sub">Certificate updated ' + fd(r.certUpdated) + '</div>';
+      var rem = r.remedials.length ? '<ul class="rem">' + r.remedials.map(function(x){ return '<li>' + (x.code ? '<b>' + esc(x.code) + '</b> ' : '') + esc(x.description) + (D.money && x.cost != null ? ' — <span class="money">' + gbp(x.cost) + '</span>' : '') + '</li>'; }).join("") + '</ul>' : "";
+      var cost = "";
+      if (D.money) {
+        if (r.quote) cost += '<div>Quote' + (r.quote.ref ? ' ' + esc(r.quote.ref) : '') + (r.quote.value != null ? ': <span class="money">' + gbp(r.quote.value) + '</span>' : '') + '</div>';
+        if (r.order) cost += '<div>Order ' + esc(r.order.number) + (r.order.value != null ? ': <span class="money">' + gbp(r.order.value) + '</span>' : '') + '</div>';
+      }
+      return '<tr class="' + (i % 2 ? "zeb" : "") + '"><td class="code">' + esc(r.storeCode) + '</td>'
+        + '<td>' + esc(r.siteName) + '</td>'
+        + '<td class="d">' + (fd(r.concertoDue) || '<span class="sub">—</span>') + '</td>'
+        + '<td class="d">' + (fd(r.due) || '<span class="sub">—</span>') + '</td>'
+        + '<td class="d hide-s">' + (fd(r.lastTested) || '<span class="sub">—</span>') + '</td>'
+        + '<td><span class="pill l-' + esc(r.stage.light) + '">' + esc(r.stage.label) + '</span>' + stSub + rem + '</td>'
+        + '<td><span class="pill l-' + esc(r.cert.light) + '">' + esc(r.cert.label) + '</span></td>'
+        + (D.money ? '<td>' + (cost || '<span class="sub">—</span>') + '</td>' : '')
+        + '</tr>';
+    }).join("");
+  }
+  g("chips").addEventListener("click", function(e){ var c = e.target.closest(".chip"); if (!c) return; STAGE = c.getAttribute("data-k"); render(); });
+  g("head").addEventListener("click", function(e){ var th = e.target.closest("th[data-s]"); if (!th) return; var s = th.getAttribute("data-s"); if (SORT === s) DIR = -DIR; else { SORT = s; DIR = 1; } render(); });
+  g("q").oninput = render; g("yr").onchange = render;
+  authFetch("/concerto/client-schedule").then(function(r){ return r.json().then(function(j){ return { ok: r.ok, j: j }; }); }).then(function(x){
+    if (!x.ok || !x.j || !x.j.ok) { g("rows").innerHTML = '<tr><td class="empty" colspan="8">' + esc((x.j && x.j.error) || "Couldn't load the schedule.") + '</td></tr>'; return; }
+    D = x.j;
+    var years = {}; D.rows.forEach(function(r){ var y = yearOf(r); if (y) years[y] = 1; });
+    var ys = Object.keys(years).sort(); var now = String(new Date().getFullYear());
+    g("yr").innerHTML = '<option value="">All years</option>' + ys.map(function(y){ return '<option' + (y === now ? " selected" : "") + '>' + y + '</option>'; }).join("");
+    render();
+  }).catch(function(){ g("rows").innerHTML = '<tr><td class="empty" colspan="8">Couldn\'t load the schedule.</td></tr>'; });
+})();
+</script>
+</body>
+</html>

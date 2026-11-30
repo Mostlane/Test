@@ -360,7 +360,7 @@
         // Compliance-only client: the ONE page they may see is their org's
         // compliance chart (plus the auth pages). Anything else bounces there.
         // (Southern Co-op also gets the whole-estate pack page.)
-        var CPAGES = ({ fbc: ["fareham.html"], coop: ["eicr-portal.html", "compliance-pack.html"] })[org] || ["fareham.html"];
+        var CPAGES = ({ fbc: ["fareham.html"], coop: ["eicr-portal.html", "compliance-pack.html", "client-schedule.html"] })[org] || ["fareham.html"];
         if (AUTH.indexOf(page) === -1 && CPAGES.indexOf(page) === -1) { location.replace("/" + CPAGES[0]); return; }
       } else {
         // Jobs client: the walled jobs portal (client-home.html is standalone and

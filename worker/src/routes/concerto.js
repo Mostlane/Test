@@ -39,6 +39,7 @@
 //   POST /concerto/case {ppmId, step, done|note, outcome, engineer, hold, flag, close}
 import { json, error } from "../lib/http.js";
 import { permissionsFor, canSeeMoney } from "../lib/auth.js";
+import { resolveClientTools } from "../lib/complianceaccess.js";
 import { listJobs, r2Url, getJob, createWorksJobFromRemedials } from "./sla.js";
 import { onceMigration } from "../lib/once.js";
 // Build nudge: 2026-09-30 — re-trigger Workers Builds for the remedial photoUrls change.
@@ -966,6 +967,42 @@ export async function handle(request, env, ctx, url, sess) {
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
   const office = perms.FullAccess === "Yes" || perms.SLAAdmin === "Yes" || perms.Compliance === "Yes";
+  // Read-only 5-year test schedule for a Southern Co-op CLIENT login (Users Admin →
+  // client tools "schedule"; costs only with "scheduleCosts"). Staff can open it too
+  // (to see what the client sees). Nothing internal: no notes, logs, engineers, photos.
+  if (url.pathname === "/concerto/client-schedule" && request.method === "GET") {
+    const tools = resolveClientTools(sess.user.profile);
+    const pf = (() => { try { return JSON.parse(sess.user.profile || "{}") || {}; } catch { return {}; } })();
+    if (tools) {
+      if (String(pf.clientOrg || "").toLowerCase() !== "coop" || !tools.schedule) return error("The schedule isn't switched on for your login", 403, env, request);
+    } else if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
+    const showMoney = tools ? !!tools.scheduleCosts : await canSeeMoney(env, tid, me);
+    const out = await buildSchedule(env, tid, { type: "fiveYear", status: "all", money: showMoney });
+    const stg = Object.fromEntries(FY_STAGES.map(x => [x.key, x]));
+    const num = v => (v == null || v === "" || isNaN(Number(v))) ? null : Number(v);
+    const rows = (out.rows || []).filter(r => !r.inactive && r.storeCode).map(r => {
+      const c = r.case || {};
+      const st = stg[c.stage12] || stg.needs_booking;
+      const tj = c.testJob || null;
+      const lines = (c.remedialLines || []).map(x => ({ code: x.code || "", description: x.description || "", cost: showMoney ? num(x.materialCost) : undefined }));
+      return {
+        storeCode: r.storeCode, siteName: r.siteName, category: r.category || "",
+        concertoDue: r.nextDate || null, due: r.chartDue || null,
+        lastTested: (r.lastDone && r.lastDone.date) || null,
+        booked: tj && !(c.steps || []).some(s => s.key === "tested" && s.done) ? (tj.date || null) : null,
+        tested: ((c.steps || []).find(s => s.key === "tested" && s.done) || {}).at || null,
+        stage: { key: st.key, label: st.label, light: st.light },
+        cert: fyDocStatus(r.chartDue, c, r.lastDone, out.today || todayIso()),
+        outcome: c.outcome || "",
+        remedials: lines,
+        quote: c.quote ? { ref: c.quote.ref || "", value: showMoney ? num(c.quote.value) : undefined, at: c.quote.at || null } : null,
+        order: c.order ? { number: c.order.number || "", value: showMoney ? num(c.order.value) : undefined, at: c.order.at || null } : null,
+        worksBooked: c.worksJob && c.worksJob.scheduledAt ? String(c.worksJob.scheduledAt).slice(0, 10) : null,
+        certUpdated: c.certUpdated ? c.certUpdated.date : null,
+      };
+    });
+    return json({ ok: true, money: showMoney, today: out.today || todayIso(), rows }, {}, env, request);
+  }
   if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
   const money = await canSeeMoney(env, tid, me);
   const path = url.pathname, method = request.method.toUpperCase();
