@@ -517,10 +517,22 @@ export async function handle(request, env, ctx, url, sess) {
     const what = o.code ? ("store " + o.code) : "the whole estate";
     if (ctx && ctx.waitUntil) ctx.waitUntil((async () => {
       try {
+        // Office snooze (client-activity.html) + at most one alert per client per
+        // 30 min, so a client working through many stores doesn't flood phones.
+        // The download is still logged either way.
+        const cfgKey = "client:activity:notify:" + tid;
+        let cfg = {};
+        try { const r = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, cfgKey).first(); cfg = r && r.value ? JSON.parse(r.value) : {}; } catch {}
+        const now = Date.now();
+        if (cfg.off || (cfg.mutedUntil && Date.parse(cfg.mutedUntil) > now)) return;
+        const last = (cfg.last || {})[me];
+        if (last && now - Date.parse(last) < 30 * 60000) return;
+        cfg.last = Object.assign({}, cfg.last || {}, { [me]: new Date(now).toISOString() });
+        try { await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, cfgKey, JSON.stringify(cfg)).run(); } catch {}
         const { sendToPermission } = await import("./push.js");
         await sendToPermission(env, tid, ["FullAccess", "Compliance"], {
           title: "📥 Client downloaded documents",
-          body: `${me} downloaded compliance documents — ${what}.`,
+          body: `${me} downloaded compliance documents — ${what}. (Further downloads in the next 30 min are logged without an alert.)`,
           url: "/client-activity.html",
           tag: "client-download:" + Date.now(),
         }, null, { officeOnly: true });
@@ -539,6 +551,28 @@ export async function handle(request, env, ctx, url, sess) {
   }
 
   // ── Client activity log (office): what external client logins view/download ──
+  // Office snooze for the client-download alerts: {mins} (0 = un-snooze) or {off:true|false}.
+  if (sub === "/client-activity/notify") {
+    const pp = await permissionsFor(env, tid, me).catch(() => ({}));
+    if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes")))
+      return jr({ error: "Needs compliance access" }, headers, 403);
+    const cfgKey = "client:activity:notify:" + tid;
+    let cfg = {};
+    try { const r = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, cfgKey).first(); cfg = r && r.value ? JSON.parse(r.value) : {}; } catch {}
+    if (method === "POST") {
+      const b = await request.json().catch(() => ({}));
+      if (typeof b.off === "boolean") { cfg.off = b.off; if (!b.off) delete cfg.mutedUntil; }
+      if (b.mins != null) {
+        const m = Math.max(0, Math.min(60 * 24 * 30, Number(b.mins) || 0));
+        if (m) cfg.mutedUntil = new Date(Date.now() + m * 60000).toISOString(); else { delete cfg.mutedUntil; cfg.off = false; }
+      }
+      cfg.by = me;
+      await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, cfgKey, JSON.stringify(cfg)).run();
+    }
+    const muted = !!cfg.off || !!(cfg.mutedUntil && Date.parse(cfg.mutedUntil) > Date.now());
+    return jr({ ok: true, off: !!cfg.off, mutedUntil: cfg.mutedUntil || null, muted, by: cfg.by || "" }, headers);
+  }
+
   if (sub === "/client-activity" && method === "GET") {
     const pp = await permissionsFor(env, tid, me).catch(() => ({}));
     if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes")))
