@@ -95,14 +95,67 @@
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button class="btn" id="mmPreview" style="background:#eef2f7;color:#003366;border:1px solid #ccd5dd;">👁 Preview</button>
         <button class="btn primary" id="mmSave">Save draft</button>
         <button class="btn" id="mmSend" style="background:#0a7d33;color:#fff;">Send…</button>
         <button class="btn" id="mmClear" style="display:none;">New / clear</button>
         <span class="sub" id="mmEditing" style="margin:0;"></span>
       </div>
+      <p class="sub" style="margin:2px 0 0;">👁 <b>Preview</b> shows exactly how it looks to a recipient — including the sign-off step — without sending.</p>
     </div>
     <h3 style="font-size:14px;margin:18px 0 6px;">Drafts &amp; sent</h3>
     <div id="mmList"><div class="empty">Loading…</div></div>
+  </div>
+
+  <!-- Memo preview — a faithful copy of memo-sign.html so the office sees EXACTLY what a recipient gets. -->
+  <div id="mmPreviewOv" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(6,16,34,.55);overflow:auto;padding:0 0 40px;">
+    <style>
+      #mmpv{max-width:680px;margin:0 auto;}
+      #mmpv .pvhead{background:#003366;color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:2;}
+      #mmpv .pvhead h1{font-size:17px;margin:0;flex:1;}
+      #mmpv .pvhead button{background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:9px;padding:9px 14px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;}
+      #mmpv .pvbanner{background:#fff6da;border:1px solid #f0d98a;color:#7a5a00;border-radius:10px;font-weight:700;font-size:13px;padding:9px 12px;margin:12px;}
+      #mmpv .pvbanner span{font-weight:400;display:block;margin-top:2px;color:#8a6d1f;}
+      #mmpv .pvbody{padding:0 12px;}
+      #mmpv .memo{background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 2px 12px rgba(6,24,54,.15);padding:22px;color:#16202e;}
+      #mmpv .memo .mt{font-size:30px;font-weight:800;letter-spacing:.04em;border-bottom:3px solid #404040;padding-bottom:8px;margin:0 0 16px;}
+      #mmpv .memo .hd{display:grid;grid-template-columns:64px 1fr;gap:2px 8px;margin-bottom:6px;}
+      #mmpv .memo .hd .k{font-weight:800;}
+      #mmpv .memo .hd .v{white-space:pre-wrap;}
+      #mmpv .memo hr{border:none;border-top:1px solid #e2e8f0;margin:16px 0;}
+      #mmpv .memo .body{white-space:pre-wrap;line-height:1.5;font-size:15.5px;}
+      #mmpv .memo .muted{color:#8a97a6;}
+      #mmpv .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 2px 12px rgba(6,24,54,.15);padding:16px;margin-top:14px;position:relative;}
+      #mmpv .card h2{margin:0 0 4px;font-size:16px;color:#16202e;}
+      #mmpv .card .sub{color:#5b6b7b;font-size:13px;margin:0 0 10px;}
+      #mmpv .ck{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:6px 0 12px;color:#16202e;}
+      #mmpv .ck input{width:20px;height:20px;margin-top:1px;flex:none;}
+      #mmpv .sigbox{border:1px dashed #ccd5dd;border-radius:10px;height:140px;background:#fbfcfe;display:flex;align-items:center;justify-content:center;color:#9aa7b4;font-size:13px;}
+      #mmpv .signbtn{width:100%;margin-top:14px;background:#003366;color:#fff;border:none;border-radius:10px;padding:13px 18px;font-size:16px;font-weight:700;opacity:.55;}
+      #mmpv .pvlock{position:absolute;inset:0;background:transparent;cursor:not-allowed;}
+      #mmpv .pvnote{background:#eef7ff;border:1px solid #cfe4fb;border-radius:12px;padding:12px 14px;margin-top:14px;font-size:13.5px;color:#234;line-height:1.5;}
+      #mmpv .pvaud{font-size:13px;color:#5b6b7b;margin:10px 2px 0;}
+    </style>
+    <div id="mmpv">
+      <div class="pvhead"><h1>📢 Company Memo</h1><button type="button" id="mmpvClose">✕ Close</button></div>
+      <div class="pvbanner">👁 PREVIEW — this is exactly what each recipient sees.<span>Nothing has been sent. Nothing on this preview is clickable.</span></div>
+      <div class="pvbody">
+        <div class="memo" id="mmpvMemo"></div>
+        <div class="card">
+          <div class="pvlock"></div>
+          <h2>Acknowledge &amp; sign</h2>
+          <p class="sub">You must confirm you have read and understood this memo. A signed copy is saved to your <b>My Documents › Memos</b>.</p>
+          <label class="ck"><input type="checkbox" disabled><span>I confirm I have read and understood the content of this memo.</span></label>
+          <div class="sigbox">✍️ They sign here with a finger</div>
+          <button class="signbtn" type="button" disabled>Sign &amp; acknowledge</button>
+        </div>
+        <div class="pvaud" id="mmpvAud"></div>
+        <div class="pvnote">
+          <b>How they get it:</b> everyone you send to gets a phone notification, and the next time they open the portal a <b>full-screen pop-up blocks the whole app</b> — it <b>can't be dismissed or snoozed</b>. They must tick the box, sign, and press <b>Sign &amp; acknowledge</b>. A signed PDF (with the date &amp; time) is then filed in their <b>My Documents › Memos</b>, and you see exactly who has signed on the <b>“Who signed”</b> button here.
+        </div>
+        <div style="text-align:center;margin-top:16px;"><button type="button" id="mmpvClose2" class="btn" style="background:#003366;color:#fff;">Close preview</button></div>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -476,9 +529,30 @@ async function mmLoad(){
     host.querySelectorAll("[data-who]").forEach(b=>b.onclick=()=>{ const sub=host.querySelector('[data-sub="'+b.dataset.who+'"]'); if(sub.style.display==="none"){ sub.style.display="block"; mmShowWho(+b.dataset.who, sub); } else sub.style.display="none"; });
   }catch(e){ host.innerHTML = '<div class="empty">Couldn\'t load memos.</div>'; }
 }
+// Faithful preview of the recipient's signing screen (same layout as memo-sign.html),
+// built from the live compose fields — no save, no send.
+function mmPreview(){
+  const f = mmFields();
+  const rows = [["To:", f.to], ["From:", f.from], f.cc?["Cc:", f.cc]:null, ["Date:", f.date], ["Re:", f.re]].filter(Boolean);
+  g("mmpvMemo").innerHTML =
+    '<div class="mt">MEMO</div>' +
+    '<div class="hd">' + rows.map(r=>'<div class="k">'+esc(r[0])+'</div><div class="v">'+esc(r[1]||"")+'</div>').join("") + '</div>' +
+    '<hr><div class="body">' + (f.body.trim() ? esc(f.body) : '<span class="muted">(no body typed yet)</span>') + '</div>';
+  const recs = mmRecipients();
+  g("mmpvAud").textContent = recs
+    ? ("Goes to: " + recs.length + " selected " + (recs.length===1?"person":"people"))
+    : "Goes to: everyone";
+  g("mmPreviewOv").style.display = "flex";
+  document.body.style.overflow = "hidden";
+  g("mmPreviewOv").scrollTop = 0;
+}
+function mmPreviewClose(){ g("mmPreviewOv").style.display="none"; document.body.style.overflow=""; }
 function initMemos(user){
   MM_ME = user || "";
   g("memoCard").style.display = "";
+  g("mmPreview").onclick = mmPreview;
+  g("mmpvClose").onclick = mmPreviewClose;
+  g("mmpvClose2").onclick = mmPreviewClose;
   g("mmSave").onclick = ()=>mmSave(false);
   g("mmSend").onclick = mmSend;
   g("mmClear").onclick = ()=>mmSetForm(null);
