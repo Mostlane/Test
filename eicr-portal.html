@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=53"></script>
+  <script src="/portal-config.js?v=54"></script>
   <script src="auth.js"></script>
   <!-- Robust in-app PDF/image viewer (PDF.js based) used across the portal. -->
   <script src="docviewer.js?v=8"></script>
@@ -361,6 +361,7 @@
           <button class="bubble" id="worksListBtn" onclick="openWorksList()" title="Every store marked 🔧 remedial works required">🔧 Remedial works required</button>
           <button class="bubble" id="flagListBtn" onclick="openFlagList()" title="Every site flagged unsatisfactory, awaiting order or order received">🚩 Unsatisfactory EICRs</button>
           <button class="bubble" id="exportBtn">⬇ Export to Excel</button>
+          <button class="bubble" id="scheduleBtn" onclick="location.href='client-schedule.html'" title="Read-only 5-year electrical test schedule (what a client sees)">📅 5-year test schedule</button>
           <button class="bubble" id="packBtn" onclick="location.href='compliance-pack.html'" title="Folder pack of the latest certificate per store for the client, plus a tracker spreadsheet">📦 Client compliance pack</button>
           <button class="bubble" id="reviewBtn" onclick="location.href='compliance-review.html'" title="Verify all stored 5-year certificates">🔍 Run compliance checks</button>
           <button class="bubble" id="concertoBtn" onclick="location.href='concerto-ppm.html'" title="The client's official PPM list from Concerto, reconciled against this chart">📋 Concerto PPM list</button>
@@ -578,7 +579,7 @@ function tool(k){ return !CLIENT_TOOLS || !!CLIENT_TOOLS[k]; }
 function applyClientTools(){
   const hide = (id, k) => { const el = document.getElementById(id); if (el && !tool(k)) el.style.display = 'none'; };
   hide('packBtn','wholePack'); hide('exportBtn','export'); hide('summaryBtn','summary');
-  hide('searchModalBtn','search'); hide('closedSitesBtn','closedSites'); hide('flagListBtn','flags'); hide('worksListBtn','flags');
+  hide('searchModalBtn','search'); hide('closedSitesBtn','closedSites'); hide('flagListBtn','flags'); hide('scheduleBtn','schedule'); hide('worksListBtn','flags');
 }
 let storeFiles = {};   // code -> { type: [ {url,current,date,filename}, … ] } (lazy-loaded)
 const CERT_TYPE = { fiveYear:'fiveYear', pat:'pat', em:'em', pv:'pv', ev:'ev', pump:'pump' };

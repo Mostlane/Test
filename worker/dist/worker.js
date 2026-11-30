@@ -389,7 +389,9 @@ var init_complianceaccess = __esm({
       { key: "summary", label: "\uFF05 Summary", def: true },
       { key: "search", label: "Search by date / type", def: true },
       { key: "closedSites", label: "See closed sites", def: false },
-      { key: "flags", label: "See \u{1F6A9} unsatisfactory flags", def: false }
+      { key: "flags", label: "See \u{1F6A9} unsatisfactory flags", def: false },
+      { key: "schedule", label: "\u{1F4C5} 5-year test schedule (read-only)", def: false },
+      { key: "scheduleCosts", label: "\u2026with costs on the schedule (quotes / orders)", def: false }
     ];
   }
 });
@@ -17656,6 +17658,48 @@ async function handle9(request, env, ctx, url, sess) {
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
   const office = perms.FullAccess === "Yes" || perms.SLAAdmin === "Yes" || perms.Compliance === "Yes";
+  if (url.pathname === "/concerto/client-schedule" && request.method === "GET") {
+    const tools = resolveClientTools(sess.user.profile);
+    const pf = (() => {
+      try {
+        return JSON.parse(sess.user.profile || "{}") || {};
+      } catch {
+        return {};
+      }
+    })();
+    if (tools) {
+      if (String(pf.clientOrg || "").toLowerCase() !== "coop" || !tools.schedule) return error("The schedule isn't switched on for your login", 403, env, request);
+    } else if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
+    const showMoney = tools ? !!tools.scheduleCosts : await canSeeMoney(env, tid, me);
+    const out = await buildSchedule(env, tid, { type: "fiveYear", status: "all", money: showMoney });
+    const stg = Object.fromEntries(FY_STAGES.map((x) => [x.key, x]));
+    const num5 = (v) => v == null || v === "" || isNaN(Number(v)) ? null : Number(v);
+    const rows = (out.rows || []).filter((r) => !r.inactive && r.storeCode).map((r) => {
+      const c = r.case || {};
+      const st = stg[c.stage12] || stg.needs_booking;
+      const tj = c.testJob || null;
+      const lines = (c.remedialLines || []).map((x) => ({ code: x.code || "", description: x.description || "", cost: showMoney ? num5(x.materialCost) : void 0 }));
+      return {
+        storeCode: r.storeCode,
+        siteName: r.siteName,
+        category: r.category || "",
+        concertoDue: r.nextDate || null,
+        due: r.chartDue || null,
+        lastTested: r.lastDone && r.lastDone.date || null,
+        booked: tj && !(c.steps || []).some((s) => s.key === "tested" && s.done) ? tj.date || null : null,
+        tested: ((c.steps || []).find((s) => s.key === "tested" && s.done) || {}).at || null,
+        stage: { key: st.key, label: st.label, light: st.light },
+        cert: fyDocStatus(r.chartDue, c, r.lastDone, out.today || todayIso()),
+        outcome: c.outcome || "",
+        remedials: lines,
+        quote: c.quote ? { ref: c.quote.ref || "", value: showMoney ? num5(c.quote.value) : void 0, at: c.quote.at || null } : null,
+        order: c.order ? { number: c.order.number || "", value: showMoney ? num5(c.order.value) : void 0, at: c.order.at || null } : null,
+        worksBooked: c.worksJob && c.worksJob.scheduledAt ? String(c.worksJob.scheduledAt).slice(0, 10) : null,
+        certUpdated: c.certUpdated ? c.certUpdated.date : null
+      };
+    });
+    return json({ ok: true, money: showMoney, today: out.today || todayIso(), rows }, {}, env, request);
+  }
   if (!office) return error("Compliance, SLA Admin or Full Access needed", 403, env, request);
   const money3 = await canSeeMoney(env, tid, me);
   const path = url.pathname, method = request.method.toUpperCase();
@@ -18091,6 +18135,7 @@ var init_concerto = __esm({
   "src/routes/concerto.js"() {
     init_http();
     init_auth();
+    init_complianceaccess();
     init_sla();
     init_once();
     ensureTables2 = onceMigration(ensureTables__raw);

@@ -83,6 +83,8 @@ export const CLIENT_TOOLS = [
   { key: "search",      label: "Search by date / type",                 def: true  },
   { key: "closedSites", label: "See closed sites",                      def: false },
   { key: "flags",       label: "See 🚩 unsatisfactory flags",            def: false },
+  { key: "schedule",    label: "📅 5-year test schedule (read-only)",    def: false },
+  { key: "scheduleCosts", label: "…with costs on the schedule (quotes / orders)", def: false },
 ];
 export function resolveClientTools(profile) {
   const p = parseProfile(profile);
