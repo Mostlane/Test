@@ -115,7 +115,9 @@
     jobs.forEach((jb, i) => { if (got[i]) entries.push({ name: jb.path, data: got[i] }); });
 
     // Tracker sheet for this one store
-    if (window.MLXlsx && MLXlsx.build) {
+    // Client logins get the certificates only — no tracker spreadsheet in their zip.
+    const isClient = (function(){try{return String(localStorage.getItem("mostlaneStaffType")||sessionStorage.getItem("mostlaneStaffType")||"").toLowerCase()==="client"||!!localStorage.getItem("mostlaneClientOrg");}catch(e){return false;}})();
+    if (!isClient && window.MLXlsx && MLXlsx.build) {
       const rows = [
         [{ v: `${st.code} - ${st.name}`, bold: true }],
         ["Store type", st.group], ["Postcode", st.postcode || ""], ["Pack made", ukDate(new Date().toISOString())], [],

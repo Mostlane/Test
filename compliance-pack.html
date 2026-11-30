@@ -299,7 +299,9 @@
     }
     tick();
     await Promise.all([lane(), lane(), lane(), lane()]);
-    try {
+    // Client logins get the certificates only — no tracker spreadsheet in their pack.
+    var isClient = (function(){try{return String(localStorage.getItem("mostlaneStaffType")||sessionStorage.getItem("mostlaneStaffType")||"").toLowerCase()==="client"||!!localStorage.getItem("mostlaneClientOrg");}catch(e){return false;}})();
+    if (!isClient) try {
       var bytesX = MLXlsx.build(trackerSheets(failed));
       var xh = await root.getFileHandle("Compliance tracker.xlsx", { create: true });
       var xw = await xh.createWritable(); await xw.write(bytesX); await xw.close();
@@ -307,7 +309,7 @@
     $("stopBtn").hidden = true; $("buildBtn").disabled = false; $("sheetBtn").disabled = false;
     $("status").textContent = (STOP ? "Stopped. " : "Done. ") + (done - errs.length) + " certificates in the pack" +
       (skipped ? " (" + skipped + " were already there)" : "") + (errs.length ? ", " + errs.length + " failed (listed below, marked in the tracker). Run it again to retry them." : ".") +
-      " Compliance tracker.xlsx is in the folder.";
+      (isClient ? "" : " Compliance tracker.xlsx is in the folder.");
   }
 
   $("buildBtn").onclick = build;
