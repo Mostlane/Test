@@ -551,6 +551,23 @@ export async function handle(request, env, ctx, url, sess) {
   }
 
   // ── Client activity log (office): what external client logins view/download ──
+  // Which stores an external client has downloaded documents for (office only) —
+  // drives the discreet ✓ on the compliance chart.
+  if (sub === "/client-downloads" && method === "GET") {
+    if (isClient) return jr({ ok: true, codes: {} }, headers);
+    const pp = await permissionsFor(env, tid, me).catch(() => ({}));
+    if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes"))) return jr({ ok: true, codes: {} }, headers);
+    const codes = {};
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT code, COUNT(*) AS n, MAX(at) AS last, GROUP_CONCAT(DISTINCT username) AS who FROM client_activity " +
+        "WHERE tenant_id=? AND scheme=? AND action IN ('pack_download','file_download') AND COALESCE(code,'')<>'' AND viewas_by IS NULL GROUP BY code"
+      ).bind(tid, scheme).all();
+      for (const r of results || []) codes[pad4(r.code)] = { n: r.n, last: r.last, who: r.who || "" };
+    } catch {}
+    return jr({ ok: true, codes }, headers);
+  }
+
   // Office snooze for the client-download alerts: {mins} (0 = un-snooze) or {off:true|false}.
   if (sub === "/client-activity/notify") {
     const pp = await permissionsFor(env, tid, me).catch(() => ({}));
