@@ -15250,6 +15250,12 @@ function addMonths(dateStr, n) {
   d.setUTCMonth(d.getUTCMonth() + n);
   return d.toISOString().slice(0, 10);
 }
+async function clearInstallRec(env, tid, scheme, code) {
+  try {
+    await env.DB.prepare("UPDATE app_config SET value=json_remove(value, ?) WHERE tenant_id=? AND key=?").bind('$."' + code + '"', tid, "compliance:installrec:" + scheme + ":" + tid).run();
+  } catch {
+  }
+}
 async function bumpDue(env, tid, scheme, code, type, dateStr) {
   if (!dateStr) return;
   let next = null;
@@ -15320,6 +15326,7 @@ async function fileCertificatePdf(env, tid, { scheme = "coop", code, type, bytes
     } catch {
     }
   }
+  if (ty === "fiveYear") await clearInstallRec(env, tid, sc, cd);
   if (bump && ty !== "other" && rowId) await unpinOthers(env, tid, sc, cd, ty, rowId);
   return { id: rowId, key };
 }
@@ -15835,6 +15842,7 @@ async function handle8(request, env, ctx, url, sess) {
       } catch {
       }
     }
+    if (type === "fiveYear" && !form.get("link")) await clearInstallRec(env, tid, scheme, code);
     return jr2({ ok: true, id: newId5, key, code, type, linked: link ? linkIds.length + 1 : 0 }, headers, 201);
   }
   if (sub === "/file-delete" && method === "POST") {

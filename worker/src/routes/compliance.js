@@ -220,6 +220,10 @@ function addMonths(dateStr, n) {
 // called for "current" drag-drop uploads (bump=1), never the historical backfill,
 // so importing old certs can't stomp the live due dates. Creates the store row if
 // the cert was dropped on a code we weren't yet tracking.
+// A filed 5-year certificate means the site is no longer waiting on install records.
+async function clearInstallRec(env, tid, scheme, code) {
+  try { await env.DB.prepare("UPDATE app_config SET value=json_remove(value, ?) WHERE tenant_id=? AND key=?").bind('$."' + code + '"', tid, "compliance:installrec:" + scheme + ":" + tid).run(); } catch {}
+}
 async function bumpDue(env, tid, scheme, code, type, dateStr) {
   if (!dateStr) return;
   // Use the configured per-type frequency (years, or months for EM Monthly).
@@ -285,6 +289,7 @@ export async function fileCertificatePdf(env, tid, { scheme = "coop", code, type
     rowId = res.meta ? res.meta.last_row_id : null;
   }
   if (bump && docDate) { try { await bumpDue(env, tid, sc, cd, ty, docDate); } catch {} }
+  if (ty === "fiveYear") await clearInstallRec(env, tid, sc, cd);
   if (bump && ty !== "other" && rowId) await unpinOthers(env, tid, sc, cd, ty, rowId);
   return { id: rowId, key };
 }
@@ -864,6 +869,7 @@ export async function handle(request, env, ctx, url, sess) {
     // new cert's date; the historical backfill never sends bump, so it can't stomp
     // the live due dates.
     if (form.get("bump") && docDate) { try { await bumpDue(env, tid, scheme, code, type, docDate); } catch {} }
+    if (type === "fiveYear" && !form.get("link")) await clearInstallRec(env, tid, scheme, code);
     return jr({ ok: true, id: newId, key, code, type, linked: link ? linkIds.length + 1 : 0 }, headers, 201);
   }
 
