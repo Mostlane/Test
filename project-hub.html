@@ -191,11 +191,11 @@
       g("wrap").innerHTML = summaryCard()
         + (FIELD ? "" : todoCard())
         + `<div id="costingCard"></div>`
-        + jobsVisitsCard()
         + docsCard()
         + (FIELD ? "" : sitelogCard())
         + (CAN ? visibilityCard() : "")
-        + (CAN ? requiredCard() : "");
+        + (CAN ? requiredCard() : "")
+        + jobsVisitsCard();   // Jobs & site visits = last on the page, collapsed by default
       wire();
       wireCollapse();
       if (CAN) loadCosting();
@@ -342,7 +342,7 @@
         <h3 style="margin:14px 0 6px;font-size:14.5px;">${CAN ? "Site visits — everyone" : "My site visits"}</h3>
         <div id="jvVisits"></div>
         <div id="jvPerUser"></div>`;
-      const html = sectCard("jobs", "🛠 Jobs &amp; site visits", body, false);
+      const html = sectCard("jobsVisits", "🛠 Jobs &amp; site visits", body, false);
       return html.replace('<details class="card"', '<details class="card" id="jobsCardEl"');
     }
 
@@ -354,7 +354,10 @@
       catch { document.getElementById("jvJobs").innerHTML = `<p class="muted">Couldn't load — try again.</p>`; return; }
       if (!d || !d.ok) { document.getElementById("jvJobs").innerHTML = `<p class="muted">${esc((d && d.error) || "Couldn't load")}</p>`; return; }
       renderProjJobs(d.jobs || []);
-      renderSeries();
+      // Drip-fed multi-day runs are an office PLANNING view (whose day is hidden/
+      // visible/skipped, across every engineer on the project) — never shown to a
+      // field engineer, who must only ever see their own work.
+      if (CAN) renderSeries(); else { const sx = document.getElementById("jvSeries"); if (sx) sx.innerHTML = ""; }
       renderVisits(d.visits || []);
       if (CAN) renderPerUser(d.perUser || []);
     }

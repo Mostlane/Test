@@ -752,6 +752,10 @@ export async function handle(request, env, ctx, url, sess) {
     const pid = url.searchParams.get("id") || "";
     const row = await getRow(pid);
     if (!row || !canSeeProject(parse(row), me, canManage)) return error("Project not found", 404, env, request);
+    // Drip-series is an office planning view (reveal/skip status across every
+    // engineer). A field engineer must only ever see their own work, so they get
+    // nothing here — the client hides the section too (defence in depth).
+    if (!canManage) return json({ ok: true, series: [], canManage }, {}, env, request);
     const jobs = (await listJobs(env, tenantId)).filter(j => j.seriesId && j.projectId === row.id);
     const byId = {};
     for (const j of jobs) {

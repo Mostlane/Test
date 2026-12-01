@@ -54429,6 +54429,7 @@ async function handle45(request, env, ctx, url, sess) {
     const pid = url.searchParams.get("id") || "";
     const row = await getRow(pid);
     if (!row || !canSeeProject(parse2(row), me, canManage2)) return error("Project not found", 404, env, request);
+    if (!canManage2) return json({ ok: true, series: [], canManage: canManage2 }, {}, env, request);
     const jobs = (await listJobs(env, tenantId)).filter((j) => j.seriesId && j.projectId === row.id);
     const byId = {};
     for (const j of jobs) {
