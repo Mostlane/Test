@@ -587,6 +587,31 @@
   // layout one, pin the bars to the visual viewport's own edges (visualViewport
   // offsetTop/height); when they agree again, hand back to the CSS. Skipped
   // while an input has focus (keyboard genuinely up — don't cover the field).
+  // ── Don't close a modal when a text selection is dragged out of it ─────────
+  // Highlighting text in a modal's box and letting go over the dark backdrop makes
+  // the browser fire "click" on the backdrop (the common ancestor), and every
+  // "click outside to close" handler then shuts the modal mid-edit. When a press
+  // STARTED inside something and ended elsewhere after a real drag, swallow that
+  // click before any page handler sees it. Plain clicks are untouched.
+  (function keepModalOnSelectDrag() {
+    try {
+      var down = null, dx = 0, dy = 0;
+      window.addEventListener("pointerdown", function (e) { down = e.target; dx = e.clientX; dy = e.clientY; }, true);
+      window.addEventListener("click", function (e) {
+        var d = down; down = null;
+        if (!d || d === e.target) return;
+        var t = e.target;
+        if (!t || !t.contains || !t.contains(d)) return;          // didn't start inside the clicked element
+        if (t.closest && t.closest("button,a,label,input,select,textarea,summary,[role=button]")) return;
+        var moved = Math.abs(e.clientX - dx) + Math.abs(e.clientY - dy) > 6;
+        var sel = window.getSelection && String(window.getSelection() || "");
+        var fromField = d.closest && d.closest("input,textarea,[contenteditable],[contenteditable=true]");
+        if (!(moved || sel || fromField)) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+      }, true);
+    } catch (e) {}
+  })();
+
   (function pinFixedBars() {
     var vv = window.visualViewport; if (!vv) return;
     try { if (window.self !== window.top) return; } catch (e) { return; }
