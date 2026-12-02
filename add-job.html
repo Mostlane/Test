@@ -354,7 +354,7 @@
 
       <!-- On-site requirements -->
       <div class="field-group" id="reqGroup">
-        <label>On-site requirements</label>
+        <label>On-site requirements <span id="supplierHint" style="display:none;font-weight:600;color:#b45309;">· 🏭 Supplier site — off by default</span></label>
         <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:2px">
           <label style="display:inline-flex;align-items:center;gap:8px;font-weight:400;margin:0;cursor:pointer">
             <input type="checkbox" id="reqRA" style="width:auto"> Requires risk assessment
@@ -660,7 +660,8 @@ async function fetchSitesForKey(key){
         lon: s.lon ?? null,
         mileageFromHQ: s.mileageFromHQ ?? s.mileage ?? null,
         storeType: s.storeType || s.client || "",
-        sharepointURL: s.sharepointURL || s.sharepoint || ""
+        sharepointURL: s.sharepointURL || s.sharepoint || "",
+        jobDefaults: s.jobDefaults || null   // per-site requirement defaults (supplier sites etc.)
       };
     })
     .filter(x => x.code && x.name);
@@ -765,25 +766,46 @@ function handleSiteChange(){
   $("storeType").value = site.storeType || "";
   $("mileageFromHQ").value = site.mileageFromHQ ?? "";
   $("sharepointURL").value = site.sharepointURL || "";
+  curSiteDefaults = site.jobDefaults || null;   // this site's on-site-requirement defaults
   applyReqDefaults();
 }
 
 // RA / signature default OFF for projects, ON otherwise — until the user
-// manually ticks one (then their choice sticks for this job).
+// manually ticks one (then their choice sticks for this job). A picked site can
+// also carry its OWN defaults (a "supplier" site, or explicit per-requirement
+// defaults set on the Sites screen) which override the normal rule here.
 let reqTouched = false;
+let curSiteDefaults = null;   // jobDefaults of the currently-picked site (or null)
 function isProjectContext(){
   if(String($("siteType").value||"").toLowerCase() === "projects") return true;
   if(String($("storeType").value||"").toLowerCase() === "projects") return true;
   return /^p\d/i.test(String($("siteCode").value||""));
 }
+// This site's default for one requirement: explicit true/false wins, else a
+// supplier site means off, else "no opinion" (fall back to the normal rule).
+function siteReqDefault(key){
+  const d = curSiteDefaults;
+  if(!d) return undefined;
+  if(d[key] === true || d[key] === false) return d[key];
+  if(d.supplier === true) return false;
+  return undefined;
+}
 function applyReqDefaults(){
   if(reqTouched) return;
   const proj = isProjectContext();
   const elec = $("elecTest") && $("elecTest").checked;   // EICR: completion photo + note default OFF
-  $("reqRA").checked = !proj;
-  $("reqSig").checked = !proj;
-  $("reqPhoto").checked = !proj && !elec;
-  $("reqNote").checked = !proj && !elec;
+  const KEYMAP = { reqRA:"requiresRA", reqSig:"requiresSignature", reqPhoto:"requiresPhoto", reqNote:"requiresNote" };
+  function set(id, baseOn, elecOff){
+    const sd = siteReqDefault(KEYMAP[id]);
+    let v = (sd !== undefined) ? sd : baseOn;
+    if(elecOff && elec) v = false;   // elec-test completion photo/note always default off
+    $(id).checked = v;
+  }
+  set("reqRA", !proj, false);
+  set("reqSig", !proj, false);
+  set("reqPhoto", !proj, true);
+  set("reqNote", !proj, true);
+  const hint = $("supplierHint"); if(hint) hint.style.display = (curSiteDefaults && curSiteDefaults.supplier) ? "" : "none";
 }
 
 /* -----------------------------

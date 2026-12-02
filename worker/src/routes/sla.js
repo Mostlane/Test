@@ -5515,6 +5515,32 @@ export async function createOrUpdateJobFromPayload(env, tenantId, body) {
     } catch {}
   }
 
+  // Per-site job defaults. A site can be flagged a "supplier" (on-site completion
+  // requirements default OFF) and/or carry explicit per-requirement defaults, set
+  // on the Sites screen (site.jobDefaults). These SEED the four requires* flags
+  // when the job itself doesn't say otherwise — so a job raised at a supplier site,
+  // INCLUDING one created by the email/Zapier intake which never ticks the boxes,
+  // skips the customer signature / RA / photo / note. An explicit value on the job
+  // (form, editor or intake body) always wins; a re-saved job keeps its own value.
+  let siteJobDefaults = null;
+  if (siteCodeVal) {
+    try {
+      let srow;
+      if (/^\d+$/.test(siteCodeVal)) {
+        const forms = [...new Set([siteCodeVal, String(Number(siteCodeVal)), siteCodeVal.padStart(4, "0")])].filter(Boolean);
+        const ph = forms.map(() => "?").join(",");
+        srow = await tenantDB(env, tenantId).prepare(
+          `SELECT data FROM sites WHERE tenant_id=? AND site_number IN (${ph}) ORDER BY LENGTH(site_number) DESC LIMIT 1`
+        ).bind(tenantId, ...forms).first();
+      } else {
+        srow = await tenantDB(env, tenantId).prepare(
+          "SELECT data FROM sites WHERE tenant_id=? AND site_number=? LIMIT 1"
+        ).bind(tenantId, siteCodeVal).first();
+      }
+      if (srow && srow.data) { const d = JSON.parse(srow.data); if (d && d.jobDefaults) siteJobDefaults = d.jobDefaults; }
+    } catch {}
+  }
+
   // `clearEngineers:true` explicitly unassigns (an empty assignedEngineers array is
   // otherwise treated as "leave as-is" so a partial re-save can't wipe the roster).
   const assignedEngineers = body.clearEngineers ? []
@@ -5553,14 +5579,27 @@ export async function createOrUpdateJobFromPayload(env, tenantId, body) {
   // so the standard whole-job gates default OFF (an explicit value still wins).
   const isAudit = Array.isArray(body.auditItems) ? body.auditItems.length > 0 : isAuditJob(existing);
   const gateDefault = !noSla && !isAudit;
-  const requiresRA = body.requiresRA !== undefined ? !!body.requiresRA
-    : (existing?.requiresRA !== undefined ? !!existing.requiresRA : gateDefault);
-  const requiresSignature = body.requiresSignature !== undefined ? !!body.requiresSignature
-    : (existing?.requiresSignature !== undefined ? !!existing.requiresSignature : gateDefault);
-  const requiresPhoto = body.requiresPhoto !== undefined ? !!body.requiresPhoto
-    : (existing?.requiresPhoto !== undefined ? !!existing.requiresPhoto : gateDefault);
-  const requiresNote = body.requiresNote !== undefined ? !!body.requiresNote
-    : (existing?.requiresNote !== undefined ? !!existing.requiresNote : gateDefault);
+  // Per-requirement resolution. Precedence: explicit value on the job (form /
+  // editor / intake body) > a re-saved job's stored value > the site's own default
+  // (an explicit per-requirement default, else a "supplier" site ⇒ off) > the
+  // built-in gateDefault (on for a normal job; off for a project / fleet / audit).
+  const siteReqDefault = (key) => {
+    if (!siteJobDefaults) return undefined;
+    if (siteJobDefaults[key] === true || siteJobDefaults[key] === false) return siteJobDefaults[key];
+    if (siteJobDefaults.supplier === true) return false;
+    return undefined;
+  };
+  const resolveReq = (key) => {
+    if (body[key] !== undefined) return !!body[key];
+    if (existing && existing[key] !== undefined) return !!existing[key];
+    const sd = siteReqDefault(key);
+    if (sd !== undefined) return sd;
+    return gateDefault;
+  };
+  const requiresRA = resolveReq("requiresRA");
+  const requiresSignature = resolveReq("requiresSignature");
+  const requiresPhoto = resolveReq("requiresPhoto");
+  const requiresNote = resolveReq("requiresNote");
 
   // A job's reference must never be the internal UUID — that shows up as gibberish
   // in lists and notifications. When no reference is typed, default it to a CLEAR

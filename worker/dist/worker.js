@@ -28318,6 +28318,28 @@ async function createOrUpdateJobFromPayload(env, tenantId, body) {
     } catch {
     }
   }
+  let siteJobDefaults = null;
+  if (siteCodeVal) {
+    try {
+      let srow;
+      if (/^\d+$/.test(siteCodeVal)) {
+        const forms = [.../* @__PURE__ */ new Set([siteCodeVal, String(Number(siteCodeVal)), siteCodeVal.padStart(4, "0")])].filter(Boolean);
+        const ph = forms.map(() => "?").join(",");
+        srow = await tenantDB(env, tenantId).prepare(
+          `SELECT data FROM sites WHERE tenant_id=? AND site_number IN (${ph}) ORDER BY LENGTH(site_number) DESC LIMIT 1`
+        ).bind(tenantId, ...forms).first();
+      } else {
+        srow = await tenantDB(env, tenantId).prepare(
+          "SELECT data FROM sites WHERE tenant_id=? AND site_number=? LIMIT 1"
+        ).bind(tenantId, siteCodeVal).first();
+      }
+      if (srow && srow.data) {
+        const d = JSON.parse(srow.data);
+        if (d && d.jobDefaults) siteJobDefaults = d.jobDefaults;
+      }
+    } catch {
+    }
+  }
   const assignedEngineers = body.clearEngineers ? [] : Array.isArray(body.assignedEngineers) && body.assignedEngineers.length ? body.assignedEngineers.filter(Boolean) : body.assignedTo ? [body.assignedTo] : existing?.assignedEngineers || (existing?.assignedTo ? [existing.assignedTo] : []);
   if (assignedEngineers.length && (status === "Pending" || status === "Co-op Pending")) status = "Scheduled";
   const scheduledAt = body.scheduledAt || existing?.scheduledAt || null;
@@ -28333,10 +28355,23 @@ async function createOrUpdateJobFromPayload(env, tenantId, body) {
   const durationMinutes = Number.isFinite(Number(body.durationMinutes)) ? Math.max(15, Math.round(Number(body.durationMinutes))) : existing?.durationMinutes ?? null;
   const isAudit = Array.isArray(body.auditItems) ? body.auditItems.length > 0 : isAuditJob(existing);
   const gateDefault = !noSla && !isAudit;
-  const requiresRA = body.requiresRA !== void 0 ? !!body.requiresRA : existing?.requiresRA !== void 0 ? !!existing.requiresRA : gateDefault;
-  const requiresSignature = body.requiresSignature !== void 0 ? !!body.requiresSignature : existing?.requiresSignature !== void 0 ? !!existing.requiresSignature : gateDefault;
-  const requiresPhoto = body.requiresPhoto !== void 0 ? !!body.requiresPhoto : existing?.requiresPhoto !== void 0 ? !!existing.requiresPhoto : gateDefault;
-  const requiresNote = body.requiresNote !== void 0 ? !!body.requiresNote : existing?.requiresNote !== void 0 ? !!existing.requiresNote : gateDefault;
+  const siteReqDefault = (key) => {
+    if (!siteJobDefaults) return void 0;
+    if (siteJobDefaults[key] === true || siteJobDefaults[key] === false) return siteJobDefaults[key];
+    if (siteJobDefaults.supplier === true) return false;
+    return void 0;
+  };
+  const resolveReq = (key) => {
+    if (body[key] !== void 0) return !!body[key];
+    if (existing && existing[key] !== void 0) return !!existing[key];
+    const sd = siteReqDefault(key);
+    if (sd !== void 0) return sd;
+    return gateDefault;
+  };
+  const requiresRA = resolveReq("requiresRA");
+  const requiresSignature = resolveReq("requiresSignature");
+  const requiresPhoto = resolveReq("requiresPhoto");
+  const requiresNote = resolveReq("requiresNote");
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   let helpdeskRef = body.reference || existing?.helpdeskRef || id;
   if (!body.reference) {
