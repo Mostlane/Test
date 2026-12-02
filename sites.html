@@ -385,6 +385,28 @@
       <label>Travel time from HQ (minutes)</label>
       <input id="editTravelMins" placeholder="">
 
+<!-- Job defaults: what new jobs at this site need by default -->
+<div id="jobDefaultsSection" style="margin-top:18px;border-top:1px solid #e5eaf2;padding-top:14px;">
+  <label style="display:flex;gap:8px;align-items:center;font-weight:700;cursor:pointer;margin:0;">
+    <input type="checkbox" id="editSupplier" style="width:20px;height:20px;"> 🏭 Supplier site
+  </label>
+  <div style="font-size:12px;color:#64748b;margin:3px 0 12px;">Jobs created here won't need a customer signature, risk assessment, completion photo or note by default. You can still turn any of these on when you create a job.</div>
+  <label style="font-weight:600;font-size:13px;">Default on-site requirements for new jobs</label>
+  <div class="row2" style="margin-top:4px;">
+    <div><label style="font-size:12px;color:#475569;">Risk assessment</label>
+      <select id="defRA"><option value="">Default</option><option value="true">Required</option><option value="false">Not required</option></select></div>
+    <div><label style="font-size:12px;color:#475569;">Customer signature</label>
+      <select id="defSig"><option value="">Default</option><option value="true">Required</option><option value="false">Not required</option></select></div>
+  </div>
+  <div class="row2">
+    <div><label style="font-size:12px;color:#475569;">Completion photo</label>
+      <select id="defPhoto"><option value="">Default</option><option value="true">Required</option><option value="false">Not required</option></select></div>
+    <div><label style="font-size:12px;color:#475569;">Completion note</label>
+      <select id="defNote"><option value="">Default</option><option value="true">Required</option><option value="false">Not required</option></select></div>
+  </div>
+  <div style="font-size:11px;color:#94a3b8;margin-top:6px;">"Default" = the normal rule (on for a normal job; off for projects and special job types like EICR, pump or firestopping).</div>
+</div>
+
 <!-- FBC Extra Fields -->
 <div id="fbcExtraFields" style="display:none; margin-top:20px;">
   <h4 style="margin-top:0; font-size:16px; font-weight:700;">Fareham Borough Council – Extra Details</h4>
@@ -529,6 +551,14 @@ Fob – Main Gate
 
   const btnLocate = document.getElementById("btnLocate");
   const btnSave = document.getElementById("btnSave");
+  // Ticking "Supplier site" is a shortcut: set every on-site requirement to "Not
+  // required"; unticking puts them back to "Default". Each select is still freely
+  // editable afterwards (the supplier flag is kept as a label either way).
+  { const sup = document.getElementById("editSupplier");
+    if (sup) sup.addEventListener("change", () => {
+      const v = sup.checked ? "false" : "";
+      ["defRA","defSig","defPhoto","defNote"].forEach(id => { const el = document.getElementById(id); if (el) el.value = v; });
+    }); }
   const btnReload = document.getElementById("btnReload");
   const btnAdd = document.getElementById("btnAdd");
   const btnRecalc = document.getElementById("btnRecalc");
@@ -1051,6 +1081,12 @@ editPostcode.value = cleanPostcode(currentEditing) || "";
     editMileage.value = currentEditing.mileageFromHQ ?? "";
     editSharepoint.value = currentEditing.sharepointURL || "";
     editTravelMins.value = currentEditing.travelTimeFromHQMinutes ?? "";
+    // Per-site job defaults (supplier flag + per-requirement defaults)
+    { const jd = currentEditing.jobDefaults || {};
+      const sup = document.getElementById("editSupplier"); if(sup) sup.checked = jd.supplier === true;
+      const setSel = (id,v)=>{ const el=document.getElementById(id); if(el) el.value = (v===true?"true":(v===false?"false":"")); };
+      setSel("defRA", jd.requiresRA); setSel("defSig", jd.requiresSignature);
+      setSel("defPhoto", jd.requiresPhoto); setSel("defNote", jd.requiresNote); }
       // ---- FBC Custom Fields ----
   const isFBC = (currentEditing.client || "").toLowerCase() === "fbc";
 document.getElementById("fbcExtraFields").style.display = isFBC ? "block" : "none";
@@ -1157,6 +1193,18 @@ currentEditing.postcode = currentEditing.postcode.replace(/\*+$/, "").trim();
 
       const tmins = editTravelMins.value.trim();
       currentEditing.travelTimeFromHQMinutes = tmins !== "" ? parseInt(tmins, 10) : "";
+
+      // Per-site job defaults. Sending {} (an object) overwrites/clears any
+      // previous value on the server-side merge; a populated object stores it.
+      { const selVal = id => { const el = document.getElementById(id); const v = el ? el.value : ""; return v==="true" ? true : (v==="false" ? false : undefined); };
+        const jd = {};
+        const sup = document.getElementById("editSupplier"); if (sup && sup.checked) jd.supplier = true;
+        const ra = selVal("defRA"), sg = selVal("defSig"), ph = selVal("defPhoto"), nt = selVal("defNote");
+        if (ra !== undefined) jd.requiresRA = ra;
+        if (sg !== undefined) jd.requiresSignature = sg;
+        if (ph !== undefined) jd.requiresPhoto = ph;
+        if (nt !== undefined) jd.requiresNote = nt;
+        currentEditing.jobDefaults = jd; }
 
             // ---- Save FBC extra fields ----
       const isFBCSave = (currentEditing.client || "").toLowerCase() === "fbc";
