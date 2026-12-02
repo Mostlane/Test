@@ -39,7 +39,7 @@
     .pcap{font-size:10px;line-height:1.2;color:#475569;text-align:center;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .lb-cap{position:absolute;bottom:0;left:0;right:0;padding:10px 16px;color:#fff;font-size:13px;text-align:center;background:linear-gradient(transparent,rgba(0,0,0,.6))}
     .doclink{display:inline-flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid #e5e7eb;border-radius:8px;text-decoration:none;color:#1d4ed8;font-size:13px;font-weight:600;margin:0 6px 6px 0}
-    .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;align-items:center;justify-content:center;z-index:100;flex-direction:column}
+    .lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;align-items:center;justify-content:center;z-index:2000;flex-direction:column}
     .lightbox.show{display:flex}
     .lightbox img{max-width:94vw;max-height:82vh;object-fit:contain}
     .lightbox .lb-bar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;color:#fff;font-size:14px}
@@ -81,7 +81,7 @@
     <div class="lb-cap" id="lbCap"></div>
   </div>
 
-  <div id="dupModal" style="display:none;position:fixed;inset:0;z-index:120;background:rgba(8,20,40,.5);align-items:center;justify-content:center;padding:16px">
+  <div id="dupModal" style="display:none;position:fixed;inset:0;z-index:2001;background:rgba(8,20,40,.5);align-items:center;justify-content:center;padding:16px">
     <div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:18px">
       <h3 style="margin:0 0 8px;font-size:16px;color:#92400e">⚠ Possible duplicate</h3>
       <div id="dupBody" style="font-size:14px"></div>

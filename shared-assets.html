@@ -32,7 +32,7 @@
     .card .buttons { margin-top:auto; padding-top:12px; display:flex; gap:6px; flex-wrap:wrap; }
 
     /* Modals */
-    .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:flex-start; justify-content:center; padding:16px; overflow:auto; z-index:500; }
+    .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:flex-start; justify-content:center; padding:16px; overflow:auto; z-index:2000; }
     .overlay.open { display:flex; }
     .panel { background:#fff; border-radius:14px; width:100%; max-width:480px; padding:18px; margin-top:6vh; }
     .panel h2 { margin:0 0 10px; font-size:17px; color:#003366; }
@@ -40,7 +40,7 @@
     .hist p { margin:8px 0; font-size:13.5px; border-bottom:1px solid #f0f3f7; padding-bottom:8px; }
     .hist p:last-child { border-bottom:none; }
 
-    .gmodal { display:none; position:fixed; inset:0; z-index:999; background:rgba(0,0,0,.88); justify-content:center; align-items:center; }
+    .gmodal { display:none; position:fixed; inset:0; z-index:2001; background:rgba(0,0,0,.88); justify-content:center; align-items:center; }
     .gmodal img { max-width:92%; max-height:88%; border-radius:8px; }
     .gmodal .close { position:absolute; top:14px; right:22px; color:#fff; font-size:34px; cursor:pointer; }
     .gmodal .arrow { position:absolute; top:50%; transform:translateY(-50%); color:#fff; font-size:42px; cursor:pointer; padding:8px 16px; background:rgba(0,0,0,.35); border-radius:8px; user-select:none; }
