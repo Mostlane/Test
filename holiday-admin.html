@@ -165,7 +165,7 @@
     table.bal td.name-link { cursor:pointer; color:#0a4f8f; font-weight:600; }
     table.bal td.name-link:hover { text-decoration:underline; }
     /* per-user year modal */
-    .uy-backdrop { display:none; position:fixed; inset:0; background:rgba(15,27,43,.5); z-index:200; padding:20px; overflow:auto; }
+    .uy-backdrop { display:none; position:fixed; inset:0; background:rgba(15,27,43,.5); z-index:2000; padding:20px; overflow:auto; }
     .uy-backdrop.on { display:flex; align-items:flex-start; justify-content:center; }
     .uy-modal { background:#fff; border-radius:16px; max-width:1120px; width:100%; padding:18px 20px 22px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
     .uy-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
@@ -297,7 +297,7 @@
     </div>
 
     <!-- EDIT A BOOKING (from the per-user calendar) -->
-    <div class="uy-backdrop" id="uyEditBackdrop" style="z-index:70;">
+    <div class="uy-backdrop" id="uyEditBackdrop" style="z-index:2001;">
       <div class="uy-modal" style="max-width:520px;">
         <div class="uy-head">
           <div><h3 id="uyEditTitle" style="margin:0;">Edit booking</h3><div class="muted" id="uyEditDay" style="font-size:12.5px;"></div></div>

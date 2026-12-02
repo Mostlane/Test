@@ -75,7 +75,7 @@
     }
 
     /* Modal */
-    .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:flex-start; justify-content:center; padding:16px; overflow:auto; z-index:500; }
+    .overlay { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:flex-start; justify-content:center; padding:16px; overflow:auto; z-index:2000; }
     .overlay.open { display:flex; }
     .panel { background:#fff; border-radius:16px; width:100%; max-width:520px; padding:20px; margin-top:4vh; }
     .panel h2 { margin:0 0 12px; font-size:17px; color:#003366; }
@@ -94,13 +94,13 @@
     .cphoto img { width:86px; height:86px; object-fit:cover; border-radius:10px; background:#f2f5f8; cursor:pointer; flex:none; border:1px solid #e2e8f0; }
     .cphoto p { margin:2px 0; font-size:13.5px; }
 
-    .viewer { display:none; position:fixed; inset:0; z-index:999; background:rgba(0,0,0,.88); justify-content:center; align-items:center; }
+    .viewer { display:none; position:fixed; inset:0; z-index:2001; background:rgba(0,0,0,.88); justify-content:center; align-items:center; }
     .viewer img { max-width:92%; max-height:88%; border-radius:8px; }
     .viewer .close { position:absolute; top:14px; right:22px; color:#fff; font-size:34px; cursor:pointer; }
     .viewer .arrow { position:absolute; top:50%; transform:translateY(-50%); color:#fff; font-size:42px; cursor:pointer; padding:8px 16px; background:rgba(0,0,0,.35); border-radius:8px; user-select:none; }
     .viewer .left { left:12px; } .viewer .right { right:12px; }
 
-    #exportOverlay { display:none; position:fixed; inset:0; z-index:1100; background:rgba(255,255,255,.85); flex-direction:column; align-items:center; justify-content:center; gap:14px; color:#003366; font-weight:600; }
+    #exportOverlay { display:none; position:fixed; inset:0; z-index:2002; background:rgba(255,255,255,.85); flex-direction:column; align-items:center; justify-content:center; gap:14px; color:#003366; font-weight:600; }
     .spinner { width:38px; height:38px; border:4px solid #cfe0f5; border-top-color:#1A4F8F; border-radius:50%; animation:spin .8s linear infinite; }
     @keyframes spin { to { transform:rotate(360deg); } }
     .msg { font-size:13.5px; margin-top:8px; } .msg.err { color:#b00020; }
