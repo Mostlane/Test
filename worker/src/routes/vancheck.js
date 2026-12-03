@@ -563,6 +563,26 @@ export async function handle(request, env, ctx, url, sess) {
   }
 
   // ── Submit my check ─────────────────────────────────────────────────────────
+  // Stage ONE van-check photo up front, as the driver takes it, so the final
+  // /vancheck/submit carries tiny KEYS instead of a 6–9 MB wall of base64. That
+  // single giant request took 3–5s and got ABORTED by the phone on weak signal —
+  // the server saved it (200) but the driver saw a failure and redid the whole
+  // check (Reece, 2 Dec: "did it 4 times… keeps bugging out"). Body
+  // { data:dataURL, tag? } → { ok, key }; /submit passes any vancheck/ key through.
+  if (path === "/vancheck/photo" && method === "POST") {
+    if (!me) return error("Not signed in", 401, env, request);
+    const b = await request.json().catch(() => ({}));
+    const m = /^data:image\/(png|jpeg);base64,(.+)$/.exec(String(b.data || ""));
+    if (!m) return error("No image.", 400, env, request);
+    let bytes; try { bytes = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)); } catch { return error("Bad image.", 400, env, request); }
+    if (!bytes.length || bytes.length > 4 * 1024 * 1024) return error("Photo too large.", 413, env, request);
+    const userDir = me.replace(/[^A-Za-z0-9._-]/g, "_");
+    const tag = (String(b.tag || "photo").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 40)) || "photo";
+    const key = `vancheck/${userDir}/staged/${tag}-${crypto.randomUUID().slice(0, 8)}.${m[1] === "jpeg" ? "jpg" : "png"}`;
+    await env.ASSET_BUCKET.put(key, bytes, { httpMetadata: { contentType: `image/${m[1]}` } });
+    return json({ ok: true, key }, {}, env, request);
+  }
+
   if (path === "/vancheck/submit" && method === "POST") {
     const b = await request.json().catch(() => ({}));
     // Custom (one-off) check: identified by customId. It uses its OWN snapshot of
