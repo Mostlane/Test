@@ -367,7 +367,11 @@
     input.setAttribute("capture", "environment");
     input.onchange = async () => {
       const f = input.files[0]; if (!f) return;
-      try { slotPhotos[id] = { data: await shrink(f) }; renderSlots(); saveDraft(); }
+      try {
+        const data = await shrink(f);
+        const entry = { data }; slotPhotos[id] = entry; renderSlots(); saveDraft();
+        uploadPhoto(data, id).then(key => { if (key && slotPhotos[id] === entry) { entry.key = key; saveDraft(); } });
+      }
       catch (err) { alert("Couldn't read that photo — try again."); }
     };
     input.click();
@@ -414,7 +418,11 @@
     input.setAttribute("capture", "environment");
     input.onchange = async () => {
       const f = input.files[0]; if (!f) return;
-      try { photos.push({ data: await shrink(f) }); renderPhotos(); saveDraft(); }
+      try {
+        const data = await shrink(f);
+        const entry = { data }; photos.push(entry); renderPhotos(); saveDraft();
+        uploadPhoto(data, "extra").then(key => { if (key) { entry.key = key; saveDraft(); } });
+      }
       catch (e) { alert("Couldn't read that photo — try again."); }
     };
     input.click();
@@ -425,6 +433,48 @@
       <button class="rm" data-rm="${i}">✕</button></span>`).join("");
   }
   g("photoRow").addEventListener("click", e => { if (e.target.dataset.rm !== undefined) { photos.splice(Number(e.target.dataset.rm), 1); renderPhotos(); saveDraft(); } });
+
+  // ── Photos upload up-front, not in the final submit ─────────────────────────
+  // A van check has ~16 slot photos + extras. Sending them all as base64 in ONE
+  // /vancheck/submit used to be a 6–9 MB request that took 3–5s and got ABORTED
+  // by the phone on weak signal — the server saved it (200) but the driver saw a
+  // failure and redid the whole check. Now each photo uploads on its own the
+  // moment it's taken and we keep its tiny KEY; /submit then carries a few KB and
+  // never times out. The data URL is kept for the instant thumbnail + as an
+  // offline fallback (sent only if the upload hasn't landed yet).
+  async function uploadPhoto(dataUrl, tag) {
+    if (!dataUrl || !/^data:image\//.test(dataUrl)) return null;
+    try {
+      const r = await authFetch("/vancheck/photo", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data: dataUrl, tag: tag || "photo" })
+      }).then(r => r.json());
+      return (r && r.ok && r.key) ? r.key : null;
+    } catch (e) { return null; }
+  }
+  // Belt-and-braces at submit: push any photo still lacking a key (upload still
+  // in flight, or it failed) now, in parallel, capped at 12s. Anything that still
+  // fails stays a data URL and /submit accepts it — so this never blocks a send.
+  async function flushUploads() {
+    const jobs = [];
+    for (const [id, p] of Object.entries(slotPhotos))
+      if (p && p.data && !p.key) jobs.push(uploadPhoto(p.data, id).then(key => { if (key && slotPhotos[id] === p) p.key = key; }));
+    for (const p of photos)
+      if (p && p.data && !p.key) jobs.push(uploadPhoto(p.data, "extra").then(key => { if (key) p.key = key; }));
+    if (jobs.length) { await Promise.race([Promise.allSettled(jobs), new Promise(r => setTimeout(r, 12000))]); saveDraft(); }
+  }
+  // A slow submit can be cut off by the phone AFTER the server saved it (false
+  // failure). Before showing an error, check whether the check is recorded now.
+  async function didSave() {
+    try {
+      const a = await authFetch("/vancheck/attention").then(r => r.json());
+      if (!a || !a.ok) return false;
+      if (CUSTOM_ID) return !(a.customChecks || []).some(c => c && c.id === CUSTOM_ID);
+      const veh = normReg(g("f_vehicle").value);
+      if (veh && normReg(CFG.vehicle) && veh === normReg(CFG.vehicle)) return a.mineDue === false;
+      return false;   // pool-van check isn't reflected in attention — can't confirm
+    } catch (e) { return false; }
+  }
 
   g("submitBtn").onclick = async () => {
     const msg = g("msg"); msg.className = "msg";
@@ -438,15 +488,20 @@
     const hasDefects = (CFG.checklist || []).some(it => answers[it.id] && toneOf(it, "check", answers[it.id]) === "issue")
       || (CFG.equipment || []).some(it => answers[it.id] && toneOf(it, "equip", answers[it.id]) === "issue");
     if (hasDefects && safe === true && !confirm("You've reported defects but marked it SAFE to drive. Continue?")) return;
-    g("submitBtn").disabled = true; msg.textContent = "Sending…";
+    g("submitBtn").disabled = true;
+    // Land any photos still held as data URLs first, so the submit below is a few
+    // KB of keys — not a multi-MB wall the phone aborts on weak signal.
+    msg.textContent = "Finishing photo upload…";
+    try { await flushUploads(); } catch (e) {}
+    msg.textContent = "Sending…";
     try {
       const r = await authFetch("/vancheck/submit", { method:"POST", headers:{ "Content-Type":"application/json" },
         body: JSON.stringify({
           customId: CUSTOM_ID || undefined,
           vehicle: g("f_vehicle").value.trim(), mileage: g("f_mileage").value.trim(),
           answers, defectNotes,
-          photoSlots: Object.fromEntries(Object.entries(slotPhotos).map(([k, p]) => [k, p.data || p.key])),
-          photos: photos.map(p => p.data || p.key),
+          photoSlots: Object.fromEntries(Object.entries(slotPhotos).map(([k, p]) => [k, p.key || p.data])),
+          photos: photos.map(p => p.key || p.data),
           safeToDrive: safe, note: g("f_note").value.trim(),
         }) }).then(r => r.json());
       if (!r.ok) throw new Error(r.error || "send failed");
@@ -454,7 +509,17 @@
       await draftDel();
       const d = await authFetch("/vancheck/config").then(r => r.json());
       if (d.ok) { CFG = d; g("dueBox").className = "due ok"; g("dueBox").textContent = "✅ This week's check is done."; showDone(); }
-    } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't send — " + e.message; }
+    } catch (e) {
+      // The phone can abort a slow submit AFTER the server saved it. Check whether
+      // the check is actually recorded now before telling the driver it failed.
+      if (await didSave()) {
+        msg.className = "msg ok"; msg.textContent = "Van check submitted ✓";
+        await draftDel();
+        try { const d = await authFetch("/vancheck/config").then(r => r.json()); if (d.ok) { CFG = d; g("dueBox").className = "due ok"; g("dueBox").textContent = "✅ This week's check is done."; showDone(); } } catch (e2) {}
+      } else {
+        msg.className = "msg err"; msg.textContent = "Couldn't send — " + e.message;
+      }
+    }
     finally { g("submitBtn").disabled = false; }
   };
 </script>
