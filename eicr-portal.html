@@ -187,6 +187,11 @@
     /* Keep a due date and its 📄 cert icon on ONE line so a cell with a document
        is the same height as one without (no wrap → no taller rows). */
     td.dc{ white-space:nowrap; }
+    .upd-badge{ display:inline-block; margin-left:6px; font-size:11.5px; font-weight:800; background:#dbeafe; color:#1d4ed8; border-radius:999px; padding:1px 8px; white-space:nowrap; }
+    .upd-never{ display:inline-block; margin-left:6px; font-size:11px; font-weight:600; color:#64748b; white-space:nowrap; }
+    .upd-dot{ margin-left:4px; color:#2563eb; font-size:11px; vertical-align:middle; }
+    .upd-banner{ margin:8px 0; padding:9px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; color:#1e3a8a; font-size:14px; }
+    .upd-banner .upd-toggle{ margin-left:8px; background:#1d4ed8; color:#fff; border:none; border-radius:999px; padding:4px 12px; font-weight:700; cursor:pointer; width:auto; }
     .dl-tick{ display:inline-block; margin-left:3px; font-size:12px; font-weight:800; color:#16a34a; opacity:.75; cursor:default; vertical-align:middle; }
     .inst-rec{ display:inline-block; font-size:12px; font-weight:700; background:#ede9fe; color:#5b21b6; border-radius:6px; padding:2px 7px; }
     /* Manual unsatisfactory flag toggle on the 5-Year date cell. Off = a faint
@@ -418,6 +423,7 @@
       </div>
     </div>
 
+    <div id="updBanner" class="upd-banner" style="display:none"></div>
     <div id="filterSummary" class="filter-summary"></div>
 
     <!-- Search bar -->
@@ -664,6 +670,38 @@ function clientDlTick(code){
   const when = d.last ? new Date(d.last).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
   return `<span class="dl-tick" title="${escAttr('Downloaded by the client' + (d.who ? ' (' + String(d.who).replace(/,/g, ', ') + ')' : '') + (when ? ' · last ' + when : '') + (d.n > 1 ? ' · ' + d.n + ' times' : ''))}">✓</span>`;
 }
+// CLIENT view: stores whose pack changed since the client's organisation last
+// downloaded it ("🆕 Updated"), or that they've never downloaded. Staff don't see it.
+let clientUpd = {}, updOnly = false;
+async function loadClientUpdates(){
+  try {
+    if (!CLIENT_TOOLS) return;
+    const r = await authFetch('/compliance/client-updates?scheme=' + COMPLIANCE_SCHEME);
+    if (!r.ok) return;
+    const j = await r.json();
+    clientUpd = (j && j.codes) ? j.codes : {};
+    renderUpdBanner();
+    if (allData.length) applyFilters();
+  } catch(e){}
+}
+function refreshClientUpdatesSoon(){ if (CLIENT_TOOLS) setTimeout(loadClientUpdates, 1800); }
+function updBadge(code){
+  const u = clientUpd[pad4(code)]; if (!u) return '';
+  if (u.state === 'updated') return ' <span class="upd-badge" title="Documents have changed since you last downloaded this store">🆕 Updated</span>';
+  return ' <span class="upd-never" title="You haven\'t downloaded this store\'s documents yet">Not yet downloaded</span>';
+}
+function updDot(code, type){
+  const u = clientUpd[pad4(code)];
+  return (u && u.state === 'updated' && (u.types || []).indexOf(type) !== -1) ? '<span class="upd-dot" title="Updated since your last download">●</span>' : '';
+}
+function renderUpdBanner(){
+  const el = document.getElementById('updBanner'); if (!el) return;
+  const n = Object.values(clientUpd).filter(u => u.state === 'updated').length;
+  if (!CLIENT_TOOLS || !n) { el.style.display = 'none'; if (!n) updOnly = false; return; }
+  el.style.display = '';
+  el.innerHTML = `🆕 <b>${n}</b> store${n===1?' has':'s have'} updated documents since your last download. <button type="button" class="upd-toggle">${updOnly ? 'Show all stores' : 'Show only updated'}</button>`;
+  el.querySelector('.upd-toggle').onclick = () => { updOnly = !updOnly; renderUpdBanner(); applyFilters(); };
+}
 let worksFlags = {};
 async function loadWorksFlags(){
   try {
@@ -847,7 +885,7 @@ const CertViewer = (function(){
     if (!items.length || typeof MLDocViewer === 'undefined') return;
     idx = (i + items.length) % items.length;            // wrap around
     const it = items[idx];
-    MLDocViewer.open({ url: it.url, name: it.name, downloadUrl: it.url, allowDownload: canDownloadCompliance(), onDownload: function(){ try{ authFetch('/compliance/log-download?code='+encodeURIComponent(it.code||'')+'&type='+encodeURIComponent(it.type||''),{method:'POST'}); }catch(e){} } });
+    MLDocViewer.open({ url: it.url, name: it.name, downloadUrl: it.url, allowDownload: canDownloadCompliance(), onDownload: function(){ try{ authFetch('/compliance/log-download?code='+encodeURIComponent(it.code||'')+'&type='+encodeURIComponent(it.type||''),{method:'POST'}); refreshClientUpdatesSoon(); }catch(e){} } });
     hookClose();
     update();
   }
@@ -1692,7 +1730,7 @@ function renderTable(d){
         const ir = installRec[pad4(e.storeCode)];
         return `<td class="dc${colCls}"><span class="inst-rec" title="${escAttr('New site — installation certificates needed' + (ir.by ? ' (set by ' + ir.by + ')' : '') + '. Cleared from the EICR tracker.')}">📂 Install Records Required</span></td>`;
       }
-      return `<td class="dc${colCls}${s ? ' st-'+s : ''}">${dateCell(e.storeCode, type, e[type])}${extra}</td>`;
+      return `<td class="dc${colCls}${s ? ' st-'+s : ''}">${dateCell(e.storeCode, type, e[type])}${updDot(e.storeCode, type)}${extra}</td>`;
     };
     if (closed) tr.classList.add('closed-row');
     // Restricted free-text comment (Full Access + Tanya only). The whole column is
@@ -1702,7 +1740,7 @@ function renderTable(d){
       ? `<td class="comments-col"><textarea class="cmt" data-code="${esc(e.storeCode)}" rows="2" placeholder="Add a comment…">${esc(e.comment || '')}</textarea><div class="cmt-saved" data-code="${esc(e.storeCode)}"></div></td>`
       : `<td class="comments-col"></td>`;
     tr.innerHTML = `
-      <td>${worksBtn(e.storeCode)}${esc(e.storeCode)}</td><td class="site">${esc(e.siteName)}${closedBadge}</td><td>${esc(e.storeType)}</td>
+      <td>${worksBtn(e.storeCode)}${esc(e.storeCode)}</td><td class="site">${esc(e.siteName)}${closedBadge}${closed ? '' : updBadge(e.storeCode)}</td><td>${esc(e.storeType)}</td>
       <td>${esc(e.postcode)}</td><td class="${ws?'st-'+ws:''}">${closed ? '' : statusEmoji(ws)}</td>
       ${dtd('fiveYear')}${dtd('pat')}${dtd('em')}
       ${dtd('pv')}${dtd('ev')}${dtd('pump')}
@@ -1738,6 +1776,7 @@ function applyFilters(){
       return true;
     });
   }
+  if (updOnly) data = data.filter(e => { const u = clientUpd[pad4(e.storeCode)]; return u && u.state === 'updated'; });
   if (q) {
     data = data.filter(e =>
       (e.storeCode || '').toLowerCase().includes(q) ||
@@ -1932,6 +1971,7 @@ async function loadFromPortal(){
   loadWorksFlags();
   loadInstallRec();
   loadClientDl();
+  loadClientUpdates();
 }
 
 /* One-time migration: read the old mostlane-pos store list BROWSER-SIDE (it's
@@ -2535,6 +2575,7 @@ async function downloadSitePack(btn){
     let msg = 'Downloaded ' + res.files + ' file' + (res.files === 1 ? '' : 's') + '.';
     if (res.failed) msg += ' ' + res.failed + " couldn't be downloaded — try again.";
     if (res.missing.length) msg += ' Missing: ' + res.missing.join(', ') + '.';
+    refreshClientUpdatesSoon();
     alert(msg);
   } catch (e) {
     alert("Couldn't make the pack: " + (e && e.message || e));

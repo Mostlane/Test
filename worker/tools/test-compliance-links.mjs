@@ -109,7 +109,7 @@ ok(g.status === 404, "unknown store → 404");
 g = await getAs("Client Co", "/files?scheme=fareham&code=0200");
 ok(g.status === 403, "Co-op client can't read the Fareham chart");
 // ── Client tool switches (profile.clientTools; defaults when unset) ────────
-db.exec(`INSERT INTO compliance_stores VALUES (1,'coop','0300','Retail','Closed store','PO2 2BB','{}',0,'{}','','0300');`);
+db.exec(`INSERT INTO compliance_stores VALUES (1,'coop','0300','Retail','Closed store','PO2 2BB','{}',0,'{}','','0300',NULL);`);
 g = await getAs("Client Co", "/export?scheme=coop");
 ok(g.status === 403, "client: whole-estate pack OFF by default");
 g = await getAs("Client Co", "/stores?scheme=coop");

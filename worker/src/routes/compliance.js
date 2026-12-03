@@ -41,6 +41,9 @@ async function ensure(env) {
   // in_pack = 1: also hand this file over in the client compliance pack (O&M
   // manuals, PV install packs…) on top of the current certificate(s).
   try { await env.DB.prepare("ALTER TABLE compliance_files ADD COLUMN in_pack INTEGER DEFAULT 0").run(); } catch {}
+  // When a store's CLIENT PACK last changed without a new upload (delete / make
+  // current / link / in-pack / re-file): JSON {type: iso}. Uploads use uploaded_at.
+  try { await env.DB.prepare("ALTER TABLE compliance_stores ADD COLUMN pack_changed TEXT").run(); } catch {}
   // scheme = which compliance chart this belongs to: 'coop' (Southern Co-op) or
   // 'fareham' (Fareham Borough Council). Existing rows default to 'coop'.
   try { await env.DB.prepare("ALTER TABLE compliance_files ADD COLUMN scheme TEXT NOT NULL DEFAULT 'coop'").run(); } catch {}
@@ -249,6 +252,15 @@ const safeName = (s) => String(s || "file").replace(/[^\w.\-]+/g, "_").slice(0, 
 // A new "current" certificate replaces any linked set the office pinned for
 // that store+type: without this an old pinned pair stays current for ever and
 // hides every later upload (chart 📄 AND the client pack).
+async function markPackChanged(env, tid, scheme, code, types) {
+  const at = new Date().toISOString();
+  for (const t of [...new Set((types || []).filter(Boolean))]) {
+    try {
+      await env.DB.prepare("UPDATE compliance_stores SET pack_changed=json_set(COALESCE(pack_changed,'{}'), ?, ?) WHERE tenant_id=? AND scheme=? AND code=?")
+        .bind('$."' + String(t).replace(/[^A-Za-z0-9_]/g, "") + '"', at, tid, scheme, code).run();
+    } catch {}
+  }
+}
 async function unpinOthers(env, tid, scheme, code, type, keepId) {
   try {
     await env.DB.prepare("UPDATE compliance_files SET pinned=0 WHERE tenant_id=? AND scheme=? AND code=? AND type=? AND id<>? AND pinned=1")
@@ -556,6 +568,60 @@ export async function handle(request, env, ctx, url, sess) {
   }
 
   // ── Client activity log (office): what external client logins view/download ──
+  // For a CLIENT login: which stores' packs have changed since their organisation
+  // last downloaded them (per org — one person's download clears it for the team).
+  // {codes:{code:{state:"updated"|"never", types:[…], last}}}. Downloads made via
+  // View As don't count. Staff get the same view of a chosen org with ?org=.
+  if (sub === "/client-updates" && method === "GET") {
+    let org = isClient ? clientOrg : "";
+    if (!isClient) {
+      const pp = await permissionsFor(env, tid, me).catch(() => ({}));
+      if (!(pp && (pp.FullAccess === "Yes" || pp.Compliance === "Yes"))) return jr({ ok: true, codes: {} }, headers);
+      org = String(q.get("org") || "").toLowerCase();
+    }
+    if (!org) return jr({ ok: true, codes: {} }, headers);
+    const showExtras = !clientTools || !!clientTools.extras;
+    const codes = {};
+    try {
+      const { results: stores } = await env.DB.prepare(
+        "SELECT code, pack_changed FROM compliance_stores WHERE tenant_id=? AND scheme=? AND COALESCE(active,1)=1"
+      ).bind(tid, scheme).all();
+      const { results: ups } = await env.DB.prepare(
+        "SELECT code, type, MAX(uploaded_at) AS up FROM compliance_files WHERE tenant_id=? AND scheme=? AND (type<>'other' OR COALESCE(in_pack,0)=1) " +
+        (showExtras ? "" : "AND type<>'other' ") + "GROUP BY code, type"
+      ).bind(tid, scheme).all();
+      const { results: dls } = await env.DB.prepare(
+        "SELECT code, action, COALESCE(doc_type,'') AS t, MAX(at) AS last FROM client_activity WHERE tenant_id=? AND scheme=? AND LOWER(client_org)=LOWER(?) " +
+        "AND action IN ('pack_download','file_download') AND COALESCE(code,'')<>'' AND viewas_by IS NULL GROUP BY code, action, t"
+      ).bind(tid, scheme, org).all();
+      const changed = {};
+      for (const u of ups || []) { const c = pad4(u.code); (changed[c] = changed[c] || {})[u.type] = u.up; }
+      for (const st of stores || []) {
+        const c = pad4(st.code); let pc = {}; try { pc = JSON.parse(st.pack_changed || "{}") || {}; } catch {}
+        for (const [t, at] of Object.entries(pc)) { const m = (changed[c] = changed[c] || {}); if (!m[t] || at > m[t]) m[t] = at; }
+      }
+      const packDl = {}, typeDl = {};
+      for (const d of dls || []) {
+        const c = pad4(d.code);
+        if (d.action === "pack_download") packDl[c] = d.last > (packDl[c] || "") ? d.last : packDl[c];
+        else { const k = c + "|" + d.t; typeDl[k] = d.last > (typeDl[k] || "") ? d.last : typeDl[k]; }
+      }
+      for (const st of stores || []) {
+        const c = pad4(st.code); const ch = changed[c]; if (!ch || !Object.keys(ch).length) continue;
+        const lastPack = packDl[c] || "";
+        const anyDl = lastPack || Object.keys(typeDl).some(k => k.startsWith(c + "|"));
+        if (!anyDl) { codes[c] = { state: "never" }; continue; }
+        const types = [];
+        for (const [t, at] of Object.entries(ch)) {
+          const seen = [lastPack, typeDl[c + "|" + t] || ""].sort().pop();
+          if (at > seen) types.push(t);
+        }
+        if (types.length) codes[c] = { state: "updated", types, last: lastPack || null };
+      }
+    } catch (e) { return jr({ ok: true, codes: {}, error: String(e && e.message || e) }, headers); }
+    return jr({ ok: true, codes, org }, headers);
+  }
+
   // Which stores an external client has downloaded documents for (office only) —
   // drives the discreet ✓ on the compliance chart.
   if (sub === "/client-downloads" && method === "GET") {
@@ -879,9 +945,10 @@ export async function handle(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     const id = parseInt(b.id, 10);
     if (!id) return jr({ error: "id required" }, headers, 400);
-    const row = await env.DB.prepare("SELECT r2_key FROM compliance_files WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    const row = await env.DB.prepare("SELECT r2_key, scheme, code, type FROM compliance_files WHERE tenant_id=? AND id=?").bind(tid, id).first();
     if (row) { try { await env.JOB_FILES.delete(row.r2_key); } catch {} }
     await env.DB.prepare("DELETE FROM compliance_files WHERE tenant_id=? AND id=?").bind(tid, id).run();
+    if (row) await markPackChanged(env, tid, row.scheme || scheme, row.code, [row.type]);
     return jr({ ok: true }, headers);
   }
 
@@ -900,6 +967,7 @@ export async function handle(request, env, ctx, url, sess) {
       if (!row) return jr({ error: "Not found" }, headers, 404);
       await unpinOthers(env, tid, row.scheme, row.code, row.type, id);
       await env.DB.prepare("UPDATE compliance_files SET pinned=1 WHERE tenant_id=? AND id=?").bind(tid, id).run();
+      await markPackChanged(env, tid, row.scheme, row.code, [row.type]);
       return jr({ ok: true }, headers);
     }
     const sets = [], vals = [];
@@ -909,7 +977,10 @@ export async function handle(request, env, ctx, url, sess) {
     if (b.type != null) { sets.push("type=?"); vals.push(canonType(b.type)); }
     if (!sets.length) return jr({ error: "nothing to update" }, headers, 400);
     vals.push(tid, id);
+    const before = await env.DB.prepare("SELECT scheme, code, type FROM compliance_files WHERE tenant_id=? AND id=?").bind(tid, id).first();
     await env.DB.prepare(`UPDATE compliance_files SET ${sets.join(", ")} WHERE tenant_id=? AND id=?`).bind(...vals).run();
+    if (before && (b.pinned != null || b.inPack != null || b.type != null))
+      await markPackChanged(env, tid, before.scheme, before.code, [before.type, b.type != null ? canonType(b.type) : null]);
     return jr({ ok: true }, headers);
   }
 
