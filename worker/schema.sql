@@ -555,11 +555,14 @@ CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
 CREATE TABLE IF NOT EXISTS hs_documents (
   tenant_id  INTEGER NOT NULL DEFAULT 1,
   id         TEXT PRIMARY KEY,          -- internal id (HSD-<ts>-<rand>)
-  doc_type   TEXT NOT NULL,             -- 'induction' | 'hotworks' | 'rams' | 'incident'
-  ref        TEXT,                      -- human reference, e.g. IND-0001
+  doc_type   TEXT NOT NULL,             -- 'induction' | 'hotworks' | 'cdm' | 'rams' | 'incident' | 'cpp'
+  ref        TEXT,                      -- human reference, e.g. IND-0001 / CDM-0001 / HWP-...
   site       TEXT,                      -- site / project name
   status     TEXT DEFAULT 'open',       -- open | closed
-  data       TEXT NOT NULL,             -- full document JSON (fields + signatures)
+  data       TEXT NOT NULL,             -- full document JSON (fields + signatures + projectFile)
+  project_id TEXT,                      -- linked portal project (site forms); self-migrated via ALTER
+  attachments   TEXT,                   -- JSON [] of appended files (self-migrated)
+  sign_requests TEXT,                   -- JSON [] of remote sign-off requests (self-migrated)
   created_by TEXT,
   created_at TEXT,
   updated_at TEXT
