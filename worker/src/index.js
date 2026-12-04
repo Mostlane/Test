@@ -311,6 +311,9 @@ const worker = {
     ctx.waitUntil(coopsheet.sweepTableFix(env, 1).catch(e => console.error("scheduled co-op sheet table fix:", e)));
     ctx.waitUntil(intakecheck.sweepIntakeCheck(env, 1).catch(e => console.error("scheduled intake check:", e)));
     ctx.waitUntil(intakecheck.sweepLiveIssues(env, 1).catch(e => console.error("scheduled live intake issues:", e)));
+    // Daily CDM reminder to each project's foreman — self-gates to ~07:00 & 13:00
+    // London, deduped per slot/day; no-op when nothing is outstanding.
+    ctx.waitUntil(hs.sweepForemanCdm(env, 1).catch(e => console.error("scheduled foreman CDM reminder:", e)));
     // Outlook unreplied-email → portal task sync. Self-gates to Mon–Fri 07:00–17:00
     // London on the hour + half-hour (every-tick call; it decides the slot itself).
     ctx.waitUntil(emailtasks.sweepUnrepliedEmails(env, ctx, 1).catch(e => console.error("scheduled email-task sync:", e)));

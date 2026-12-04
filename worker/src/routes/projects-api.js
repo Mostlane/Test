@@ -31,6 +31,7 @@ import { createOrUpdateJobFromPayload, listJobs, reconcileRelease, notifyNewlyAs
 import { ratesMap, writeProjFin, renameProjFinKey, deleteProjFinKey } from "./costing.js";
 import { syncSiteToSiteLog, removeSiteFromSiteLog, syncSiteToCompliance, setPOSiteActive } from "./sites.js";
 import { onceMigration } from "../lib/once.js";
+import { sendToUser } from "./push.js";
 
 const PROJ_FIN_KEY = tid => `proj_fin:${tid}`;
 
@@ -219,6 +220,7 @@ function projectView(row, data, fileCount, valuation) {
     links: normLinks(data.links),
     costingKey: (data.links && data.links.costingKey) || normName(row.name),
     visibleTo: Array.isArray(data.visibleTo) ? data.visibleTo : [],
+    foremen: Array.isArray(data.foremen) ? data.foremen : [],   // site foreman(s): get the daily CDM prompt + can complete this project's site forms
     valuation: valuation || null,   // the linked line-item valuation sheet, if any
     todo: computeTodo(row, data, fileCount, valuation),
   };
@@ -418,6 +420,21 @@ export async function handle(request, env, ctx, url, sess) {
       data.links = data.links || {}; data.links.costingKey = key;
     }
     if (Array.isArray(b.visibleTo)) data.visibleTo = sanitiseVisible(b.visibleTo);
+    // Site foreman(s): they get the daily CDM reminder and can complete this
+    // project's site forms (induction / CDM / hot-works) even without full H&S
+    // access — see hs.js isForemanOfProject. Notify anyone newly added.
+    if (Array.isArray(b.foremen)) {
+      const before = new Set((Array.isArray(data.foremen) ? data.foremen : []).map(x => String(x).toLowerCase()));
+      data.foremen = sanitiseVisible(b.foremen);
+      for (const u of data.foremen.filter(x => !before.has(String(x).toLowerCase()))) {
+        ctx?.waitUntil(sendToUser(env, tenantId, u, {
+          title: "👷 You're the site foreman",
+          body: `You're set as foreman for ${name}. You'll be reminded each day to complete the CDM checklist.`,
+          url: "/hs-docs.html?new=cdm&project=" + encodeURIComponent(row.id) + "&site=" + encodeURIComponent(name),
+          tag: "foreman-set:" + row.id,
+        }));
+      }
+    }
     // Rename cascade — everything that keys on the project's name.
     const renamed = name && oldName && name !== oldName;
     if (renamed) {

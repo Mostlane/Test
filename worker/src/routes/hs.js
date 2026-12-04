@@ -280,14 +280,37 @@ export async function handle(request, env, ctx, url, sess) {
     return json({ ok: true, users: clean }, {}, env, request);
   }
 
+  // Projects where the caller is the foreman — their daily CDM duty + whether
+  // today's CDM is already done. Reachable without H&S / Projects access.
+  if (path === "/hs/my-foreman-projects" && method === "GET") {
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    let rows = [];
+    try { const r = await db.prepare("SELECT id, name, number, data FROM projects WHERE tenant_id=? AND (status IS NULL OR status='live')").bind(db.tenantId).all(); rows = r.results || []; } catch {}
+    const meLc = String(me).toLowerCase();
+    const projects = [];
+    for (const p of rows) {
+      let d = {}; try { d = p.data ? JSON.parse(p.data) : {}; } catch {}
+      const fm = Array.isArray(d.foremen) ? d.foremen : [];
+      if (!fm.map(x => String(x).toLowerCase()).includes(meLc)) continue;
+      let done = false;
+      try { const { results } = await db.prepare("SELECT data FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type='cdm'").bind(db.tenantId, p.id).all();
+        for (const r of results || []) { let dd = {}; try { dd = JSON.parse(r.data || "{}"); } catch {} if ((dd.date || "") === today) { done = true; break; } } } catch {}
+      projects.push({ id: p.id, name: p.name, number: p.number, cdmDoneToday: done });
+    }
+    return json({ ok: true, projects }, {}, env, request);
+  }
+
   // List a single project's site forms (induction / CDM / hot-works), newest first.
   if (path === "/hs/project-forms" && method === "GET") {
     const pid = String(q.get("projectId") || "");
     if (!pid) return error("projectId required", 400, env, request);
-    if (!isHS && !(canForm("induction") || canForm("cdm") || canForm("hotworks")))
-      return error("No access to site forms.", 403, env, request);
-    if (!isHS && !(await canSeeProjectById(db, pid, me, perms)))
-      return error("No access to this project.", 403, env, request);
+    const foreman = !isHS && await isForemanOfProject(db, pid, me);
+    if (!isHS && !foreman) {
+      if (!(canForm("induction") || canForm("cdm") || canForm("hotworks")))
+        return error("No access to site forms.", 403, env, request);
+      if (!(await canSeeProjectById(db, pid, me, perms)))
+        return error("No access to this project.", 403, env, request);
+    }
     const { results } = await db.prepare(
       "SELECT id, doc_type, ref, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type IN ('induction','cdm','hotworks') ORDER BY created_at DESC LIMIT 500"
     ).bind(db.tenantId, pid).all();
@@ -303,7 +326,7 @@ export async function handle(request, env, ctx, url, sess) {
         pdfUrl: pf ? await signedFileUrl(env, url.origin, "/project/doc", pf.key, 86400) : "",
       });
     }
-    return json({ ok: true, items, can: { induction: canForm("induction"), cdm: canForm("cdm"), hotworks: canForm("hotworks") } }, {}, env, request);
+    return json({ ok: true, items, can: { induction: canForm("induction") || foreman, cdm: canForm("cdm") || foreman, hotworks: canForm("hotworks") || foreman } }, {}, env, request);
   }
 
   // File a completed form's PDF against its project (rasterised page images from
@@ -318,7 +341,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (!row) return error("Document not found", 404, env, request);
     const pid = row.project_id ? String(row.project_id) : "";
     if (!pid) return error("This form isn't linked to a project.", 400, env, request);
-    if (!isHS && !(SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && await canSeeProjectById(db, pid, me, perms)))
+    if (!isHS && !(await isForemanOfProject(db, pid, me)) && !(SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && await canSeeProjectById(db, pid, me, perms)))
       return error("Not allowed.", 403, env, request);
     const proj = await db.prepare("SELECT id FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, pid).first();
     if (!proj) return error("Project not found", 404, env, request);
@@ -353,7 +376,8 @@ export async function handle(request, env, ctx, url, sess) {
     if (!isHS) {
       const pid = row.project_id ? String(row.project_id) : "";
       const signer = parseArr(row.sign_requests).some(s => s.username === me);
-      const siteOk = SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && pid && await canSeeProjectById(db, pid, me, perms);
+      const foreman = !!pid && await isForemanOfProject(db, pid, me);
+      const siteOk = SITE_FORM_TYPES.has(row.doc_type) && (foreman || (canForm(row.doc_type) && !!pid && await canSeeProjectById(db, pid, me, perms)));
       if (!signer && !siteOk) return error("You don't have access to this document.", 403, env, request);
     }
     let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
@@ -370,13 +394,17 @@ export async function handle(request, env, ctx, url, sess) {
     const isSiteForm = SITE_FORM_TYPES.has(docType);
     let projectId = (typeof b.projectId === "string" && b.projectId.trim()) ? b.projectId.trim() : "";
     if (!isHS) {
-      if (!isSiteForm || !canForm(docType)) return error("You don't have access to complete this form.", 403, env, request);
+      if (!isSiteForm) return error("You don't have access to complete this form.", 403, env, request);
       if (b.id && !projectId) {
         const ex = await db.prepare("SELECT project_id FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, b.id).first();
         projectId = ex && ex.project_id ? String(ex.project_id) : "";
       }
-      if (!projectId || !(await canSeeProjectById(db, projectId, me, perms)))
-        return error("This form must be raised against a project you have access to.", 403, env, request);
+      const foreman = projectId && await isForemanOfProject(db, projectId, me);
+      if (!foreman) {
+        if (!canForm(docType)) return error("You don't have access to complete this form.", 403, env, request);
+        if (!projectId || !(await canSeeProjectById(db, projectId, me, perms)))
+          return error("This form must be raised against a project you have access to.", 403, env, request);
+      }
     }
     const now = new Date().toISOString();
     const site = String(b.site || "").trim();
@@ -716,6 +744,61 @@ async function canSeeProjectById(db, projectId, me, perms) {
     if (!list.length) return true;
     return list.map(x => String(x).toLowerCase()).includes(String(me).toLowerCase());
   } catch { return false; }
+}
+// Is this user a foreman of the given project? A project foreman (set on the
+// project hub, stored in projects.data.foremen) may complete that project's
+// site forms and gets the daily CDM reminder — no other permission needed.
+async function isForemanOfProject(db, projectId, me) {
+  if (!projectId) return false;
+  try {
+    const row = await db.prepare("SELECT data FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, projectId).first();
+    if (!row) return false;
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    const list = Array.isArray(data.foremen) ? data.foremen : [];
+    return list.map(x => String(x).toLowerCase()).includes(String(me).toLowerCase());
+  } catch { return false; }
+}
+
+// Daily reminder cron: push each live project's foreman to complete today's CDM
+// checklist if it isn't done yet. Self-gates to ~07:00 and ~13:00 London and
+// dedupes per slot per day (app_config hs:foremancdm). Call from scheduled().
+export async function sweepForemanCdm(env, tenantId = 1) {
+  const db = tenantDB(env, tenantId);
+  const now = new Date();
+  const lonHour = Number(now.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }).replace(/\D/g, "")) || 0;
+  const slot = lonHour === 7 ? "am" : (lonHour === 13 ? "pm" : null);
+  if (!slot) return;
+  const today = now.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const slotKey = today + ":" + slot;
+  let doneMap = {};
+  try { const r = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key='hs:foremancdm'").bind(db.tenantId).first(); doneMap = r && r.value ? JSON.parse(r.value) : {}; } catch {}
+  if (doneMap[slotKey]) return;   // this slot already processed today
+  await ensureHsCols(db);
+  let projs = [];
+  try {
+    const { results } = await db.prepare("SELECT id, name, data FROM projects WHERE tenant_id=? AND (status IS NULL OR status='live')").bind(db.tenantId).all();
+    for (const p of results || []) { let d = {}; try { d = JSON.parse(p.data || "{}"); } catch {} const fm = Array.isArray(d.foremen) ? d.foremen : []; if (fm.length) projs.push({ id: p.id, name: p.name, foremen: fm }); }
+  } catch {}
+  for (const p of projs) {
+    let done = false;
+    try {
+      const { results } = await db.prepare("SELECT data FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type='cdm'").bind(db.tenantId, p.id).all();
+      for (const r of results || []) { let dd = {}; try { dd = JSON.parse(r.data || "{}"); } catch {} if ((dd.date || "") === today) { done = true; break; } }
+    } catch {}
+    if (done) continue;
+    for (const fm of p.foremen) {
+      try { await sendToUser(env, db.tenantId, fm, {
+        title: "📋 Daily CDM check due",
+        body: `Please complete today's CDM checklist for ${p.name}.`,
+        url: "/hs-docs.html?new=cdm&project=" + encodeURIComponent(p.id) + "&site=" + encodeURIComponent(p.name),
+        tag: "foreman-cdm:" + p.id,
+      }); } catch {}
+    }
+  }
+  doneMap[slotKey] = true;
+  const cutoff = new Date(now.getTime() - 7 * 864e5).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const keep = {}; for (const k of Object.keys(doneMap)) if (k.slice(0, 10) >= cutoff) keep[k] = doneMap[k];
+  try { await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, "hs:foremancdm", JSON.stringify(keep)).run(); } catch {}
 }
 // Build a human reference number, per tenant.
 //   induction / rams / incident : IND-0001, RA01280, INC-0001 (sequential)
