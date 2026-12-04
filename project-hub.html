@@ -192,6 +192,7 @@
         + (FIELD ? "" : todoCard())
         + `<div id="costingCard"></div>`
         + docsCard()
+        + siteFormsCard()
         + (FIELD ? "" : sitelogCard())
         + (CAN ? visibilityCard() : "")
         + (CAN ? requiredCard() : "")
@@ -203,6 +204,7 @@
       loadJobsVisits();
       loadDocs();
       loadDocRefs();
+      loadSiteForms();
     }
 
     function summaryCard() {
@@ -263,6 +265,50 @@
       const html = sectCard("docs", "📁 Project Documents", body, false);
       // Keep the historic anchor id used by other buttons that scroll to it.
       return html.replace('<details class="card"', '<details class="card" id="docsCardEl"');
+    }
+
+    // ── Site forms & permits (H&S: induction / daily CDM / hot works) ──────────
+    // Lists this project's forms and lets a permitted user start a new one. The
+    // completed PDF is filed against the project (see hs.js /hs/doc/file-to-project)
+    // and shows here + in Site Documents. Hidden entirely if the user has no form
+    // access (the loader hides the card on a 403).
+    function siteFormsCard() {
+      const body = `<div id="siteFormsBody"><p class="muted">Loading…</p></div>`;
+      return sectCard("siteforms", "🦺 Site forms & permits", body, true)
+        .replace('<details class="card"', '<details class="card" id="siteFormsCardEl"');
+    }
+    async function loadSiteForms() {
+      const el = g("siteFormsBody"); if (!el) return;
+      let d;
+      try { d = await authFetch("/hs/project-forms?projectId=" + encodeURIComponent(PID)).then(r => r.json()); }
+      catch (e) { el.innerHTML = `<p class="muted">Couldn't load site forms.</p>`; return; }
+      if (!d || !d.ok) { const card = g("siteFormsCardEl"); if (card) card.style.display = "none"; return; }
+      const can = d.can || {};
+      const site = encodeURIComponent(P ? (P.name || "") : "");
+      const newBtn = (type, label) => can[type] ? `<a class="btn small" href="/hs-docs.html?new=${type}&project=${encodeURIComponent(PID)}&site=${site}">+ ${esc(label)}</a>` : "";
+      const buttons = (can.induction || can.cdm || can.hotworks)
+        ? `<div class="act" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">${newBtn("induction","Induction")}${newBtn("cdm","Daily CDM")}${newBtn("hotworks","Hot Works")}</div>` : "";
+      const items = d.items || [];
+      const TYPE = { induction:["📋","Site Induction"], cdm:["📝","Daily CDM Checklist"], hotworks:["🔥","Hot Works Permit"] };
+      let rows;
+      if (!items.length) rows = `<p class="muted">No site forms completed for this project yet.${(can.induction||can.cdm||can.hotworks)?" Tap a button above to start one." : ""}</p>`;
+      else rows = items.map(it => {
+        const t = TYPE[it.doc_type] || ["📄", it.doc_type];
+        const isHw = it.doc_type === "hotworks", closed = it.status === "closed";
+        const notSafe = closed && it.finalAreaCheck === "notsafe";
+        const pill = isHw ? (closed
+            ? (notSafe ? `<span class="pill" style="background:#fdecea;color:#b00020;">⚠️ Closed — NOT SAFE</span>` : `<span class="pill" style="background:#e6f6ec;color:#0a7d33;">✅ Closed</span>`)
+            : `<span class="pill" style="background:#fff6e5;color:#8a5a00;">🟠 Open — needs close-out</span>`) : "";
+        const when = it.date ? esc(it.date) : (it.created_at ? esc(fmtDate(it.created_at)) : "");
+        const pdf = it.pdfUrl ? `<a class="btn small ghost" href="${esc(it.pdfUrl)}" target="_blank" rel="noopener">📄 PDF</a>` : "";
+        const openLink = `<a class="btn small ghost" href="/hs-docs.html?open=${encodeURIComponent(it.id)}">Open</a>`;
+        const closeLink = (isHw && !closed) ? `<a class="btn small" style="background:#0a7d33;color:#fff;" href="/hs-docs.html?open=${encodeURIComponent(it.id)}">Close out</a>` : "";
+        return `<div class="todo">
+          <span class="lbl">${t[0]} ${esc(it.ref || t[1])} ${pill}<small>${esc(t[1])}${when ? " · " + when : ""}${it.created_by ? " · " + esc(it.created_by) : ""}</small></span>
+          <span class="act" style="flex-wrap:wrap;gap:6px;">${pdf}${closeLink}${openLink}</span>
+        </div>`;
+      }).join("");
+      el.innerHTML = buttons + rows;
     }
 
     function sitelogCard() {

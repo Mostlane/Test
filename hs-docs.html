@@ -94,8 +94,11 @@
 
     <!-- HUB -->
     <div id="hub">
-      <p class="muted">Create and store your site health &amp; safety paperwork. Tap a type to see existing documents or start a new one.</p>
-      <div class="tiles" id="tiles"></div>
+      <div class="row" style="justify-content:space-between; align-items:flex-start; gap:10px;">
+        <p class="muted" style="margin:0;">Create and store your site health &amp; safety paperwork. Tap a type to see existing documents or start a new one.</p>
+        <button class="btn grey small hide" id="formUsersBtn" onclick="openFormUsers()" style="white-space:nowrap;">⚙ Who can use forms</button>
+      </div>
+      <div class="tiles" id="tiles" style="margin-top:12px;"></div>
     </div>
 
     <!-- LIST (per type) -->
@@ -118,7 +121,9 @@
       <div class="card">
         <h3 style="margin-top:0;">Site details</h3>
         <div class="grid2">
-          <div><label>Project *</label><input type="text" id="i_project"></div>
+          <div><label>Project *</label>
+            <select id="i_projsel" onchange="onProjSelect('i')"></select>
+            <input type="text" id="i_project" placeholder="Project name" style="margin-top:6px;"></div>
           <div><label>Site address</label><input type="text" id="i_addr"></div>
           <div><label>Site manager</label><input type="text" id="i_mgr"></div>
           <div><label>Start date</label><input type="date" id="i_date"></div>
@@ -153,7 +158,9 @@
       <div class="card">
         <h3 style="margin-top:0;">Project details</h3>
         <div class="grid2">
-          <div><label>Project *</label><input type="text" id="h_project"></div>
+          <div><label>Project *</label>
+            <select id="h_projsel" onchange="onProjSelect('h')"></select>
+            <input type="text" id="h_project" placeholder="Project name" style="margin-top:6px;"></div>
           <div><label>Site</label><input type="text" id="h_site"></div>
           <div><label>Client / PC</label><input type="text" id="h_client"></div>
           <div><label>Date</label><input type="date" id="h_date"></div>
@@ -205,17 +212,63 @@
       <h2 id="hwCloseTitle">Close out Hot Works Permit</h2>
       <div class="card">
         <p class="muted" id="hwClosePermit"></p>
-        <div class="grid2">
-          <div><label>Completion time</label><input type="time" id="c_completion"></div>
-          <div><label class="chk" style="margin-top:26px;"><input type="checkbox" id="c_safe"> Final area declared SAFE</label></div>
+        <p class="muted" style="font-size:12.5px; margin-top:0;">Complete this AFTER the works have finished and the fire watch has been held. The permit is only closed once the area has been re-checked.</p>
+        <label>Completion time</label><input type="time" id="c_completion">
+        <div style="margin:12px 0;">
+          <label class="chk"><input type="checkbox" id="c_fwcont"> Continuous fire watch was maintained during the works</label>
+          <label class="chk"><input type="checkbox" id="c_fw60"> Fire watch remained for at least 60 minutes after completion</label>
+          <label class="chk"><input type="checkbox" id="c_reinspect"> Area re-inspected after 1 hour</label>
         </div>
-        <label>Manager signature</label><div class="sigwrap"><canvas class="sig" id="c_mgrsig"></canvas></div>
+        <label>Final area check *</label>
+        <div class="row" style="gap:18px; margin:4px 0 10px; flex-wrap:wrap;">
+          <label class="chk" style="margin:0;"><input type="radio" name="c_final" value="safe"> ✅ Area declared SAFE</label>
+          <label class="chk" style="margin:0;"><input type="radio" name="c_final" value="notsafe"> ⚠️ Area declared NOT SAFE</label>
+        </div>
+        <label>Closed out by (print name)</label><input type="text" id="c_closername">
+        <label>Notes (any issues left on site)</label><textarea id="c_closenotes" rows="2"></textarea>
+        <label>Signature</label><div class="sigwrap"><canvas class="sig" id="c_mgrsig"></canvas></div>
         <button class="btn grey small noprint" type="button" onclick="clearSig('c_mgrsig')">Clear signature</button>
       </div>
       <p class="msg" id="hwCloseMsg"></p>
       <div class="row">
         <button class="btn" id="hwCloseSave">Close out &amp; save</button>
         <button class="btn grey" id="hwCloseCancel">Cancel</button>
+      </div>
+    </div>
+
+    <!-- FORM: Daily CDM Compliance Checklist -->
+    <div id="formCdm" class="hide">
+      <h2 id="cdmFormTitle">New Daily CDM Checklist</h2>
+      <div class="card">
+        <h3 style="margin-top:0;">Project &amp; site</h3>
+        <div class="grid2">
+          <div><label>Project *</label>
+            <select id="cdm_projsel" onchange="onProjSelect('cdm')"></select>
+            <input type="text" id="cdm_project" placeholder="Project name" style="margin-top:6px;"></div>
+          <div><label>Site location</label><input type="text" id="cdm_site"></div>
+          <div><label>Site manager</label><input type="text" id="cdm_mgr"></div>
+          <div><label>Date</label><input type="date" id="cdm_date"></div>
+        </div>
+      </div>
+      <div id="cdm_sections"></div>
+      <div class="card">
+        <h3 style="margin-top:0;">Notes / actions</h3>
+        <textarea id="cdm_notes" rows="3" placeholder="Anything answered No, actions taken, exceptions…"></textarea>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0;">Sign-off</h3>
+        <div class="grid2">
+          <div><label>Site manager name</label><input type="text" id="cdm_byname"></div>
+          <div><label>Time completed</label><input type="time" id="cdm_time"></div>
+        </div>
+        <label>Signature</label><div class="sigwrap"><canvas class="sig" id="cdm_bysig"></canvas></div>
+        <button class="btn grey small noprint" type="button" onclick="clearSig('cdm_bysig')">Clear signature</button>
+      </div>
+      <p class="msg" id="cdmMsg"></p>
+      <div class="row">
+        <button class="btn" id="cdmSave">Save checklist</button>
+        <button class="btn ghost" id="cdmSaveView">Save &amp; open document</button>
+        <button class="btn grey" onclick="showList('cdm')">Cancel</button>
       </div>
     </div>
 
@@ -380,8 +433,12 @@
 
     <!-- DOCUMENT VIEW (printable) -->
     <div id="docView" class="hide">
-      <div class="row noprint" style="margin-bottom:10px; justify-content:space-between;">
-        <button class="btn hide" id="docCloseBtn" style="background:#0a7d33;">✅ Close out permit</button>
+      <div class="row noprint" style="margin-bottom:10px; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <button class="btn hide" id="docCloseBtn" style="background:#0a7d33;">✅ Close out permit</button>
+          <button class="btn hide" id="fileProjBtn" style="background:#1d4ed8;" onclick="fileCurrentFormToProject(false)">📎 Save PDF to project</button>
+          <span id="filedLink" class="muted" style="font-size:12.5px; align-self:center;"></span>
+        </div>
         <button class="btn" id="producePdfBtn" onclick="producePdf()">🖨️ Print / Save PDF</button>
       </div>
       <div id="docTools" class="noprint hide" style="border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px;background:#f8fafc;">
@@ -409,6 +466,22 @@
         </div>
       </div>
       <div class="doc" id="docBody"></div>
+    </div>
+
+    <!-- SETTINGS: who can use each site form (admins) -->
+    <div id="formUsersModal" class="hide" style="position:fixed; inset:0; background:rgba(6,24,54,.45); z-index:2000; display:flex; align-items:flex-start; justify-content:center; padding:24px 14px; overflow:auto;">
+      <div style="background:#fff; border-radius:14px; max-width:640px; width:100%; padding:18px; box-shadow:0 12px 40px rgba(6,24,54,.25);">
+        <div class="row" style="justify-content:space-between; align-items:center;">
+          <h2 style="margin:0;">Who can use site forms</h2>
+          <button class="btn grey small" onclick="g('formUsersModal').classList.add('hide')">✕</button>
+        </div>
+        <p class="muted" style="font-size:13px;">Pick the portal users who can complete each form on any project they can see. Full H&amp;S / Full Access users can always use every form.</p>
+        <div id="formUsersBody"><p class="muted">Loading…</p></div>
+        <p class="msg" id="formUsersMsg"></p>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="btn" id="formUsersSave" onclick="saveFormUsers()">Save</button>
+        </div>
+      </div>
     </div>
 
   </div>
@@ -465,30 +538,39 @@
   const TYPES = [
     { key:"induction", emoji:"📋", title:"Site Inductions", desc:"Contractor / visitor site inductions", ready:true },
     { key:"hotworks",  emoji:"🔥", title:"Hot Works Permit", desc:"Hot works permit-to-work", ready:true },
+    { key:"cdm",       emoji:"📝", title:"Daily CDM Checklist", desc:"Daily site compliance checklist", ready:true },
     { key:"rams",      emoji:"⚠️", title:"Risk Assessment / RAMS", desc:"Standalone RAMS", ready:true },
     { key:"incident",  emoji:"🚑", title:"Incident / Near-miss", desc:"Accident & near-miss reports", ready:true },
   ];
 
-  let ME = null;
+  let ME = null, IS_HS = false, CAN = { induction:false, cdm:false, hotworks:false };
   (async () => {
     try {
       const me = await authFetch("/auth/me").then(r => r.json());
-      if (!me.ok || !(me.user.FullAccess === "Yes" || me.user.HSPlan === "Yes")) {
+      if (!me.ok) { location.href = "main.html"; return; }
+      ME = me.user;
+      IS_HS = (ME.FullAccess === "Yes" || ME.HSPlan === "Yes");
+      // Per-form allow-list for this user — lets a permitted site manager in even
+      // without full H&S access (for the project-scoped site forms).
+      try { const fu = await authFetch("/hs/form-users").then(r => r.json()); if (fu && fu.ok && fu.can) CAN = fu.can; } catch (e) {}
+      if (!IS_HS && !(CAN.induction || CAN.cdm || CAN.hotworks)) {
         alert("This page needs H&S access."); location.href = "main.html"; return;
       }
-      ME = me.user;
     } catch (e) { location.href = "main.html"; return; }
-    // Overlay the tenant's saved hazard/control library over the seeded one.
-    try {
+    if (ME.FullAccess === "Yes") { const b = g("formUsersBtn"); if (b) b.classList.remove("hide"); }
+    // Overlay the tenant's saved hazard/control library over the seeded one (H&S only).
+    if (IS_HS) { try {
       const lib = await authFetch("/hs/library").then(r => r.json());
       if (lib && lib.ok && lib.library && lib.library.hazards && lib.library.workTypes)
         Object.assign(window.HS_RAMS, { hazards: lib.library.hazards, workTypes: lib.library.workTypes });
-    } catch (e) {}
+    } catch (e) {} }
     buildHub();
     showHub();
-    wireRaAiStep();
-    // Deep-links from a Project: ?open=<docId> opens a RAMS; ?newRams=1&site=&project=
-    // starts a new RAMS pre-filled with the site and remembers the project to link back.
+    try { wireRaAiStep(); } catch (e) {}
+    // Deep-links:
+    //   ?open=<docId>                               open a document
+    //   ?newRams=1&site=&project=                   new RAMS, pre-filled + linked back
+    //   ?new=induction|cdm|hotworks&project=&site=  new site form against a project
     try {
       const qs = new URLSearchParams(location.search);
       if (qs.get("project")) PENDING_PROJECT = qs.get("project");
@@ -497,6 +579,11 @@
         newRams();
         const site = qs.get("site") || "";
         if (site) { g("r_site").value = site; g("r_task").value = site; }
+      } else if (qs.get("new")) {
+        const t = qs.get("new"), site = qs.get("site") || "";
+        if (t === "induction") { newInduction(); if (site) g("i_addr").value = site; }
+        else if (t === "hotworks") { newHotworks(); if (site) g("h_site").value = site; }
+        else if (t === "cdm") { newCdm(); if (site) g("cdm_site").value = site; }
       }
     } catch (e) {}
   })();
@@ -508,18 +595,36 @@
   }
 
   function buildHub() {
-    g("tiles").innerHTML = TYPES.map(t => `
-      <button class="tile" onclick="showList('${t.key}')">
-        <div class="emoji">${t.emoji}</div>
-        <h3>${esc(t.title)}</h3>
-        <p class="muted">${esc(t.desc)}${t.ready ? "" : " · coming soon"}</p>
-      </button>`).join("")
-      + `<button class="tile" onclick="openPlan()">
-           <div class="emoji">🏗️</div><h3>Construction Phase Plan</h3>
-           <p class="muted">Full project H&amp;S plan · wizard with 🤖 AI</p>
-         </button>`;
+    if (IS_HS) {
+      g("tiles").innerHTML = TYPES.map(t => `
+        <button class="tile" onclick="showList('${t.key}')">
+          <div class="emoji">${t.emoji}</div>
+          <h3>${esc(t.title)}</h3>
+          <p class="muted">${esc(t.desc)}${t.ready ? "" : " · coming soon"}</p>
+        </button>`).join("")
+        + `<button class="tile" onclick="openPlan()">
+             <div class="emoji">🏗️</div><h3>Construction Phase Plan</h3>
+             <p class="muted">Full project H&amp;S plan · wizard with 🤖 AI</p>
+           </button>`;
+      return;
+    }
+    // Site managers (not full H&S access): start a form for the types they're
+    // allowed, against any project they can see. Browsing all documents is H&S-only.
+    const avail = [
+      CAN.induction && ["induction","📋","New Site Induction","Induct a contractor on a project"],
+      CAN.cdm && ["cdm","📝","New Daily CDM Checklist","Daily site compliance check"],
+      CAN.hotworks && ["hotworks","🔥","New Hot Works Permit","Raise &amp; close out a hot works permit"],
+    ].filter(Boolean);
+    g("tiles").innerHTML =
+      `<p class="muted" style="grid-column:1/-1; margin:0 0 4px;">Start a site form below, or open a project and use its <b>Site forms &amp; permits</b> section.</p>` +
+      (avail.length ? avail.map(a => `
+        <button class="tile" onclick="startForm('${a[0]}')">
+          <div class="emoji">${a[1]}</div><h3>${esc(a[2])}</h3><p class="muted">${a[3]}</p>
+        </button>`).join("")
+      : `<p class="muted" style="grid-column:1/-1;">You don't have any site forms assigned yet — ask the office to give you access.</p>`);
   }
-  const VIEWS = ["hub","list","formInduction","formHotworks","formHwClose","formRams","formIncident","docView"];
+  function startForm(t) { if (t === "induction") newInduction(); else if (t === "cdm") newCdm(); else if (t === "hotworks") newHotworks(); }
+  const VIEWS = ["hub","list","formInduction","formHotworks","formHwClose","formCdm","formRams","formIncident","docView"];
   function showHub(){ VIEWS.forEach(i=>g(i).classList.add("hide")); g("hub").classList.remove("hide"); g("backHub").classList.add("hide"); }
   function show(id){ VIEWS.forEach(i=>g(i).classList.add("hide")); g(id).classList.remove("hide"); g("backHub").classList.remove("hide"); }
 
@@ -561,6 +666,7 @@
   g("newBtn").onclick = () => {
     if (curType === "induction") newInduction();
     else if (curType === "hotworks") newHotworks();
+    else if (curType === "cdm") newCdm();
     else if (curType === "rams") newRams();
     else if (curType === "incident") newIncident();
   };
@@ -585,6 +691,240 @@
   }
   function clearSig(id){ pads[id] && pads[id].clear(); }
   const sigVal = id => pads[id] ? pads[id].get() : "";
+
+  // ── Projects (link a site form to a real project record) ─────────────────────
+  let PROJECTS = [], projectsLoaded = false;
+  async function loadProjects() {
+    if (projectsLoaded) return;
+    try {
+      const d = await authFetch("/projects/list").then(r => r.json());
+      PROJECTS = ((d && d.projects) || []).map(p => ({ id: p.id, name: p.name, number: p.number }));
+    } catch (e) { PROJECTS = []; }
+    projectsLoaded = true;
+  }
+  function fillProjectSelect(prefix, selectedId) {
+    const sel = g(prefix + "_projsel"); if (!sel) return;
+    sel.innerHTML = ['<option value="">— Select a project —</option>']
+      .concat(PROJECTS.map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? "selected" : ""}>${esc((p.number ? p.number + " · " : "") + p.name)}</option>`))
+      .concat(['<option value="__other__">Other / not linked…</option>']).join("");
+    if (selectedId && PROJECTS.some(p => p.id === selectedId)) sel.value = selectedId;
+    onProjSelect(prefix);
+  }
+  function onProjSelect(prefix) {
+    const sel = g(prefix + "_projsel"), nameEl = g(prefix + "_project"); if (!sel || !nameEl) return;
+    const v = sel.value;
+    if (v && v !== "__other__") {
+      const p = PROJECTS.find(x => x.id === v);
+      if (p) { nameEl.value = p.name; nameEl.readOnly = true; nameEl.style.background = "#eef2f7"; }
+    } else {
+      nameEl.readOnly = false; nameEl.style.background = "";
+      if (v === "__other__" && !nameEl.value) { try { nameEl.focus(); } catch (e) {} }
+    }
+  }
+  const projectIdOf = prefix => { const sel = g(prefix + "_projsel"); const v = sel ? sel.value : ""; return v === "__other__" ? "" : v; };
+
+  // ── File a completed site form's PDF against its project ──────────────────────
+  // Rasterises the on-screen document (same engine as the RAMS PDF) and posts it;
+  // the worker writes one PDF into the project's documents ("Site Forms" area),
+  // replacing any earlier copy, so it's viewable from the project at any time.
+  const SITE_FORM = new Set(["induction", "hotworks", "cdm"]);
+  let FILE_AFTER_OPEN = false;
+  async function fileCurrentFormToProject(silent) {
+    if (!DOC_CUR || !DOC_CUR.projectId || !SITE_FORM.has(DOC_CUR.doc_type)) { if (!silent) alert("This form isn't linked to a project."); return; }
+    const el = g("docBody"); if (!window.HSCaptureDoc || !el) { if (!silent) alert("Can't capture the document on this device."); return; }
+    const btn = g("fileProjBtn"); const old = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Saving to project…"; }
+    try {
+      const pages = await window.HSCaptureDoc(el, { continuous: true });
+      const r = await authFetch("/hs/doc/file-to-project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: DOC_CUR.id, pages }) }).then(r => r.json());
+      if (!r.ok) throw new Error(r.error || "failed");
+      if (btn) btn.textContent = "✓ Saved to project";
+      const fl = g("filedLink"); if (fl) fl.innerHTML = r.url ? `📄 <a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener">Filed to the project</a>` : "📄 PDF saved to the project";
+      setTimeout(() => { if (btn) { btn.textContent = old; btn.disabled = false; } }, 2500);
+    } catch (e) { if (btn) { btn.textContent = old; btn.disabled = false; } if (!silent) alert("Couldn't save the PDF to the project — " + e.message); }
+  }
+  function meName() { return ME ? (((ME.FirstName || "") + " " + (ME.LastName || "")).trim() || ME.Username || "") : ""; }
+
+  // ── Daily CDM Compliance Checklist ───────────────────────────────────────────
+  const CDM_SECTIONS = [
+    { title: "Documentation & Displays", items: [
+      "F10 Notification is displayed on site (if applicable)",
+      "Construction Phase Plan available and up to date",
+      "Site rules displayed clearly",
+      "Emergency contact details and procedures displayed",
+      "Health & Safety File progress updated (if applicable)",
+      "Daily briefing / task briefing delivered and logged",
+      "RAMS reviewed and relevant to tasks being undertaken today",
+      "Permits to work issued (if required) - e.g. hot works, roof access",
+    ]},
+    { title: "Workforce & Supervision", items: [
+      "All personnel signed in",
+      "Site-specific inductions completed for any new starters",
+      "PPE worn correctly by all operatives",
+      "Subcontractors supervised and working within agreed RAMS",
+      "Safe systems of work being followed",
+      "Toolbox talk or safety discussion logged (if applicable)",
+    ]},
+    { title: "Plant, Equipment & Temporary Works", items: [
+      "All plant/equipment in good condition and checked (daily inspection)",
+      "PAT tested tools only in use",
+      "Scaffold / towers / ladders inspected and tagged",
+      "Temporary electrics and lighting secured and RCD-protected",
+      "Exclusion zones and barriers in place (if required)",
+    ]},
+    { title: "Emergency & Incident Management", items: [
+      "Fire extinguishers inspected (visually)",
+      "Escape routes clear and known to all",
+      "First aider on site today",
+      "No incidents or near misses reported today",
+      "If incident occurred, report completed and action taken",
+    ]},
+    { title: "Housekeeping & Hazard Checks", items: [
+      "Morning site walk completed before shift start",
+      "All walkways and access routes clear",
+      "No trailing cables or slip/trip hazards",
+      "All work at height areas tidy and materials secure",
+      "Waste and materials stored safely",
+      "Scaffold and working platforms tidy and compliant",
+      "Low level housekeeping acceptable",
+      "High level housekeeping acceptable",
+      "Dust and noise control measures in place",
+      "End-of-day site check completed and signed off",
+    ]},
+  ];
+  function renderCdmSections(answers) {
+    const a = answers || {};
+    g("cdm_sections").innerHTML = CDM_SECTIONS.map((sec, s) => `
+      <div class="card">
+        <h3 style="margin-top:0;">${esc(sec.title)}</h3>
+        ${sec.items.map((it, i) => { const nm = "cdm_" + s + "_" + i, v = a[s + "-" + i] || ""; return `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; border-top:1px solid #f0f3f7;">
+            <span style="flex:1; font-size:13.5px;">${esc(it)}</span>
+            <span style="white-space:nowrap; display:flex; gap:10px; font-size:13px;">
+              <label style="margin:0;"><input type="radio" name="${nm}" value="yes" ${v === "yes" ? "checked" : ""}> Yes</label>
+              <label style="margin:0;"><input type="radio" name="${nm}" value="no" ${v === "no" ? "checked" : ""}> No</label>
+              <label style="margin:0;"><input type="radio" name="${nm}" value="na" ${v === "na" ? "checked" : ""}> N/A</label>
+            </span>
+          </div>`; }).join("")}
+      </div>`).join("");
+  }
+  function collectCdmAnswers() {
+    const out = {};
+    CDM_SECTIONS.forEach((sec, s) => sec.items.forEach((_, i) => { const el = document.querySelector(`input[name="cdm_${s}_${i}"]:checked`); if (el) out[s + "-" + i] = el.value; }));
+    return out;
+  }
+  function newCdm() {
+    editId = null;
+    g("cdmFormTitle").textContent = "New Daily CDM Checklist";
+    ["cdm_project","cdm_site","cdm_mgr","cdm_byname","cdm_time","cdm_notes"].forEach(i => g(i).value = "");
+    g("cdm_date").value = new Date().toISOString().slice(0, 10);
+    g("cdm_time").value = new Date().toTimeString().slice(0, 5);
+    g("cdm_mgr").value = g("cdm_byname").value = meName();
+    renderCdmSections(null);
+    g("cdmMsg").textContent = "";
+    show("formCdm");
+    loadProjects().then(() => fillProjectSelect("cdm", PENDING_PROJECT || ""));
+    setTimeout(() => initSig("cdm_bysig", ""), 30);
+  }
+  function fillCdm(doc) {
+    const x = doc.data || {};
+    g("cdmFormTitle").textContent = "Edit Daily CDM Checklist — " + (doc.ref || "");
+    g("cdm_project").value = x.project || doc.site || ""; g("cdm_site").value = x.siteLocation || "";
+    g("cdm_mgr").value = x.siteManager || ""; g("cdm_date").value = x.date || "";
+    g("cdm_byname").value = x.byName || ""; g("cdm_time").value = x.timeCompleted || ""; g("cdm_notes").value = x.notes || "";
+    renderCdmSections(x.answers || null);
+    show("formCdm");
+    loadProjects().then(() => fillProjectSelect("cdm", doc.projectId || ""));
+    setTimeout(() => initSig("cdm_bysig", x.bySignature || ""), 30);
+  }
+  function collectCdm() {
+    return {
+      project: g("cdm_project").value.trim(), siteLocation: g("cdm_site").value.trim(),
+      siteManager: g("cdm_mgr").value.trim(), date: g("cdm_date").value,
+      answers: collectCdmAnswers(), notes: g("cdm_notes").value.trim(),
+      byName: g("cdm_byname").value.trim(), timeCompleted: g("cdm_time").value, bySignature: sigVal("cdm_bysig"),
+    };
+  }
+  async function saveCdm(openAfter) {
+    const data = collectCdm(); const projectId = projectIdOf("cdm");
+    const msg = g("cdmMsg"); msg.className = "msg";
+    if (!data.project) { msg.className = "msg err"; msg.textContent = "Project is required."; return; }
+    g("cdmSave").disabled = g("cdmSaveView").disabled = true; msg.textContent = "Saving…";
+    try {
+      const body = { doc_type: "cdm", site: data.project, projectId, data, ...(editId ? { id: editId } : {}) };
+      const r = await authFetch("/hs/doc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
+      if (!r.ok) throw new Error(r.error || "save failed");
+      const id = editId || r.id;
+      msg.className = "msg ok"; msg.textContent = "Saved" + (r.ref ? " as " + r.ref : "") + ".";
+      if (projectId) FILE_AFTER_OPEN = true;
+      if (openAfter || projectId) openDoc(id); else showList("cdm");
+    } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't save — " + e.message; }
+    finally { g("cdmSave").disabled = g("cdmSaveView").disabled = false; }
+  }
+  function renderCdm(doc) {
+    const x = doc.data || {};
+    const ans = x.answers || {};
+    const aLabel = v => v === "yes" ? '<span style="color:#0a7d33;font-weight:700;">Yes</span>' : v === "no" ? '<span style="color:#b00020;font-weight:700;">No</span>' : v === "na" ? '<span class="muted">N/A</span>' : '<span class="muted">—</span>';
+    const sections = CDM_SECTIONS.map((sec, s) => `
+      <h3>${esc(sec.title.toUpperCase())}</h3>
+      <div style="font-size:13px; line-height:1.7;">
+        ${sec.items.map((it, i) => `<div style="display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid #f0f0f0; padding:2px 0;"><span>${esc(it)}</span><span style="white-space:nowrap;">${aLabel(ans[s + "-" + i])}</span></div>`).join("")}
+      </div>`).join("");
+    return `
+      <h2>Daily CDM Compliance Checklist</h2>
+      <p class="ref">Document No: ${esc(doc.ref || "—")}</p>
+      <h3>PROJECT &amp; SITE</h3>
+      <div class="kv">
+        <div><b>Project:</b> ${esc(x.project || "")}</div><div><b>Site location:</b> ${esc(x.siteLocation || "")}</div>
+        <div><b>Site manager:</b> ${esc(x.siteManager || "")}</div><div><b>Date:</b> ${esc(fmtDate(x.date))}</div>
+      </div>
+      ${sections}
+      ${x.notes ? `<h3>NOTES / ACTIONS</h3><p>${esc(x.notes).replace(/\n/g, "<br>")}</p>` : ""}
+      <h3>SIGN-OFF</h3>
+      <div class="kv"><div><b>Site manager:</b> ${esc(x.byName || "")}</div><div><b>Time completed:</b> ${esc(x.timeCompleted || "")}</div></div>
+      <div class="sig" style="margin-top:6px;"><b>Signature:</b><br>${sigImg(x.bySignature)}</div>
+      <div class="foot">Generated by the Mostlane portal · ${esc(doc.ref || "")} · Created ${esc(fmtDate(doc.created_at))} by ${esc(doc.created_by || "")}</div>`;
+  }
+  g("cdmSave").onclick = () => saveCdm(false);
+  g("cdmSaveView").onclick = () => saveCdm(true);
+
+  // ── Who-can-use-forms settings (admins) ──────────────────────────────────────
+  let FU_USERS = [];
+  async function openFormUsers() {
+    g("formUsersModal").classList.remove("hide");
+    g("formUsersMsg").textContent = "";
+    const body = g("formUsersBody"); body.innerHTML = `<p class="muted">Loading…</p>`;
+    try {
+      const [fu, us] = await Promise.all([
+        authFetch("/hs/form-users").then(r => r.json()),
+        authFetch("/users").then(r => r.json()),
+      ]);
+      const lists = (fu && fu.users) || { induction: [], cdm: [], hotworks: [] };
+      FU_USERS = ((us && us.Users) || []).map(u => ({ un: u.Username, name: ((u.FirstName || "") + " " + (u.LastName || "")).trim() || u.Username }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const group = (key, label) => `
+        <div style="margin:10px 0;">
+          <h4 style="margin:0 0 6px;">${label}</h4>
+          <div style="max-height:150px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px;">
+            ${FU_USERS.map(u => `<label class="chk" style="margin:0;"><input type="checkbox" data-fu="${key}" value="${esc(u.un)}" ${(lists[key] || []).map(String).includes(String(u.un)) ? "checked" : ""}> ${esc(u.name)}</label>`).join("") || '<span class="muted">No users.</span>'}
+          </div>
+        </div>`;
+      body.innerHTML = group("induction", "📋 Site Inductions") + group("cdm", "📝 Daily CDM Checklist") + group("hotworks", "🔥 Hot Works Permit");
+    } catch (e) { body.innerHTML = `<p class="msg err">Couldn't load — ${esc(e.message)}</p>`; }
+  }
+  async function saveFormUsers() {
+    const pick = key => [...document.querySelectorAll(`input[data-fu="${key}"]:checked`)].map(el => el.value);
+    const payload = { induction: pick("induction"), cdm: pick("cdm"), hotworks: pick("hotworks") };
+    const msg = g("formUsersMsg"); msg.className = "msg"; msg.textContent = "Saving…";
+    g("formUsersSave").disabled = true;
+    try {
+      const r = await authFetch("/hs/form-users", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(r => r.json());
+      if (!r.ok) throw new Error(r.error || "failed");
+      msg.className = "msg ok"; msg.textContent = "Saved ✓";
+      setTimeout(() => g("formUsersModal").classList.add("hide"), 700);
+    } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't save — " + e.message; }
+    finally { g("formUsersSave").disabled = false; }
+  }
 
   // ── Induction form ───────────────────────────────────────────────────────────
   let editId = null, curDocData = null, curEditStatus = "open";
@@ -620,10 +960,12 @@
     g("indFormTitle").textContent = "New Site Induction";
     ["i_project","i_addr","i_mgr","i_byname"].forEach(i => g(i).value = "");
     g("i_date").value = new Date().toISOString().slice(0,10);
+    g("i_mgr").value = meName();
     renderBriefing(null);
     g("i_contractors").innerHTML = "";
     g("indMsg").textContent = "";
     show("formInduction");
+    loadProjects().then(() => fillProjectSelect("i", PENDING_PROJECT || ""));
     setTimeout(() => { initSig("i_bysig",""); contractorRow(); }, 30);
   }
   async function editDoc(id) {
@@ -632,6 +974,7 @@
     editId = id;
     if (d.doc.doc_type === "induction") fillInduction(d.doc);
     else if (d.doc.doc_type === "hotworks") fillHotworks(d.doc);
+    else if (d.doc.doc_type === "cdm") fillCdm(d.doc);
     else if (d.doc.doc_type === "rams") fillRams(d.doc);
     else if (d.doc.doc_type === "incident") fillIncident(d.doc);
   }
@@ -644,6 +987,7 @@
     renderBriefing(x.briefing || null);
     g("i_contractors").innerHTML = "";
     show("formInduction");
+    loadProjects().then(() => fillProjectSelect("i", doc.projectId || ""));
     setTimeout(() => {
       initSig("i_bysig", x.inductorSignature || "");
       (x.contractors && x.contractors.length ? x.contractors : [{}]).forEach(c => contractorRow(c));
@@ -664,17 +1008,18 @@
   }
 
   async function saveInduction(openAfter) {
-    const data = collectInduction();
+    const data = collectInduction(); const projectId = projectIdOf("i");
     const msg = g("indMsg"); msg.className = "msg";
     if (!data.project) { msg.className = "msg err"; msg.textContent = "Project is required."; return; }
     g("indSave").disabled = g("indSaveView").disabled = true; msg.textContent = "Saving…";
     try {
-      const body = { doc_type:"induction", site:data.project, data, ...(editId ? { id: editId } : {}) };
+      const body = { doc_type:"induction", site:data.project, projectId, data, ...(editId ? { id: editId } : {}) };
       const r = await authFetch("/hs/doc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) }).then(r => r.json());
       if (!r.ok) throw new Error(r.error || "save failed");
       const id = editId || r.id;
       msg.className = "msg ok"; msg.textContent = "Saved" + (r.ref ? " as " + r.ref : "") + ".";
-      if (openAfter) openDoc(id); else showList("induction");
+      if (projectId) FILE_AFTER_OPEN = true;
+      if (openAfter || projectId) openDoc(id); else showList("induction");
     } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't save — " + e.message; }
     finally { g("indSave").disabled = g("indSaveView").disabled = false; }
   }
@@ -710,11 +1055,13 @@
     g("hwFormTitle").textContent = "New Hot Works Permit";
     ["h_project","h_site","h_client","h_issuedby","h_validfrom","h_validuntil","h_location","h_nature","h_equipment","h_watchname","h_byname"].forEach(i => g(i).value = "");
     g("h_date").value = new Date().toISOString().slice(0,10);
+    g("h_issuedby").value = g("h_byname").value = meName();
     renderChecks("h_fire", HW_FIRE, null);
     renderChecks("h_watch", HW_WATCH, null);
     g("h_operatives").innerHTML = "";
     g("hwMsg").textContent = "";
     show("formHotworks");
+    loadProjects().then(() => fillProjectSelect("h", PENDING_PROJECT || ""));
     setTimeout(() => { initSig("h_bysig",""); hwOperativeRow(); }, 30);
   }
   function fillHotworks(doc) {
@@ -730,6 +1077,7 @@
     renderChecks("h_watch", HW_WATCH, x.watch || null);
     g("h_operatives").innerHTML = "";
     show("formHotworks");
+    loadProjects().then(() => fillProjectSelect("h", doc.projectId || ""));
     setTimeout(() => {
       initSig("h_bysig", x.issuedBySignature || "");
       (x.operatives && x.operatives.length ? x.operatives : [{}]).forEach(o => hwOperativeRow(o));
@@ -764,14 +1112,16 @@
     // Merge over any existing data (e.g. keep close-out fields if this permit
     // was already closed) and preserve its current status.
     const data = { ...(curDocData || {}), ...collected };
+    const projectId = projectIdOf("h");
     g("hwSave").disabled = g("hwSaveView").disabled = true; msg.textContent = "Saving…";
     try {
-      const body = { doc_type:"hotworks", site:(data.site || data.project), status: curEditStatus, data, ...(editId ? { id: editId } : {}) };
+      const body = { doc_type:"hotworks", site:(data.site || data.project), status: curEditStatus, projectId, data, ...(editId ? { id: editId } : {}) };
       const r = await authFetch("/hs/doc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) }).then(r => r.json());
       if (!r.ok) throw new Error(r.error || "save failed");
       const id = editId || r.id;
       msg.className = "msg ok"; msg.textContent = "Saved" + (r.ref ? " as " + r.ref : "") + ".";
-      if (openAfter) openDoc(id); else showList("hotworks");
+      if (projectId) FILE_AFTER_OPEN = true;
+      if (openAfter || projectId) openDoc(id); else showList("hotworks");
     } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't save — " + e.message; }
     finally { g("hwSave").disabled = g("hwSaveView").disabled = false; }
   }
@@ -784,11 +1134,18 @@
     const d = await authFetch("/hs/doc?id=" + encodeURIComponent(id)).then(r => r.json());
     if (!d.ok) return alert("Couldn't load that permit.");
     closeDocId = id; closeDocData = d.doc.data || {};
+    if (d.doc.projectId && !closeDocData.projectId) closeDocData.projectId = d.doc.projectId;
     g("hwCloseTitle").textContent = "Close out — " + (d.doc.ref || "");
     g("hwClosePermit").textContent = "Permit " + (d.doc.ref || "") + (closeDocData.site ? " · " + closeDocData.site : "");
     const now = new Date();
-    g("c_completion").value = String(now.getHours()).padStart(2,"0") + ":" + String(now.getMinutes()).padStart(2,"0");
-    g("c_safe").checked = true;
+    g("c_completion").value = closeDocData.completionTime || (String(now.getHours()).padStart(2,"0") + ":" + String(now.getMinutes()).padStart(2,"0"));
+    g("c_fwcont").checked = closeDocData.fireWatchContinuous !== false;
+    g("c_fw60").checked = closeDocData.fireWatch60 !== false;
+    g("c_reinspect").checked = closeDocData.reInspected !== false;
+    const prevFinal = closeDocData.finalAreaCheck === "notsafe" ? "notsafe" : "safe";
+    const fr = document.querySelector(`input[name="c_final"][value="${prevFinal}"]`); if (fr) fr.checked = true;
+    g("c_closername").value = closeDocData.closerName || meName();
+    g("c_closenotes").value = closeDocData.closeNotes || "";
     g("hwCloseMsg").textContent = "";
     show("formHwClose");
     setTimeout(() => initSig("c_mgrsig", closeDocData.managerSignature || ""), 30);
@@ -796,11 +1153,24 @@
   g("hwCloseCancel").onclick = () => openDoc(closeDocId);
   g("hwCloseSave").onclick = async () => {
     const msg = g("hwCloseMsg"); msg.className = "msg";
-    const data = { ...closeDocData, completionTime:g("c_completion").value, finalSafe:g("c_safe").checked, managerSignature: sigVal("c_mgrsig"), closedAt: new Date().toISOString() };
+    const finalRadio = document.querySelector('input[name="c_final"]:checked');
+    const finalAreaCheck = finalRadio ? finalRadio.value : "";
+    if (!finalAreaCheck) { msg.className = "msg err"; msg.textContent = "Please confirm whether the area is SAFE or NOT SAFE."; return; }
+    if (!sigVal("c_mgrsig")) { msg.className = "msg err"; msg.textContent = "A signature is required to close the permit."; return; }
+    const data = { ...closeDocData,
+      completionTime: g("c_completion").value,
+      fireWatchContinuous: g("c_fwcont").checked, fireWatch60: g("c_fw60").checked, reInspected: g("c_reinspect").checked,
+      finalAreaCheck, finalSafe: finalAreaCheck === "safe",
+      closerName: g("c_closername").value.trim(), closeNotes: g("c_closenotes").value.trim(),
+      managerSignature: sigVal("c_mgrsig"), closedAt: new Date().toISOString(), closedBy: meName(),
+    };
     g("hwCloseSave").disabled = true; msg.textContent = "Saving…";
     try {
-      const r = await authFetch("/hs/doc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ id: closeDocId, doc_type:"hotworks", site:(data.site||data.project), status:"closed", data }) }).then(r => r.json());
+      const body = { id: closeDocId, doc_type:"hotworks", site:(data.site||data.project), status:"closed", data };
+      if (closeDocData.projectId) body.projectId = closeDocData.projectId;
+      const r = await authFetch("/hs/doc", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) }).then(r => r.json());
       if (!r.ok) throw new Error(r.error || "save failed");
+      if (closeDocData.projectId) FILE_AFTER_OPEN = true;
       openDoc(closeDocId);
     } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't close out — " + e.message; }
     finally { g("hwCloseSave").disabled = false; }
@@ -1296,6 +1666,7 @@
     if (d.doc.doc_type === "hotworks" && d.doc.status !== "closed") { cb.classList.remove("hide"); cb.onclick = () => closeOutPermit(id); }
     if (d.doc.doc_type === "induction") g("docBody").innerHTML = renderInduction(d.doc);
     else if (d.doc.doc_type === "hotworks") g("docBody").innerHTML = renderHotworks(d.doc);
+    else if (d.doc.doc_type === "cdm") g("docBody").innerHTML = renderCdm(d.doc);
     else if (d.doc.doc_type === "rams") g("docBody").innerHTML = renderRams(d.doc);
     else if (d.doc.doc_type === "incident") g("docBody").innerHTML = renderIncident(d.doc);
     else g("docBody").innerHTML = `<p class="muted">Viewer for this type is coming soon.</p>`;
@@ -1303,6 +1674,15 @@
     const tools = g("docTools");
     if (d.doc.doc_type === "rams") { tools.classList.remove("hide"); renderDocTools(d.doc); loadUserSuggest(); }
     else tools.classList.add("hide");
+    // Site forms linked to a project: offer "save PDF to project" + show the filed
+    // copy, and auto-file right after a save/close (FILE_AFTER_OPEN).
+    const fpb = g("fileProjBtn"), fl = g("filedLink");
+    if (SITE_FORM.has(d.doc.doc_type) && d.doc.projectId) {
+      if (fpb) fpb.classList.remove("hide");
+      const pf = d.doc.data && d.doc.data.projectFile;
+      if (fl) fl.innerHTML = pf ? "📄 PDF saved to the project" : "";
+      if (FILE_AFTER_OPEN) { FILE_AFTER_OPEN = false; setTimeout(() => fileCurrentFormToProject(true), 450); }
+    } else { if (fpb) fpb.classList.add("hide"); if (fl) fl.textContent = ""; FILE_AFTER_OPEN = false; }
   }
   // Produce the PDF: RAMS → generated colour-faithful portrait PDF (ref + page
   // footer, no browser date/title/URL); other doc types → browser print.
@@ -1449,8 +1829,11 @@
     const x = doc.data || {};
     const closed = doc.status === "closed";
     const expired = !closed && x.expiresAt && Date.parse(x.expiresAt) < Date.now();
+    const notSafe = closed && x.finalAreaCheck === "notsafe";
     const banner = closed
-      ? `<div style="background:#e6f6ec;color:#0a7d33;border:1px solid #b6e3c6;padding:8px 12px;border-radius:8px;text-align:center;font-weight:700;margin-bottom:12px;">✅ CLOSED OUT${x.closedAt ? " — " + esc(new Date(x.closedAt).toLocaleString("en-GB")) : ""}</div>`
+      ? (notSafe
+          ? `<div style="background:#fdecea;color:#b00020;border:1px solid #f5c2c0;padding:8px 12px;border-radius:8px;text-align:center;font-weight:700;margin-bottom:12px;">⚠️ CLOSED — AREA LEFT NOT SAFE${x.closedAt ? " — " + esc(new Date(x.closedAt).toLocaleString("en-GB")) : ""}</div>`
+          : `<div style="background:#e6f6ec;color:#0a7d33;border:1px solid #b6e3c6;padding:8px 12px;border-radius:8px;text-align:center;font-weight:700;margin-bottom:12px;">✅ CLOSED OUT${x.closedAt ? " — " + esc(new Date(x.closedAt).toLocaleString("en-GB")) : ""}</div>`)
       : `<div style="background:${expired?"#fdecea":"#fff6e5"};color:${expired?"#b00020":"#8a5a00"};border:1px solid ${expired?"#f5c2c0":"#f0d9a6"};padding:8px 12px;border-radius:8px;text-align:center;font-weight:700;margin-bottom:12px;">${expired?"⚠️ OPEN — CLOSE-OUT OVERDUE":"🟠 OPEN — not yet closed out"}${x.validUntil ? " · valid until " + esc(x.validUntil) : ""}</div>`;
     const ticks = (all, chosen) => `<div style="font-family:monospace; font-size:13px; line-height:1.7;">` +
       all.map(t => `<div>[${(chosen||[]).includes(t) ? "X" : "&nbsp;"}] ${esc(t)}</div>`).join("") + `</div>`;
@@ -1484,8 +1867,16 @@
       <div class="sig" style="margin-top:6px;"><b>Signature:</b><br>${sigImg(x.issuedBySignature)}</div>
       <h3>CLOSE OUT</h3>
       ${closed ? `
-      <div class="kv"><div><b>Completion time:</b> ${esc(x.completionTime||"")}</div><div><b>Final area:</b> ${x.finalSafe ? "Area declared SAFE" : "—"}</div></div>
-      <div class="sig" style="margin-top:6px;"><b>Manager signature:</b><br>${sigImg(x.managerSignature)}</div>`
+      <div class="kv">
+        <div><b>Completion time:</b> ${esc(x.completionTime||"")}</div>
+        <div><b>Final area check:</b> ${x.finalAreaCheck === "notsafe" ? '<span style="color:#b00020;font-weight:700;">⚠️ NOT SAFE</span>' : (x.finalAreaCheck === "safe" || x.finalSafe) ? '<span style="color:#0a7d33;font-weight:700;">Area declared SAFE</span>' : "—"}</div>
+        <div><b>Continuous fire watch:</b> ${x.fireWatchContinuous ? "Yes" : "—"}</div>
+        <div><b>Fire watch ≥ 60 min after completion:</b> ${x.fireWatch60 ? "Yes" : "—"}</div>
+        <div><b>Area re-inspected after 1 hour:</b> ${x.reInspected ? "Yes" : "—"}</div>
+        <div><b>Closed out by:</b> ${esc(x.closerName || x.closedBy || "")}</div>
+      </div>
+      ${x.closeNotes ? `<p><b>Notes:</b> ${esc(x.closeNotes).replace(/\n/g, "<br>")}</p>` : ""}
+      <div class="sig" style="margin-top:6px;"><b>Signature:</b><br>${sigImg(x.managerSignature)}</div>`
       : `<p class="muted">Not yet closed out.</p>`}
       <div class="foot"><b>${esc(HW_FOOTER)}</b><br>Generated by the Mostlane portal · ${esc(doc.ref||"")} · Created ${esc(fmtDate(doc.created_at))} by ${esc(doc.created_by||"")}</div>`;
   }

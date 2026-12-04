@@ -19,13 +19,17 @@ import { sendToUser } from "./push.js";
 import { PdfDoc, jpegInfo } from "../lib/pdf.js";
 import { onceMigration } from "../lib/once.js";
 
-const PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC", cpp: "CPP" };
+const PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC", cpp: "CPP", cdm: "CDM" };
+// Forms a site manager fills in against a PROJECT (as opposed to RAMS/CPP/incident
+// which stay full-H&S-access only). These may be completed by a per-type allow-list
+// of portal users on any project they can see — see getFormUsers / canSeeProjectById.
+const SITE_FORM_TYPES = new Set(["induction", "hotworks", "cdm"]);
 
 // Self-migrating extra columns on hs_documents: file attachments (appended to
 // the PDF) and remote sign-off requests (sent to a portal user to view+sign).
 // Both are kept OUT of the form's `data` blob so a form re-save never wipes them.
 async function ensureHsCols__raw(db) {
-  for (const col of ["attachments TEXT", "sign_requests TEXT"]) {
+  for (const col of ["attachments TEXT", "sign_requests TEXT", "project_id TEXT"]) {
     try { await db.prepare(`ALTER TABLE hs_documents ADD COLUMN ${col}`).run(); } catch {}
   }
 }
@@ -248,6 +252,154 @@ export async function handle(request, env, ctx, url, sess) {
     }});
   }
 
+  // ── Site forms (induction / CDM / hot-works) — project-scoped access ─────────
+  // These may be completed by a per-type allow-list of portal users on any
+  // project they can see, WITHOUT full H&S access. Everything else below stays
+  // H&S-only. Full H&S access (isHS) does everything regardless.
+  const isHS = perms.HSPlan === "Yes" || perms.FullAccess === "Yes";
+  const formUsers = await getFormUsers(db);
+  const canForm = (t) => isHS || (SITE_FORM_TYPES.has(t) && Array.isArray(formUsers[t]) && formUsers[t].map(x => String(x).toLowerCase()).includes(String(me).toLowerCase()));
+
+  // Who-can-use-each-form settings. Any user gets `can` for themselves (so the
+  // project hub can show the right "+ New" buttons); only an admin sees/sets the lists.
+  if (path === "/hs/form-users" && method === "GET") {
+    const out = { ok: true, can: { induction: canForm("induction"), cdm: canForm("cdm"), hotworks: canForm("hotworks") } };
+    if (perms.FullAccess === "Yes") out.users = formUsers;
+    return json(out, {}, env, request);
+  }
+  if (path === "/hs/form-users" && method === "POST") {
+    if (perms.FullAccess !== "Yes") return error("Only an admin can set who can use site forms.", 403, env, request);
+    const b = await request.json().catch(() => ({}));
+    const clean = {};
+    for (const t of ["induction", "cdm", "hotworks"]) {
+      const arr = Array.isArray(b[t]) ? b[t].map(x => String(x || "").trim()).filter(Boolean) : [];
+      clean[t] = [...new Set(arr)].slice(0, 200);
+    }
+    await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .bind(db.tenantId, "hs:formusers", JSON.stringify(clean)).run();
+    return json({ ok: true, users: clean }, {}, env, request);
+  }
+
+  // List a single project's site forms (induction / CDM / hot-works), newest first.
+  if (path === "/hs/project-forms" && method === "GET") {
+    const pid = String(q.get("projectId") || "");
+    if (!pid) return error("projectId required", 400, env, request);
+    if (!isHS && !(canForm("induction") || canForm("cdm") || canForm("hotworks")))
+      return error("No access to site forms.", 403, env, request);
+    if (!isHS && !(await canSeeProjectById(db, pid, me, perms)))
+      return error("No access to this project.", 403, env, request);
+    const { results } = await db.prepare(
+      "SELECT id, doc_type, ref, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type IN ('induction','cdm','hotworks') ORDER BY created_at DESC LIMIT 500"
+    ).bind(db.tenantId, pid).all();
+    const items = [];
+    for (const r of results || []) {
+      let d = {}; try { d = r.data ? JSON.parse(r.data) : {}; } catch {}
+      const pf = d.projectFile && d.projectFile.key ? d.projectFile : null;
+      items.push({
+        id: r.id, doc_type: r.doc_type, ref: r.ref, status: r.status,
+        created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at,
+        date: d.date || d.startDate || "", expiresAt: d.expiresAt || "",
+        finalAreaCheck: d.finalAreaCheck || (d.finalSafe ? "safe" : ""),
+        pdfUrl: pf ? await signedFileUrl(env, url.origin, "/project/doc", pf.key, 86400) : "",
+      });
+    }
+    return json({ ok: true, items, can: { induction: canForm("induction"), cdm: canForm("cdm"), hotworks: canForm("hotworks") } }, {}, env, request);
+  }
+
+  // File a completed form's PDF against its project (rasterised page images from
+  // the client → one PDF written into project_files under a "Site Forms" area, so
+  // it surfaces on the project hub + in Site Documents and is viewable any time).
+  if (path === "/hs/doc/file-to-project" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.id || "");
+    const pages = Array.isArray(b.pages) ? b.pages : [];
+    if (!id || !pages.length) return error("id and pages required", 400, env, request);
+    const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
+    if (!row) return error("Document not found", 404, env, request);
+    const pid = row.project_id ? String(row.project_id) : "";
+    if (!pid) return error("This form isn't linked to a project.", 400, env, request);
+    if (!isHS && !(SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && await canSeeProjectById(db, pid, me, perms)))
+      return error("Not allowed.", 403, env, request);
+    const proj = await db.prepare("SELECT id FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, pid).first();
+    if (!proj) return error("Project not found", 404, env, request);
+    const out = buildRaContinuousPdf(pages, row.ref);
+    if (!out) return error("No usable page images.", 400, env, request);
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    const typeName = { induction: "Site Induction", hotworks: "Hot Works Permit", cdm: "Daily CDM Checklist" }[row.doc_type] || "Site Form";
+    const statusTag = row.doc_type === "hotworks" ? (row.status === "closed" ? " (closed out)" : " (open)") : "";
+    const title = `${typeName} ${row.ref || ""}${statusTag}`.trim();
+    const safe = String(row.ref || row.doc_type).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60);
+    const r2key = `projectdocs/${db.tenantId}/${pid}/${Date.now()}-${safe}.pdf`;
+    await env.JOB_FILES.put(r2key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: title + ".pdf", by: me, at: new Date().toISOString() } });
+    // Replace any earlier filed copy for this form (keeps one current PDF per form).
+    const prev = data.projectFile || null;
+    if (prev && prev.fileId) { try { await db.prepare("DELETE FROM project_files WHERE tenant_id=? AND id=?").bind(db.tenantId, prev.fileId).run(); } catch {} }
+    if (prev && prev.key && prev.key !== r2key) { try { await env.JOB_FILES.delete(prev.key); } catch {} }
+    const fileId = "PF-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    await db.prepare("INSERT INTO project_files (id, tenant_id, project_id, title, section, r2_key, name, type, hidden, downloadable, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(fileId, db.tenantId, pid, title, "Site Forms", r2key, title + ".pdf", "application/pdf", 0, 1, me, new Date().toISOString()).run();
+    data.projectFile = { key: r2key, fileId, at: new Date().toISOString() };
+    await db.prepare("UPDATE hs_documents SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(data), new Date().toISOString(), db.tenantId, id).run();
+    return json({ ok: true, fileId, url: await signedFileUrl(env, url.origin, "/project/doc", r2key, 86400) }, {}, env, request);
+  }
+
+  // Get one document — full H&S access, a signer, or a permitted site-form user
+  // on a project they can see.
+  if (path === "/hs/doc" && method === "GET") {
+    const id = url.searchParams.get("id");
+    if (!id) return error("Missing id", 400, env, request);
+    const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
+    if (!row) return error("Document not found", 404, env, request);
+    if (!isHS) {
+      const pid = row.project_id ? String(row.project_id) : "";
+      const signer = parseArr(row.sign_requests).some(s => s.username === me);
+      const siteOk = SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && pid && await canSeeProjectById(db, pid, me, perms);
+      if (!signer && !siteOk) return error("You don't have access to this document.", 403, env, request);
+    }
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    const atts = await withAttachmentUrls(env, url.origin, parseArr(row.attachments));
+    return json({ ok: true, doc: { id: row.id, doc_type: row.doc_type, ref: row.ref, site: row.site, status: row.status, projectId: row.project_id || "", created_by: row.created_by, created_at: row.created_at, updated_at: row.updated_at, data, attachments: atts, signRequests: parseArr(row.sign_requests) } }, {}, env, request);
+  }
+
+  // Create / update — a site form is allowed for a permitted user on a project
+  // they can see; every other type stays full-H&S-access only.
+  if (path === "/hs/doc" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const docType = String(b.doc_type || "");
+    if (!PREFIX[docType]) return error("Unknown document type", 400, env, request);
+    const isSiteForm = SITE_FORM_TYPES.has(docType);
+    let projectId = (typeof b.projectId === "string" && b.projectId.trim()) ? b.projectId.trim() : "";
+    if (!isHS) {
+      if (!isSiteForm || !canForm(docType)) return error("You don't have access to complete this form.", 403, env, request);
+      if (b.id && !projectId) {
+        const ex = await db.prepare("SELECT project_id FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, b.id).first();
+        projectId = ex && ex.project_id ? String(ex.project_id) : "";
+      }
+      if (!projectId || !(await canSeeProjectById(db, projectId, me, perms)))
+        return error("This form must be raised against a project you have access to.", 403, env, request);
+    }
+    const now = new Date().toISOString();
+    const site = String(b.site || "").trim();
+    const status = b.status === "closed" ? "closed" : "open";
+    const data = (b.data && typeof b.data === "object") ? b.data : {};
+    if (projectId) data.projectId = projectId;
+    const typedRef = (typeof b.ref === "string" && b.ref.trim()) ? b.ref.trim().slice(0, 40) : "";
+    if (b.id) {
+      const existing = await db.prepare("SELECT id, ref, project_id FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, b.id).first();
+      if (!existing) return error("Document not found", 404, env, request);
+      const ref = typedRef || existing.ref;
+      const pid = projectId || (existing.project_id || "");
+      await db.prepare("UPDATE hs_documents SET ref=?, site=?, status=?, data=?, project_id=?, updated_at=? WHERE tenant_id=? AND id=?")
+        .bind(ref, site, status, JSON.stringify(data), pid || null, now, db.tenantId, b.id).run();
+      return json({ ok: true, id: b.id, ref }, {}, env, request);
+    }
+    const id = "HSD-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+    const ref = typedRef || await mintRef(db, docType, site);
+    await db.prepare("INSERT INTO hs_documents (tenant_id, id, doc_type, ref, site, status, data, project_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(db.tenantId, id, docType, ref, site, status, JSON.stringify(data), projectId || null, sess.user.username, now, now).run();
+    return json({ ok: true, id, ref }, {}, env, request);
+  }
+
   // ── Everything below needs H&S access ───────────────────────────────────────
   if (perms.HSPlan !== "Yes" && perms.FullAccess !== "Yes")
     return error("This needs H&S access.", 403, env, request);
@@ -262,16 +414,7 @@ export async function handle(request, env, ctx, url, sess) {
     return json({ ok: true, docs: results || [] }, {}, env, request);
   }
 
-  // ── Get one ──────────────────────────────────────────────────────────────
-  if (path === "/hs/doc" && method === "GET") {
-    const id = url.searchParams.get("id");
-    if (!id) return error("Missing id", 400, env, request);
-    const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
-    if (!row) return error("Document not found", 404, env, request);
-    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
-    const atts = await withAttachmentUrls(env, url.origin, parseArr(row.attachments));
-    return json({ ok: true, doc: { id: row.id, doc_type: row.doc_type, ref: row.ref, site: row.site, status: row.status, created_by: row.created_by, created_at: row.created_at, updated_at: row.updated_at, data, attachments: atts, signRequests: parseArr(row.sign_requests) } }, {}, env, request);
-  }
+  // (GET /hs/doc is handled above the gate so permitted site-form users reach it.)
 
   // ── Attachments — files/images appended to the produced PDF ─────────────────
   if (path === "/hs/doc/attach" && method === "POST") {
@@ -357,37 +500,7 @@ export async function handle(request, env, ctx, url, sess) {
     return json({ ok: true, signRequests: reqs }, {}, env, request);
   }
 
-  // ── Create / update ────────────────────────────────────────────────────────
-  if (path === "/hs/doc" && method === "POST") {
-    const b = await request.json().catch(() => ({}));
-    const docType = String(b.doc_type || "");
-    if (!PREFIX[docType]) return error("Unknown document type", 400, env, request);
-    const now = new Date().toISOString();
-    const site = String(b.site || "").trim();
-    const status = b.status === "closed" ? "closed" : "open";
-    const data = (b.data && typeof b.data === "object") ? b.data : {};
-
-    // An explicitly-typed document number (from the form) overrides the
-    // auto-minted one, on both create and update. Trimmed + length-capped.
-    const typedRef = (typeof b.ref === "string" && b.ref.trim()) ? b.ref.trim().slice(0, 40) : "";
-
-    if (b.id) {
-      // Update — keep created fields; the ref changes only if one was typed.
-      const existing = await db.prepare("SELECT id, ref FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, b.id).first();
-      if (!existing) return error("Document not found", 404, env, request);
-      const ref = typedRef || existing.ref;
-      await db.prepare("UPDATE hs_documents SET ref=?, site=?, status=?, data=?, updated_at=? WHERE tenant_id=? AND id=?")
-        .bind(ref, site, status, JSON.stringify(data), now, db.tenantId, b.id).run();
-      return json({ ok: true, id: b.id, ref }, {}, env, request);
-    }
-
-    // Create — mint an internal id and a human reference.
-    const id = "HSD-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
-    const ref = typedRef || await mintRef(db, docType, site);
-    await db.prepare("INSERT INTO hs_documents (tenant_id, id, doc_type, ref, site, status, data, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-      .bind(db.tenantId, id, docType, ref, site, status, JSON.stringify(data), sess.user.username, now, now).run();
-    return json({ ok: true, id, ref }, {}, env, request);
-  }
+  // (POST /hs/doc create/update is handled above the gate, with per-type access.)
 
   // ── RAMS hazard/control library (tenant-editable overlay of the seed) ───────
   // GET is readable by any H&S user (the builder loads it); POST is admin-only.
@@ -569,7 +682,41 @@ const SEQ = {
   induction: { prefix: "IND", sep: "-", pad: 4, floor: 1 },
   incident:  { prefix: "INC", sep: "-", pad: 4, floor: 1 },
   cpp:       { prefix: "CPP", sep: "-", pad: 4, floor: 1 },
+  cdm:       { prefix: "CDM", sep: "-", pad: 4, floor: 1 },
 };
+
+// Per-form-type allow-list of portal users who may complete a site form, stored
+// per tenant in app_config under 'hs:formusers' as { induction:[], cdm:[], hotworks:[] }.
+// Full H&S access (HSPlan/FullAccess) can always do everything regardless.
+async function getFormUsers(db) {
+  try {
+    const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key='hs:formusers'").bind(db.tenantId).first();
+    const v = row && row.value ? JSON.parse(row.value) : {};
+    return {
+      induction: Array.isArray(v.induction) ? v.induction : [],
+      cdm:       Array.isArray(v.cdm) ? v.cdm : [],
+      hotworks:  Array.isArray(v.hotworks) ? v.hotworks : [],
+    };
+  } catch { return { induction: [], cdm: [], hotworks: [] }; }
+}
+
+// Can this user SEE the given project? Mirrors projects-api.js canSeeProject:
+// needs project-view access (FullAccess|Projects|ProjectsAdmin), managers see all,
+// otherwise an empty visibleTo = everyone, else must be on the list.
+async function canSeeProjectById(db, projectId, me, perms) {
+  if (!projectId) return false;
+  const canView = perms.FullAccess === "Yes" || perms.Projects === "Yes" || perms.ProjectsAdmin === "Yes";
+  if (!canView) return false;
+  if (perms.FullAccess === "Yes" || perms.ProjectsAdmin === "Yes") return true;
+  try {
+    const row = await db.prepare("SELECT data FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, projectId).first();
+    if (!row) return false;
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    const list = Array.isArray(data.visibleTo) ? data.visibleTo : [];
+    if (!list.length) return true;
+    return list.map(x => String(x).toLowerCase()).includes(String(me).toLowerCase());
+  } catch { return false; }
+}
 // Build a human reference number, per tenant.
 //   induction / rams / incident : IND-0001, RA01280, INC-0001 (sequential)
 //   hotworks                    : HWP-<SITECODE6>-<YYYYMMDD>-<nnn>
