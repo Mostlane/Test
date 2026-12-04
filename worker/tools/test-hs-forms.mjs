@@ -19,6 +19,9 @@ function makeDB(seed) {
     const st = {
       bind(...a) { binds = a; return st; },
       async all() {
+        if (/SELECT id, name, number, data FROM projects/.test(sql)) {
+          return { results: Object.entries(T.projects).map(([id, p]) => ({ id, name: p.name || id, number: p.number || "", data: JSON.stringify(p.data || {}) })) };
+        }
         if (/FROM user_permissions/.test(sql)) {
           const [, un] = binds; const p = T.user_permissions[un] || {};
           return { results: Object.entries(p).map(([permission, v]) => ({ permission, value: v === "Yes" ? 1 : 0 })) };
@@ -101,11 +104,12 @@ const SEED = {
     "Full Boss": { FullAccess: "Yes" },
     "Sara Site": { Projects: "Yes" },        // site manager: project-view + on the CDM allow-list
     "Nancy None": { Projects: "Yes" },        // project-view but NOT on any allow-list
+    // "Carl Foreman" has NO permissions at all — only the foreman link lets him in.
   },
   projects: {
-    "PRJ-open": { data: { visibleTo: [] } },                 // everyone with Projects
-    "PRJ-sara": { data: { visibleTo: ["Sara Site"] } },      // only Sara
-    "PRJ-other": { data: { visibleTo: ["Someone Else"] } },  // not Sara
+    "PRJ-open": { name: "Open Project", number: "P1", data: { visibleTo: [], foremen: ["Carl Foreman"] } },   // everyone w/ Projects; Carl is foreman
+    "PRJ-sara": { name: "Sara Project", number: "P2", data: { visibleTo: ["Sara Site"] } },   // only Sara
+    "PRJ-other": { name: "Other Project", number: "P3", data: { visibleTo: ["Someone Else"] } }, // not Sara/Carl
   },
   app_config: { "hs:formusers": JSON.stringify({ induction: [], cdm: ["Sara Site"], hotworks: [] }) },
 };
@@ -166,6 +170,39 @@ const SEED = {
   const made = await call(env, sess("Full Boss"), "POST", "/hs/doc", { doc_type: "hotworks", projectId: "PRJ-other", site: "S", status: "open", data: {} });
   const r = await call(env, sess("Sara Site"), "POST", "/hs/doc/file-to-project", { id: made.j.id, pages: ["x"] });
   ok("file-to-project refuses a form on a project you can't see", r.status === 403, "status " + r.status); }
+
+// ── Foreman path: being the project's foreman grants site-form access with NO
+//    other permission (not on any allow-list, no Projects view). ────────────────
+const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+
+// I — Carl (foreman of PRJ-open, zero perms) creates a CDM on PRJ-open → allowed
+{ const env = makeEnv(SEED);
+  const r = await call(env, sess("Carl Foreman"), "POST", "/hs/doc", { doc_type: "cdm", projectId: "PRJ-open", site: "Open Project", data: { date: today } });
+  ok("a foreman (no other perms) can complete their project's CDM", r.status === 200 && r.j && r.j.ok, "status " + r.status); }
+
+// J — Carl tries a CDM on a project he isn't foreman of / can't see → blocked
+{ const env = makeEnv(SEED);
+  const r = await call(env, sess("Carl Foreman"), "POST", "/hs/doc", { doc_type: "cdm", projectId: "PRJ-sara", data: {} });
+  ok("a foreman CANNOT use a form on a project they don't run", r.status === 403, "status " + r.status); }
+
+// K/L — my-foreman-projects reflects the foreman + today's CDM status
+{ const env = makeEnv(SEED);
+  const before = await call(env, sess("Carl Foreman"), "GET", "/hs/my-foreman-projects");
+  ok("my-foreman-projects lists the foreman's project", before.status === 200 && before.j.projects.length === 1 && before.j.projects[0].id === "PRJ-open");
+  ok("…cdmDoneToday is false before completing", before.j.projects[0].cdmDoneToday === false);
+  await call(env, sess("Carl Foreman"), "POST", "/hs/doc", { doc_type: "cdm", projectId: "PRJ-open", site: "Open Project", data: { date: today } });
+  const after = await call(env, sess("Carl Foreman"), "GET", "/hs/my-foreman-projects");
+  ok("…cdmDoneToday flips to true once today's CDM is in", after.j.projects[0].cdmDoneToday === true); }
+
+// M — a non-foreman with no access gets nothing from my-foreman-projects
+{ const env = makeEnv(SEED);
+  const r = await call(env, sess("Nancy None"), "GET", "/hs/my-foreman-projects");
+  ok("a non-foreman sees no foreman projects", r.status === 200 && r.j.projects.length === 0); }
+
+// N — project-forms for a foreman: allowed, with can.* true (they run the site)
+{ const env = makeEnv(SEED);
+  const r = await call(env, sess("Carl Foreman"), "GET", "/hs/project-forms?projectId=PRJ-open");
+  ok("a foreman can list + create their project's forms", r.status === 200 && r.j.ok && r.j.can.cdm === true && r.j.can.hotworks === true, "status " + r.status); }
 
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 process.exit(fail ? 1 : 0);

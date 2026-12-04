@@ -205,6 +205,7 @@
       loadDocs();
       loadDocRefs();
       loadSiteForms();
+      if (CAN) initForeman();
     }
 
     function summaryCard() {
@@ -273,9 +274,58 @@
     // and shows here + in Site Documents. Hidden entirely if the user has no form
     // access (the loader hides the card on a 403).
     function siteFormsCard() {
-      const body = `<div id="siteFormsBody"><p class="muted">Loading…</p></div>`;
+      const foremanBlock = CAN ? `
+        <div id="foremanBox" style="margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f0f3f7;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span style="font-weight:600; font-size:13.5px;">👷 Foreman <small id="foremanNames" class="muted" style="font-weight:400;"></small></span>
+            <button class="btn small ghost" id="foremanEditBtn" type="button">Set foreman</button>
+          </div>
+          <p class="muted" style="font-size:12px; margin:4px 0 0;">The foreman gets a daily reminder to complete the CDM check and can fill in this project's site forms.</p>
+          <div id="foremanEdit" class="hide" style="margin-top:8px;">
+            <input type="search" id="foremanSearch" placeholder="Filter people…" style="margin-bottom:6px;">
+            <div id="foremanPeople" style="max-height:200px; overflow:auto; border:1px solid var(--line); border-radius:10px; padding:6px 8px;"><p class="muted" style="margin:6px;">Loading people…</p></div>
+            <div style="margin-top:8px;"><button class="btn small" id="foremanSave" type="button">Save</button> <span class="msg" id="foremanMsg" style="display:inline;"></span></div>
+          </div>
+        </div>` : "";
+      const body = foremanBlock + `<div id="siteFormsBody"><p class="muted">Loading…</p></div>`;
       return sectCard("siteforms", "🦺 Site forms & permits", body, true)
         .replace('<details class="card"', '<details class="card" id="siteFormsCardEl"');
+    }
+    function initForeman() {
+      const box = g("foremanBox"); if (!box) return;
+      const show = () => { const n = Array.isArray(P.foremen) ? P.foremen : []; g("foremanNames").textContent = n.length ? "· " + n.join(", ") : "· none set"; };
+      show();
+      g("foremanEditBtn").onclick = async () => {
+        const opening = g("foremanEdit").classList.contains("hide");
+        g("foremanEdit").classList.toggle("hide");
+        if (opening) {
+          if (!USERS) { try { const d = await authFetch("/users").then(r => r.json()); USERS = (d.Users || d.users || []).filter(u => u.Username && String(u.Status || "Active") !== "Disabled"); } catch { USERS = []; } }
+          renderForemanPeople("");
+        }
+      };
+      g("foremanSearch").oninput = e => renderForemanPeople(e.target.value);
+      g("foremanSave").onclick = saveForeman;
+    }
+    function renderForemanPeople(filter) {
+      const f = (filter || "").toLowerCase();
+      const cur = new Set((P.foremen || []).map(x => String(x).toLowerCase()));
+      const list = (USERS || []).map(u => ({ un: u.Username, name: ((u.FirstName || "") + " " + (u.LastName || "")).trim() || u.Username }))
+        .filter(u => !f || u.name.toLowerCase().includes(f) || u.un.toLowerCase().includes(f))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      g("foremanPeople").innerHTML = list.map(u => `<label class="editrow" style="display:flex;gap:8px;align-items:center;"><input type="checkbox" data-fm value="${esc(u.un)}" ${cur.has(u.un.toLowerCase()) ? "checked" : ""}> ${esc(u.name)}</label>`).join("") || '<p class="muted" style="margin:6px;">No people.</p>';
+    }
+    async function saveForeman() {
+      const foremen = [...document.querySelectorAll('#foremanPeople input[data-fm]:checked')].map(el => el.value);
+      const msg = g("foremanMsg"); msg.className = "msg"; msg.textContent = "Saving…"; g("foremanSave").disabled = true;
+      try {
+        const r = await authFetch("/project/update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: PID, foremen }) }).then(r => r.json());
+        if (!r.ok) throw new Error(r.error || "failed");
+        if (r.project) P = r.project; else P.foremen = foremen;
+        msg.className = "msg ok"; msg.textContent = "Saved ✓";
+        g("foremanNames").textContent = (P.foremen && P.foremen.length) ? "· " + P.foremen.join(", ") : "· none set";
+        setTimeout(() => { g("foremanEdit").classList.add("hide"); msg.textContent = ""; }, 800);
+      } catch (e) { msg.className = "msg err"; msg.textContent = "Couldn't save — " + e.message; }
+      finally { g("foremanSave").disabled = false; }
     }
     async function loadSiteForms() {
       const el = g("siteFormsBody"); if (!el) return;

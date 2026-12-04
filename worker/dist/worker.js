@@ -37633,13 +37633,54 @@ async function handle23(request, env, ctx, url, sess) {
     await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, "hs:formusers", JSON.stringify(clean)).run();
     return json({ ok: true, users: clean }, {}, env, request);
   }
+  if (path === "/hs/my-foreman-projects" && method === "GET") {
+    const today = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+    let rows = [];
+    try {
+      const r = await db.prepare("SELECT id, name, number, data FROM projects WHERE tenant_id=? AND (status IS NULL OR status='live')").bind(db.tenantId).all();
+      rows = r.results || [];
+    } catch {
+    }
+    const meLc = String(me).toLowerCase();
+    const projects = [];
+    for (const p of rows) {
+      let d = {};
+      try {
+        d = p.data ? JSON.parse(p.data) : {};
+      } catch {
+      }
+      const fm = Array.isArray(d.foremen) ? d.foremen : [];
+      if (!fm.map((x) => String(x).toLowerCase()).includes(meLc)) continue;
+      let done = false;
+      try {
+        const { results } = await db.prepare("SELECT data FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type='cdm'").bind(db.tenantId, p.id).all();
+        for (const r of results || []) {
+          let dd = {};
+          try {
+            dd = JSON.parse(r.data || "{}");
+          } catch {
+          }
+          if ((dd.date || "") === today) {
+            done = true;
+            break;
+          }
+        }
+      } catch {
+      }
+      projects.push({ id: p.id, name: p.name, number: p.number, cdmDoneToday: done });
+    }
+    return json({ ok: true, projects }, {}, env, request);
+  }
   if (path === "/hs/project-forms" && method === "GET") {
     const pid = String(q.get("projectId") || "");
     if (!pid) return error("projectId required", 400, env, request);
-    if (!isHS && !(canForm("induction") || canForm("cdm") || canForm("hotworks")))
-      return error("No access to site forms.", 403, env, request);
-    if (!isHS && !await canSeeProjectById(db, pid, me, perms))
-      return error("No access to this project.", 403, env, request);
+    const foreman = !isHS && await isForemanOfProject(db, pid, me);
+    if (!isHS && !foreman) {
+      if (!(canForm("induction") || canForm("cdm") || canForm("hotworks")))
+        return error("No access to site forms.", 403, env, request);
+      if (!await canSeeProjectById(db, pid, me, perms))
+        return error("No access to this project.", 403, env, request);
+    }
     const { results } = await db.prepare(
       "SELECT id, doc_type, ref, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type IN ('induction','cdm','hotworks') ORDER BY created_at DESC LIMIT 500"
     ).bind(db.tenantId, pid).all();
@@ -37665,7 +37706,7 @@ async function handle23(request, env, ctx, url, sess) {
         pdfUrl: pf ? await signedFileUrl(env, url.origin, "/project/doc", pf.key, 86400) : ""
       });
     }
-    return json({ ok: true, items, can: { induction: canForm("induction"), cdm: canForm("cdm"), hotworks: canForm("hotworks") } }, {}, env, request);
+    return json({ ok: true, items, can: { induction: canForm("induction") || foreman, cdm: canForm("cdm") || foreman, hotworks: canForm("hotworks") || foreman } }, {}, env, request);
   }
   if (path === "/hs/doc/file-to-project" && method === "POST") {
     const b = await request.json().catch(() => ({}));
@@ -37676,7 +37717,7 @@ async function handle23(request, env, ctx, url, sess) {
     if (!row) return error("Document not found", 404, env, request);
     const pid = row.project_id ? String(row.project_id) : "";
     if (!pid) return error("This form isn't linked to a project.", 400, env, request);
-    if (!isHS && !(SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && await canSeeProjectById(db, pid, me, perms)))
+    if (!isHS && !await isForemanOfProject(db, pid, me) && !(SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && await canSeeProjectById(db, pid, me, perms)))
       return error("Not allowed.", 403, env, request);
     const proj = await db.prepare("SELECT id FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, pid).first();
     if (!proj) return error("Project not found", 404, env, request);
@@ -37720,7 +37761,8 @@ async function handle23(request, env, ctx, url, sess) {
     if (!isHS) {
       const pid = row.project_id ? String(row.project_id) : "";
       const signer = parseArr(row.sign_requests).some((s) => s.username === me);
-      const siteOk = SITE_FORM_TYPES.has(row.doc_type) && canForm(row.doc_type) && pid && await canSeeProjectById(db, pid, me, perms);
+      const foreman = !!pid && await isForemanOfProject(db, pid, me);
+      const siteOk = SITE_FORM_TYPES.has(row.doc_type) && (foreman || canForm(row.doc_type) && !!pid && await canSeeProjectById(db, pid, me, perms));
       if (!signer && !siteOk) return error("You don't have access to this document.", 403, env, request);
     }
     let data = {};
@@ -37738,13 +37780,17 @@ async function handle23(request, env, ctx, url, sess) {
     const isSiteForm = SITE_FORM_TYPES.has(docType);
     let projectId = typeof b.projectId === "string" && b.projectId.trim() ? b.projectId.trim() : "";
     if (!isHS) {
-      if (!isSiteForm || !canForm(docType)) return error("You don't have access to complete this form.", 403, env, request);
+      if (!isSiteForm) return error("You don't have access to complete this form.", 403, env, request);
       if (b.id && !projectId) {
         const ex = await db.prepare("SELECT project_id FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, b.id).first();
         projectId = ex && ex.project_id ? String(ex.project_id) : "";
       }
-      if (!projectId || !await canSeeProjectById(db, projectId, me, perms))
-        return error("This form must be raised against a project you have access to.", 403, env, request);
+      const foreman = projectId && await isForemanOfProject(db, projectId, me);
+      if (!foreman) {
+        if (!canForm(docType)) return error("You don't have access to complete this form.", 403, env, request);
+        if (!projectId || !await canSeeProjectById(db, projectId, me, perms))
+          return error("This form must be raised against a project you have access to.", 403, env, request);
+      }
     }
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const site = String(b.site || "").trim();
@@ -38049,6 +38095,91 @@ async function canSeeProjectById(db, projectId, me, perms) {
     return list.map((x) => String(x).toLowerCase()).includes(String(me).toLowerCase());
   } catch {
     return false;
+  }
+}
+async function isForemanOfProject(db, projectId, me) {
+  if (!projectId) return false;
+  try {
+    const row = await db.prepare("SELECT data FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, projectId).first();
+    if (!row) return false;
+    let data = {};
+    try {
+      data = row.data ? JSON.parse(row.data) : {};
+    } catch {
+    }
+    const list = Array.isArray(data.foremen) ? data.foremen : [];
+    return list.map((x) => String(x).toLowerCase()).includes(String(me).toLowerCase());
+  } catch {
+    return false;
+  }
+}
+async function sweepForemanCdm(env, tenantId = 1) {
+  const db = tenantDB(env, tenantId);
+  const now2 = /* @__PURE__ */ new Date();
+  const lonHour = Number(now2.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }).replace(/\D/g, "")) || 0;
+  const slot = lonHour === 7 ? "am" : lonHour === 13 ? "pm" : null;
+  if (!slot) return;
+  const today = now2.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const slotKey = today + ":" + slot;
+  let doneMap = {};
+  try {
+    const r = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key='hs:foremancdm'").bind(db.tenantId).first();
+    doneMap = r && r.value ? JSON.parse(r.value) : {};
+  } catch {
+  }
+  if (doneMap[slotKey]) return;
+  await ensureHsCols(db);
+  let projs = [];
+  try {
+    const { results } = await db.prepare("SELECT id, name, data FROM projects WHERE tenant_id=? AND (status IS NULL OR status='live')").bind(db.tenantId).all();
+    for (const p of results || []) {
+      let d = {};
+      try {
+        d = JSON.parse(p.data || "{}");
+      } catch {
+      }
+      const fm = Array.isArray(d.foremen) ? d.foremen : [];
+      if (fm.length) projs.push({ id: p.id, name: p.name, foremen: fm });
+    }
+  } catch {
+  }
+  for (const p of projs) {
+    let done = false;
+    try {
+      const { results } = await db.prepare("SELECT data FROM hs_documents WHERE tenant_id=? AND project_id=? AND doc_type='cdm'").bind(db.tenantId, p.id).all();
+      for (const r of results || []) {
+        let dd = {};
+        try {
+          dd = JSON.parse(r.data || "{}");
+        } catch {
+        }
+        if ((dd.date || "") === today) {
+          done = true;
+          break;
+        }
+      }
+    } catch {
+    }
+    if (done) continue;
+    for (const fm of p.foremen) {
+      try {
+        await sendToUser(env, db.tenantId, fm, {
+          title: "\u{1F4CB} Daily CDM check due",
+          body: `Please complete today's CDM checklist for ${p.name}.`,
+          url: "/hs-docs.html?new=cdm&project=" + encodeURIComponent(p.id) + "&site=" + encodeURIComponent(p.name),
+          tag: "foreman-cdm:" + p.id
+        });
+      } catch {
+      }
+    }
+  }
+  doneMap[slotKey] = true;
+  const cutoff = new Date(now2.getTime() - 7 * 864e5).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const keep = {};
+  for (const k of Object.keys(doneMap)) if (k.slice(0, 10) >= cutoff) keep[k] = doneMap[k];
+  try {
+    await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, "hs:foremancdm", JSON.stringify(keep)).run();
+  } catch {
   }
 }
 async function hsAnthropicTool(env, { system, userContent, schema, toolName, maxTokens }) {
@@ -54052,6 +54183,7 @@ init_sitelog_api();
 init_sla();
 init_sites();
 init_once();
+init_push();
 var DOC_TYPES = [
   { key: "programme", label: "Programme of works" },
   { key: "rams", label: "Risk Assessment (RAMS)" },
@@ -54215,6 +54347,8 @@ function projectView(row, data, fileCount, valuation) {
     links: normLinks(data.links),
     costingKey: data.links && data.links.costingKey || normName2(row.name),
     visibleTo: Array.isArray(data.visibleTo) ? data.visibleTo : [],
+    foremen: Array.isArray(data.foremen) ? data.foremen : [],
+    // site foreman(s): get the daily CDM prompt + can complete this project's site forms
     valuation: valuation || null,
     // the linked line-item valuation sheet, if any
     todo: computeTodo(row, data, fileCount, valuation)
@@ -54398,6 +54532,18 @@ async function handle45(request, env, ctx, url, sess) {
       data.links.costingKey = key;
     }
     if (Array.isArray(b.visibleTo)) data.visibleTo = sanitiseVisible(b.visibleTo);
+    if (Array.isArray(b.foremen)) {
+      const before = new Set((Array.isArray(data.foremen) ? data.foremen : []).map((x) => String(x).toLowerCase()));
+      data.foremen = sanitiseVisible(b.foremen);
+      for (const u of data.foremen.filter((x) => !before.has(String(x).toLowerCase()))) {
+        ctx?.waitUntil(sendToUser(env, tenantId, u, {
+          title: "\u{1F477} You're the site foreman",
+          body: `You're set as foreman for ${name}. You'll be reminded each day to complete the CDM checklist.`,
+          url: "/hs-docs.html?new=cdm&project=" + encodeURIComponent(row.id) + "&site=" + encodeURIComponent(name),
+          tag: "foreman-set:" + row.id
+        }));
+      }
+    }
     const renamed = name && oldName && name !== oldName;
     if (renamed) {
       await renameProjFinKey(env, tenantId, oldKey, newKey);
@@ -57077,6 +57223,7 @@ var worker = {
     ctx.waitUntil(sweepTableFix(env, 1).catch((e) => console.error("scheduled co-op sheet table fix:", e)));
     ctx.waitUntil(sweepIntakeCheck(env, 1).catch((e) => console.error("scheduled intake check:", e)));
     ctx.waitUntil(sweepLiveIssues(env, 1).catch((e) => console.error("scheduled live intake issues:", e)));
+    ctx.waitUntil(sweepForemanCdm(env, 1).catch((e) => console.error("scheduled foreman CDM reminder:", e)));
     ctx.waitUntil(sweepUnrepliedEmails(env, ctx, 1).catch((e) => console.error("scheduled email-task sync:", e)));
     if ((/* @__PURE__ */ new Date()).getUTCMinutes() % 10 < 5) {
       ctx.waitUntil(remindPendingHolds(env, 1).catch((e) => console.error("scheduled hold reminder:", e)));

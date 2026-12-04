@@ -543,7 +543,7 @@
     { key:"incident",  emoji:"🚑", title:"Incident / Near-miss", desc:"Accident & near-miss reports", ready:true },
   ];
 
-  let ME = null, IS_HS = false, CAN = { induction:false, cdm:false, hotworks:false };
+  let ME = null, IS_HS = false, CAN = { induction:false, cdm:false, hotworks:false }, FOREMAN_PROJECTS = [];
   (async () => {
     try {
       const me = await authFetch("/auth/me").then(r => r.json());
@@ -553,7 +553,10 @@
       // Per-form allow-list for this user — lets a permitted site manager in even
       // without full H&S access (for the project-scoped site forms).
       try { const fu = await authFetch("/hs/form-users").then(r => r.json()); if (fu && fu.ok && fu.can) CAN = fu.can; } catch (e) {}
-      if (!IS_HS && !(CAN.induction || CAN.cdm || CAN.hotworks)) {
+      // Projects where this user is the foreman — admits them to the page even with
+      // no H&S access, and gives them their daily CDM shortcut.
+      try { const fp = await authFetch("/hs/my-foreman-projects").then(r => r.json()); if (fp && fp.ok && Array.isArray(fp.projects)) FOREMAN_PROJECTS = fp.projects; } catch (e) {}
+      if (!IS_HS && !(CAN.induction || CAN.cdm || CAN.hotworks) && !FOREMAN_PROJECTS.length) {
         alert("This page needs H&S access."); location.href = "main.html"; return;
       }
     } catch (e) { location.href = "main.html"; return; }
@@ -608,6 +611,12 @@
            </button>`;
       return;
     }
+    // Foreman: a one-tap "today's CDM" per project they run.
+    const foremanTiles = (FOREMAN_PROJECTS || []).map(p => `
+      <button class="tile" onclick="startCdmFor(${esc(JSON.stringify(String(p.id)))}, ${esc(JSON.stringify(String(p.name)))})">
+        <div class="emoji">📝</div><h3>${p.cdmDoneToday ? "✅ CDM done" : "Today's CDM"}</h3>
+        <p class="muted">${esc(p.name)}${p.cdmDoneToday ? " · completed today" : " · tap to complete"}</p>
+      </button>`).join("");
     // Site managers (not full H&S access): start a form for the types they're
     // allowed, against any project they can see. Browsing all documents is H&S-only.
     const avail = [
@@ -615,15 +624,17 @@
       CAN.cdm && ["cdm","📝","New Daily CDM Checklist","Daily site compliance check"],
       CAN.hotworks && ["hotworks","🔥","New Hot Works Permit","Raise &amp; close out a hot works permit"],
     ].filter(Boolean);
-    g("tiles").innerHTML =
-      `<p class="muted" style="grid-column:1/-1; margin:0 0 4px;">Start a site form below, or open a project and use its <b>Site forms &amp; permits</b> section.</p>` +
-      (avail.length ? avail.map(a => `
+    const forms = avail.map(a => `
         <button class="tile" onclick="startForm('${a[0]}')">
           <div class="emoji">${a[1]}</div><h3>${esc(a[2])}</h3><p class="muted">${a[3]}</p>
-        </button>`).join("")
-      : `<p class="muted" style="grid-column:1/-1;">You don't have any site forms assigned yet — ask the office to give you access.</p>`);
+        </button>`).join("");
+    const nothing = (!foremanTiles && !forms) ? `<p class="muted" style="grid-column:1/-1;">You don't have any site forms assigned yet — ask the office to give you access.</p>` : "";
+    g("tiles").innerHTML =
+      `<p class="muted" style="grid-column:1/-1; margin:0 0 4px;">${FOREMAN_PROJECTS.length ? "Complete your daily CDM check below." : "Start a site form below, or open a project and use its <b>Site forms &amp; permits</b> section."}</p>`
+      + foremanTiles + forms + nothing;
   }
   function startForm(t) { if (t === "induction") newInduction(); else if (t === "cdm") newCdm(); else if (t === "hotworks") newHotworks(); }
+  function startCdmFor(pid, name) { PENDING_PROJECT = pid; newCdm(); }
   const VIEWS = ["hub","list","formInduction","formHotworks","formHwClose","formCdm","formRams","formIncident","docView"];
   function showHub(){ VIEWS.forEach(i=>g(i).classList.add("hide")); g("hub").classList.remove("hide"); g("backHub").classList.add("hide"); }
   function show(id){ VIEWS.forEach(i=>g(i).classList.add("hide")); g(id).classList.remove("hide"); g("backHub").classList.remove("hide"); }
@@ -700,6 +711,8 @@
       const d = await authFetch("/projects/list").then(r => r.json());
       PROJECTS = ((d && d.projects) || []).map(p => ({ id: p.id, name: p.name, number: p.number }));
     } catch (e) { PROJECTS = []; }
+    // A foreman may not have project-list access — always include their own projects.
+    for (const fp of (FOREMAN_PROJECTS || [])) if (fp && fp.id && !PROJECTS.some(p => p.id === fp.id)) PROJECTS.push({ id: fp.id, name: fp.name, number: fp.number });
     projectsLoaded = true;
   }
   function fillProjectSelect(prefix, selectedId) {
