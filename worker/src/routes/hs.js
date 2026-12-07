@@ -839,6 +839,37 @@ export async function sweepForemanCdm(env, tenantId = 1) {
   const keep = {}; for (const k of Object.keys(doneMap)) if (k.slice(0, 10) >= cutoff) keep[k] = doneMap[k];
   try { await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, "hs:foremancdm", JSON.stringify(keep)).run(); } catch {}
 }
+
+// One-off, self-gating backfill: re-draw every ALREADY-FILED site-form PDF
+// (induction / CDM / hot works) as a crisp VECTOR PDF from its stored data,
+// overwriting the same R2 object — so the project-filed copy + Site Documents
+// show the new format without anyone re-saving. Runs once per tenant (guarded by
+// the app_config flag), then no-ops on every later tick. Bump FLAG to re-run.
+export async function backfillSiteFormPdfs(env, tenantId = 1) {
+  const FLAG = "hs:siteformpdf:v2";
+  const db = tenantDB(env, tenantId);
+  try { const r = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, FLAG).first(); if (r && r.value === "done") return; } catch { return; }
+  await ensureHsCols(db);
+  let rows = [];
+  try {
+    const r = await db.prepare("SELECT id, doc_type, ref, status, data, created_at, created_by FROM hs_documents WHERE tenant_id=? AND doc_type IN ('induction','cdm','hotworks') AND data LIKE '%\"projectFile\"%'").bind(db.tenantId).all();
+    rows = r.results || [];
+  } catch { return; }
+  let done = 0;
+  for (const row of rows) {
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch { continue; }
+    const key = data.projectFile && data.projectFile.key;
+    if (!key) continue;
+    try {
+      const out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+      if (!out) continue;
+      await env.JOB_FILES.put(key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: (row.ref || row.doc_type) + ".pdf", by: "system (vector backfill)", at: new Date().toISOString() } });
+      done++;
+    } catch {}
+  }
+  try { await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, FLAG, "done").run(); } catch {}
+  if (done) console.log("site-form PDF vector backfill: regenerated " + done + " filed copies");
+}
 // Build a human reference number, per tenant.
 //   induction / rams / incident : IND-0001, RA01280, INC-0001 (sequential)
 //   hotworks                    : HWP-<SITECODE6>-<YYYYMMDD>-<nnn>

@@ -314,6 +314,9 @@ const worker = {
     // Daily CDM reminder to each project's foreman — self-gates to ~07:00 & 13:00
     // London, deduped per slot/day; no-op when nothing is outstanding.
     ctx.waitUntil(hs.sweepForemanCdm(env, 1).catch(e => console.error("scheduled foreman CDM reminder:", e)));
+    // One-off: re-draw already-filed site-form PDFs as crisp vector copies. Self-
+    // gates after a single run (app_config flag); no-op thereafter.
+    ctx.waitUntil(hs.backfillSiteFormPdfs(env, 1).catch(e => console.error("scheduled site-form PDF backfill:", e)));
     // Outlook unreplied-email → portal task sync. Self-gates to Mon–Fri 07:00–17:00
     // London on the hour + half-hour (every-tick call; it decides the slot itself).
     ctx.waitUntil(emailtasks.sweepUnrepliedEmails(env, ctx, 1).catch(e => console.error("scheduled email-task sync:", e)));
