@@ -19,6 +19,11 @@ sl.exec(`
   CREATE TABLE people (id TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, company TEXT, purpose TEXT, archived INTEGER DEFAULT 0, hourly_rate REAL, travel_status TEXT, travel_cap_type TEXT, travel_cap_value REAL, fuel_rate REAL, is_main INTEGER DEFAULT 0, fuel_paid INTEGER, travel_time_paid INTEGER, doc_access_always INTEGER DEFAULT 0, portal_username TEXT, person_type TEXT, is_transfer_pending INTEGER DEFAULT 0, created_at TEXT);
   CREATE TABLE devices (device_token TEXT PRIMARY KEY, person_id TEXT, first_seen_at TEXT, last_seen TEXT);
   CREATE TABLE visits (id TEXT PRIMARY KEY, person_id TEXT, site_code TEXT, check_in_at TEXT, check_out_at TEXT);
+  CREATE TABLE sites (id TEXT PRIMARY KEY, site_name TEXT, archived INTEGER DEFAULT 0);
+  CREATE TABLE companies (id TEXT PRIMARY KEY, name TEXT);
+  CREATE TABLE site_company_map (site_id TEXT, company_id TEXT);
+  INSERT INTO sites VALUES ('s1','Site A',0),('s2','Site B',0);
+  INSERT INTO companies VALUES ('mostlane','Mostlane'),('dci','DCI');
   CREATE TABLE scan_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, outcome TEXT, refused INTEGER, reason TEXT, device_token TEXT, person_id TEXT, site TEXT, lat REAL, lng REAL, accuracy REAL, distance_m INTEGER, nearest_site TEXT, detail TEXT);
   INSERT INTO people (id, first_name, last_name, company, hourly_rate, fuel_rate) VALUES ('p1','User','One','Mostlane',18.5,0.45),('p2','User','One','Mostlane',0,NULL);
   INSERT INTO visits VALUES ('v1','p2','Site A','2026-10-01 07:00:00','2026-10-01 15:00:00');
@@ -59,4 +64,16 @@ r = await call("office", "/sitelog/on-site");
 ok(r.status === 200 && r.body.people.length === 1 && r.body.people[0].site === "Site B" && r.body.people[0].check_in_at === "2026-11-02T07:55:48Z", "on-site with no site lists every open visit");
 r = await call("office", "/sitelog/on-site?site=Site%20B");
 ok(r.status === 200 && r.body.people.length === 1, "on-site for one site still works");
+// Companies offered at sign-up.
+r = await call("office", "/sitelog/companies-for-site?site=Site%20A");
+ok(r.status === 200 && r.body.allCompanies === true && r.body.companies.length === 2, "site with no list offers every company (sign-up never empty)");
+r = await call("office", "/sitelog/set-site-companies", { siteName: "site a", companies: ["dci", "TAC", "TAC "] });
+ok(r.status === 200 && r.body.ok, "set companies by name (case-insensitive site)");
+r = await call("office", "/sitelog/companies-for-site?site=Site%20A");
+ok(!r.body.allCompanies && r.body.companies.map(c => c.name).sort().join(",") === "DCI,TAC", "site now offers only DCI + new TAC (no duplicates)");
+ok(sl.prepare("SELECT COUNT(*) n FROM companies WHERE name='TAC'").get().n === 1, "new company added once");
+r = await call("eng", "/sitelog/set-site-companies", { siteName: "Site A", companies: [] });
+ok(r.status === 403, "needs SiteLog admin");
+r = await call("office", "/sitelog/set-site-companies", { siteName: "Nowhere", companies: ["DCI"] });
+ok(r.status === 400, "unknown site refused");
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -12022,6 +12022,28 @@ async function adoptCookieDevice(env, request, tok, mustMatch) {
     return null;
   }
 }
+async function setSiteCompaniesByName(env, siteName, names) {
+  const db = env.SITELOG_DB;
+  const site = await db.prepare("SELECT id FROM sites WHERE lower(site_name) = lower(?)").bind(String(siteName || "").trim()).first();
+  if (!site) return { ok: false, error: "Site not found in SiteLog" };
+  const want = [...new Map((Array.isArray(names) ? names : []).map((n) => String(n || "").trim().slice(0, 80)).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 60);
+  const all = (await db.prepare("SELECT id, name FROM companies").all()).results || [];
+  const byName = new Map(all.map((c) => [String(c.name).trim().toLowerCase(), c.id]));
+  const ids = [], stmts = [];
+  for (const n of want) {
+    let id = byName.get(n.toLowerCase());
+    if (!id) {
+      id = crypto.randomUUID();
+      byName.set(n.toLowerCase(), id);
+      stmts.push(db.prepare("INSERT INTO companies (id, name) VALUES (?, ?)").bind(id, n));
+    }
+    ids.push(id);
+  }
+  stmts.push(db.prepare("DELETE FROM site_company_map WHERE site_id = ?").bind(site.id));
+  for (const id of ids) stmts.push(db.prepare("INSERT INTO site_company_map (site_id, company_id) VALUES (?, ?)").bind(site.id, id));
+  await db.batch(stmts);
+  return { ok: true, companies: want };
+}
 async function findSamePerson(env, firstName, lastName, company) {
   const f = String(firstName || "").trim().toLowerCase();
   const l = String(lastName || "").trim().toLowerCase();
@@ -13668,7 +13690,18 @@ async function handleInner(request, env, ctx) {
         WHERE s.site_name = ?
         ORDER BY c.name ASC
       `).bind(siteName).all();
+    if (!(rows.results || []).length) {
+      const all = await env.SITELOG_DB.prepare("SELECT id, name FROM companies ORDER BY name ASC").all();
+      return json4({ companies: all.results || [], allCompanies: true });
+    }
     return json4({ companies: rows.results || [] });
+  }
+  if (url.pathname === "/set-site-companies" && request.method === "POST") {
+    const guard = requireAdmin2();
+    if (guard) return guard;
+    const b = await readBody(request);
+    const r = await setSiteCompaniesByName(env, b.siteName, b.companies);
+    return json4(r, r.ok ? 200 : 400);
   }
   if (url.pathname === "/update-site-companies" && request.method === "POST") {
     const guard = requireAdmin2();
@@ -54689,7 +54722,7 @@ async function removeSiteFromPO(env, name) {
     return false;
   }
 }
-async function applySiteLogRules(env, siteName, rules, visitorRules) {
+async function applySiteLogRules(env, siteName, rules, visitorRules, companies) {
   try {
     if (!env.SITELOG_ADMIN_SECRET || !String(siteName || "").trim()) return false;
     const base = env.SITELOG_API || "https://api2.site-log.co.uk";
@@ -54718,6 +54751,10 @@ async function applySiteLogRules(env, siteName, rules, visitorRules) {
       siteRules: rules || "",
       siteRulesVisitor: visitorRules || ""
     }) });
+    if (Array.isArray(companies) && companies.length) {
+      const list = companies.some((c) => /^mostlane$/i.test(String(c).trim())) ? companies : ["Mostlane", ...companies];
+      await call("/set-site-companies", { method: "POST", headers: hdr, body: JSON.stringify({ siteName: match.site_name || siteName, companies: list }) });
+    }
     return true;
   } catch {
     return false;
@@ -54916,7 +54953,7 @@ async function handle45(request, env, ctx, url, sess) {
     ).run();
     if (required.valuations && contractValue) await setProjFinValue(env, tenantId, costingKey, contractValue, name);
     if (data.sitelog.rules || data.sitelog.visitorRules) {
-      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
     }
     ctx?.waitUntil(pushSiteToPO(env, name));
     try {
@@ -54949,7 +54986,7 @@ async function handle45(request, env, ctx, url, sess) {
       if (typeof b.sitelog.rules === "string") data.sitelog.rules = b.sitelog.rules;
       if (typeof b.sitelog.visitorRules === "string") data.sitelog.visitorRules = b.sitelog.visitorRules;
       if (Array.isArray(b.sitelog.companies)) data.sitelog.companies = b.sitelog.companies.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 60);
-      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
     }
     const oldKey = data.links && data.links.costingKey || normName2(oldName);
     const newKey = normName2(name);
@@ -54999,7 +55036,7 @@ async function handle45(request, env, ctx, url, sess) {
       const lat = data.lat != null ? Number(data.lat) : null, lon = data.lon != null ? Number(data.lon) : null;
       ctx?.waitUntil(syncSiteToSiteLog(env, { siteName: name, lat, lon, client: "projects" }, oldName));
       if (data.sitelog && (data.sitelog.rules || data.sitelog.visitorRules)) {
-        ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+        ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
       }
     }
     await db.prepare("UPDATE projects SET name=?, status=?, data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(name, status, JSON.stringify(data), (/* @__PURE__ */ new Date()).toISOString(), db.tenantId, row.id).run();

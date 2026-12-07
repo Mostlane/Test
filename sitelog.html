@@ -126,6 +126,8 @@
     .soft-r{ position:relative; padding-right:40px; }
     .sbtn:disabled{ opacity:.5; }
     .soft{ margin-top:14px; padding:10px 12px; border:1px dashed #c4b5fd; background:#faf7ff; border-radius:12px; }
+    .cochip{ display:inline-flex !important; flex-direction:row !important; align-items:center; white-space:nowrap; gap:5px; border:1px solid #d7dee6; border-radius:999px; padding:4px 11px; font-size:13px; cursor:pointer; background:#fff; }
+    .cochip.on{ background:#e8f0fb; border-color:#003366; color:#003366; font-weight:600; } .cochip input{ margin:0; }
     .soft h3{ margin:0 0 2px; font-size:14px; color:#5b21b6; }
     .soft.phones{ border-color:#e2e8f0; background:#f8fafc; } .soft.phones h3{ color:#475569; }
     .soft-help{ font-size:12.5px; color:#64748b; margin-bottom:6px; }
@@ -1116,6 +1118,10 @@ function editSite(s, isNew){
       <div class="full" style="grid-column:1/-1;font-size:13px">📍 <span id="stLL">${pinText()}</span> — drag the orange pin, or tap the map, to move it.</div>
       <label class="full">Message for workers on arrival (one line each — blank uses the standard message)<textarea id="stRules" rows="3">${v(s.site_rules)}</textarea></label>
       <label class="full">Message for visitors on arrival (blank uses the standard message)<textarea id="stRulesV" rows="3">${v(s.site_rules_visitor)}</textarea></label>
+      <div class="full" style="grid-column:1/-1"><div style="font-weight:600;font-size:13px;margin-bottom:4px">Companies people can pick when they sign up here</div>
+        <div id="stCos" class="muted" style="font-size:13px">Loading companies…</div>
+        <div style="display:flex;gap:6px;margin-top:6px"><input id="stCoNew" placeholder="Add another company…" style="flex:1"><button class="tsbtn" id="stCoAdd" type="button" style="padding:8px 12px">＋ Add</button></div>
+        ${proj ? '<div class="muted" style="font-size:12px;margin-top:4px">This is a project site — the companies on the project page are sent here when the project is saved, so change them there too.</div>' : ""}</div>
       <div class="full" style="grid-column:1/-1">${link}</div>
     </div>
     <div class="tsbtns">
@@ -1133,8 +1139,33 @@ function editSite(s, isNew){
   $("stSave").onclick = saveSiteEdit;
   $("stCancel").onclick = () => closeSiteEdit();
   if ($("stArchBtn")) $("stArchBtn").onclick = toggleSiteArchive;
+  loadSiteCompanies(isNew ? "" : s.site_name);
+  $("stCoAdd").onclick = () => { const n = $("stCoNew").value.replace(/\s+/g, " ").trim(); if (!n) return;
+    const have = (ST.coAll || []).find(c => c.toLowerCase() === n.toLowerCase());
+    if (!have) ST.coAll = (ST.coAll || []).concat(n).sort((a, b) => a.localeCompare(b));
+    (ST.coOn = ST.coOn || new Set()).add(have || n); $("stCoNew").value = ""; drawSiteCompanies(); };
+  $("stCoNew").addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); $("stCoAdd").click(); } });
   $("stEdit").scrollIntoView({ behavior:"smooth", block:"nearest" });
   if (isNew) setTimeout(() => $("stName").focus(), 300);
+}
+// Companies offered at sign-up for the site being edited (the scanner's "Select company" list).
+async function loadSiteCompanies(siteName){
+  ST.coAll = null; ST.coOn = new Set(); ST.coLoaded = false;
+  try {
+    const all = (await slGet("/companies")).companies || [];
+    ST.coAll = all.map(c => c.name).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    if (siteName) { const d = await slGet("/companies-for-site?site=" + encodeURIComponent(siteName));
+      if (!d.allCompanies) (d.companies || []).forEach(c => ST.coOn.add(c.name)); }
+    ST.coLoaded = true; drawSiteCompanies();
+  } catch(e){ if ($("stCos")) $("stCos").textContent = "Couldn't load companies: " + e.message; }
+}
+function drawSiteCompanies(){
+  const box = $("stCos"); if (!box) return;
+  box.classList.remove("muted");
+  box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px">` + (ST.coAll || []).map(n =>
+    `<label class="cochip${ST.coOn.has(n) ? " on" : ""}"><input type="checkbox" data-co="${esc(n)}"${ST.coOn.has(n) ? " checked" : ""}> ${esc(n)}</label>`).join("") + `</div>` +
+    (ST.coOn.size ? "" : `<div class="muted" style="font-size:12px;margin-top:4px">None ticked — the sign-up form offers every company.</div>`);
+  box.querySelectorAll("[data-co]").forEach(cb => cb.onchange = () => { cb.checked ? ST.coOn.add(cb.dataset.co) : ST.coOn.delete(cb.dataset.co); drawSiteCompanies(); });
 }
 async function postcodeToPin(){
   const pc = $("stPc").value.trim(); if (!pc) return;
@@ -1192,6 +1223,10 @@ async function saveSiteEdit(){
       }
       toast("✅ Saved." + warn);
     }
+    if (ST.coLoaded) {
+      try { await slPost("/set-site-companies", { siteName: name, companies: [...ST.coOn] }); }
+      catch(err){ toast("Saved, but the companies didn't update: " + err.message); }
+    }
     closeSiteEdit(true);
     await loadSites();
   } catch(err){ m.className = "msg err"; m.textContent = "Couldn't save: " + err.message; }
@@ -1210,6 +1245,10 @@ async function toggleSiteArchive(){
     await slPost("/upsert-site", { siteName: o.site_name, archived: arch ? 0 : 1 });
     const p = portalFor(o);
     if (p && !proj) { try { await portalSave(p, { siteLog: arch }); ST.portal = null; } catch(e){} }
+    if (ST.coLoaded) {
+      try { await slPost("/set-site-companies", { siteName: name, companies: [...ST.coOn] }); }
+      catch(err){ toast("Saved, but the companies didn't update: " + err.message); }
+    }
     closeSiteEdit(true);
     await loadSites();
   } catch(e){ m.className = "msg err"; m.textContent = e.message; }

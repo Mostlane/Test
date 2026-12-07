@@ -140,7 +140,7 @@ export async function removeSiteFromPO(env, name) {
 // Push the SiteLog arrival message ("what SiteLog should say") onto the site's
 // SiteLog geofence. Best-effort: in-process when the SiteLog DB is bound, else
 // the remote admin API; never throws into the caller.
-async function applySiteLogRules(env, siteName, rules, visitorRules) {
+async function applySiteLogRules(env, siteName, rules, visitorRules, companies) {
   try {
     if (!env.SITELOG_ADMIN_SECRET || !String(siteName || "").trim()) return false;
     const base = (env.SITELOG_API || "https://api2.site-log.co.uk");
@@ -160,6 +160,12 @@ async function applySiteLogRules(env, siteName, rules, visitorRules) {
       id: match.id, siteName: match.site_name || siteName, radius: match.radius_m || 500,
       siteRules: rules || "", siteRulesVisitor: visitorRules || "",
     }) });
+    // Companies offered at sign-up — only when the project has a list (never wipe one set in SiteLog).
+    // Mostlane is always on its own project sites, so its people can always pick it.
+    if (Array.isArray(companies) && companies.length) {
+      const list = companies.some(c => /^mostlane$/i.test(String(c).trim())) ? companies : ["Mostlane", ...companies];
+      await call("/set-site-companies", { method: "POST", headers: hdr, body: JSON.stringify({ siteName: match.site_name || siteName, companies: list }) });
+    }
     return true;
   } catch { return false; }
 }
@@ -364,7 +370,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (required.valuations && contractValue) await setProjFinValue(env, tenantId, costingKey, contractValue, name);
     // SiteLog arrival message (best-effort; the geofence was created by /add-site).
     if (data.sitelog.rules || data.sitelog.visitorRules) {
-      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
     }
     // Register the project's site on the PO system so a PO raised here can
     // pick it — and once priced, its cost automatically appears against the
@@ -407,7 +413,7 @@ export async function handle(request, env, ctx, url, sess) {
       if (typeof b.sitelog.rules === "string") data.sitelog.rules = b.sitelog.rules;
       if (typeof b.sitelog.visitorRules === "string") data.sitelog.visitorRules = b.sitelog.visitorRules;
       if (Array.isArray(b.sitelog.companies)) data.sitelog.companies = b.sitelog.companies.map(s => String(s || "").trim()).filter(Boolean).slice(0, 60);
-      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+      ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
     }
     // Contract value: shared writer, so it's null-clearable AND matches
     // /costing/fin exactly. Rename also moves the fin row to the new key.
@@ -461,7 +467,7 @@ export async function handle(request, env, ctx, url, sess) {
       ctx?.waitUntil(syncSiteToSiteLog(env, { siteName: name, lat, lon, client: "projects" }, oldName));
       // 5. Also re-apply arrival rules under the new name (best-effort).
       if (data.sitelog && (data.sitelog.rules || data.sitelog.visitorRules)) {
-        ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules));
+        ctx?.waitUntil(applySiteLogRules(env, name, data.sitelog.rules, data.sitelog.visitorRules, data.sitelog.companies));
       }
     }
     await db.prepare("UPDATE projects SET name=?, status=?, data=?, updated_at=? WHERE tenant_id=? AND id=?")

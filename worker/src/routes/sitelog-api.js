@@ -669,6 +669,27 @@ export async function adoptCookieDevice(env, request, tok, mustMatch) {
 // with the SAME first name, last name and company as one existing live person,
 // it is that person on a phone that forgot them — link it rather than create a
 // duplicate. Only an unambiguous single match is used.
+// Replace the companies offered at sign-up for a site, by name.
+export async function setSiteCompaniesByName(env, siteName, names) {
+  const db = env.SITELOG_DB;
+  const site = await db.prepare("SELECT id FROM sites WHERE lower(site_name) = lower(?)").bind(String(siteName || "").trim()).first();
+  if (!site) return { ok: false, error: "Site not found in SiteLog" };
+  const want = [...new Map((Array.isArray(names) ? names : []).map(n => String(n || "").trim().slice(0, 80))
+    .filter(Boolean).map(n => [n.toLowerCase(), n])).values()].slice(0, 60);
+  const all = (await db.prepare("SELECT id, name FROM companies").all()).results || [];
+  const byName = new Map(all.map(c => [String(c.name).trim().toLowerCase(), c.id]));
+  const ids = [], stmts = [];
+  for (const n of want) {
+    let id = byName.get(n.toLowerCase());
+    if (!id) { id = crypto.randomUUID(); byName.set(n.toLowerCase(), id); stmts.push(db.prepare("INSERT INTO companies (id, name) VALUES (?, ?)").bind(id, n)); }
+    ids.push(id);
+  }
+  stmts.push(db.prepare("DELETE FROM site_company_map WHERE site_id = ?").bind(site.id));
+  for (const id of ids) stmts.push(db.prepare("INSERT INTO site_company_map (site_id, company_id) VALUES (?, ?)").bind(site.id, id));
+  await db.batch(stmts);
+  return { ok: true, companies: want };
+}
+
 export async function findSamePerson(env, firstName, lastName, company) {
   const f = String(firstName || "").trim().toLowerCase();
   const l = String(lastName || "").trim().toLowerCase();
@@ -2815,7 +2836,24 @@ async function handleInner(request, env, ctx) {
         ORDER BY c.name ASC
       `).bind(siteName).all();
 
+      // No list chosen for this site → offer every company. An empty list left the sign-up
+      // form with nothing to pick, so a new worker couldn't register there at all.
+      if (!(rows.results || []).length) {
+        const all = await env.SITELOG_DB.prepare("SELECT id, name FROM companies ORDER BY name ASC").all();
+        return json({ companies: all.results || [], allCompanies: true });
+      }
       return json({ companies: rows.results || [] });
+    }
+
+    // POST /set-site-companies — {siteName, companies:[names]} replaces the companies offered at
+    // sign-up for that site. Names are matched to the company list case-insensitively; a new name
+    // is added to the list. Used by the portal Sites tab and the project hub.
+    if (url.pathname === "/set-site-companies" && request.method === "POST") {
+      const guard = requireAdmin();
+      if (guard) return guard;
+      const b = await readBody(request);
+      const r = await setSiteCompaniesByName(env, b.siteName, b.companies);
+      return json(r, r.ok ? 200 : 400);
     }
 
     // POST /update-site-companies
