@@ -38644,6 +38644,47 @@ async function sweepForemanCdm(env, tenantId = 1) {
   } catch {
   }
 }
+async function backfillSiteFormPdfs(env, tenantId = 1) {
+  const FLAG = "hs:siteformpdf:v2";
+  const db = tenantDB(env, tenantId);
+  try {
+    const r = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, FLAG).first();
+    if (r && r.value === "done") return;
+  } catch {
+    return;
+  }
+  await ensureHsCols(db);
+  let rows = [];
+  try {
+    const r = await db.prepare(`SELECT id, doc_type, ref, status, data, created_at, created_by FROM hs_documents WHERE tenant_id=? AND doc_type IN ('induction','cdm','hotworks') AND data LIKE '%"projectFile"%'`).bind(db.tenantId).all();
+    rows = r.results || [];
+  } catch {
+    return;
+  }
+  let done = 0;
+  for (const row of rows) {
+    let data = {};
+    try {
+      data = row.data ? JSON.parse(row.data) : {};
+    } catch {
+      continue;
+    }
+    const key = data.projectFile && data.projectFile.key;
+    if (!key) continue;
+    try {
+      const out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+      if (!out) continue;
+      await env.JOB_FILES.put(key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: (row.ref || row.doc_type) + ".pdf", by: "system (vector backfill)", at: (/* @__PURE__ */ new Date()).toISOString() } });
+      done++;
+    } catch {
+    }
+  }
+  try {
+    await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, FLAG, "done").run();
+  } catch {
+  }
+  if (done) console.log("site-form PDF vector backfill: regenerated " + done + " filed copies");
+}
 async function hsAnthropicTool(env, { system, userContent, schema, toolName, maxTokens }) {
   const model = env.ANTHROPIC_MODEL || "claude-sonnet-5";
   let resp;
@@ -57690,6 +57731,7 @@ var worker = {
     ctx.waitUntil(sweepIntakeCheck(env, 1).catch((e) => console.error("scheduled intake check:", e)));
     ctx.waitUntil(sweepLiveIssues(env, 1).catch((e) => console.error("scheduled live intake issues:", e)));
     ctx.waitUntil(sweepForemanCdm(env, 1).catch((e) => console.error("scheduled foreman CDM reminder:", e)));
+    ctx.waitUntil(backfillSiteFormPdfs(env, 1).catch((e) => console.error("scheduled site-form PDF backfill:", e)));
     ctx.waitUntil(sweepUnrepliedEmails(env, ctx, 1).catch((e) => console.error("scheduled email-task sync:", e)));
     if ((/* @__PURE__ */ new Date()).getUTCMinutes() % 10 < 5) {
       ctx.waitUntil(remindPendingHolds(env, 1).catch((e) => console.error("scheduled hold reminder:", e)));
