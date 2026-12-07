@@ -126,7 +126,15 @@
     .soft-r{ position:relative; padding-right:40px; }
     .sbtn:disabled{ opacity:.5; }
     .soft{ margin-top:14px; padding:10px 12px; border:1px dashed #c4b5fd; background:#faf7ff; border-radius:12px; }
-    .soft h3{ margin:0 0 4px; font-size:14px; color:#5b21b6; }
+    .soft h3{ margin:0 0 2px; font-size:14px; color:#5b21b6; }
+    .soft.phones{ border-color:#e2e8f0; background:#f8fafc; } .soft.phones h3{ color:#475569; }
+    .soft-help{ font-size:12.5px; color:#64748b; margin-bottom:6px; }
+    .srow{ display:grid; grid-template-columns:minmax(150px,1fr) 2fr auto; gap:4px 12px; align-items:center; padding:7px 0; border-top:1px solid #ede9fe; }
+    .soft.phones .srow{ border-top-color:#e2e8f0; }
+    .srow-what{ font-size:13px; color:#334155; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+    .srow-act{ display:flex; gap:6px; justify-content:flex-end; }
+    .srow .sbtn.x{ position:static; }
+    @media(max-width:640px){ .srow{ grid-template-columns:1fr auto; } .srow-what{ grid-column:1 / -1; grid-row:2; } .srow-act{ grid-row:1; grid-column:2; } }
     .site-grp{ margin-bottom:10px; } .site-grp h3{ margin:0 0 4px; font-size:14px; color:#0f172a; }
     .kpis{ display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; }
     .kpi{ border:1px solid #e5e9ef; border-radius:12px; padding:10px 12px; cursor:pointer; background:#fff; }
@@ -362,21 +370,37 @@ async function loadOnSite(){
           <span class="osr-t">since ${esc(v.inTime)}${v.notToday ? ` <span class="pill bad">since ${esc(v.inDay)}</span>` : ""} · ${hm(v.soFar)}</span></div>
           <div class="osr-loc">${loc(v)} ${mapBtn(v.mapUrl)}</div></div>`).join("") + `</div>`).join("");
     }
-    if(offered.length){
-      html += `<div class="soft"><h3>🟣 Scanned, not confirmed <span class="muted">(${offered.length})</span></h3>
-        <div class="muted" style="font-size:12.5px;margin:-2px 0 6px">Scanned the QR today but never pressed <b>Sign in</b> / <b>Sign out</b>. They aren't counted as signed in or out until you confirm it here or they scan again.</div>` +
-        offered.map(o => {
-          const where = o.inside === true ? `<span class="locv ok">${tick(true)} Inside the site boundary${o.distance != null ? ` · ${o.distance} m` : ""}</span>`
-            : o.inside === false ? `<span class="locv no">${tick(false)} Outside the boundary · ${o.distance} m away</span>`
-            : `<span class="locv no">${tick(false)} Location not known</span>`;
-          const what = o.kind === "new_phone" ? "New phone — registration offered" : o.kind === "offered_out" ? "Soft scan — sign-out offered" : "Soft scan — sign-in offered";
+    // People who were offered Sign in / Sign out and didn't press it — the office can confirm these.
+    const people = offered.filter(o => o.pid), phones = offered.filter(o => !o.pid);
+    const timeTxt = o => o.attempts > 1 ? `${esc(o.firstTime)}–${esc(o.time)} · ${o.attempts} scans` : esc(o.time);
+    const whereTxt = o => o.inside === true ? `<span class="locv ok">${tick(true)} On site${o.distance != null ? ` · ${o.distance} m` : ""}</span>`
+      : o.inside === false ? `<span class="locv no">${tick(false)} ${o.distance} m away</span>` : "";
+    if(people.length){
+      html += `<div class="soft"><h3>🟣 Scanned, not confirmed <span class="muted">(${people.length})</span></h3>
+        <div class="soft-help">They scanned the QR but didn't press the button. Not counted until you confirm it, or they scan again.</div>` +
+        people.map(o => {
           const ids = esc(JSON.stringify(o.ids || []));
-          const conv = o.kind === "offered" ? `<button class="sbtn go" data-soft="signin" data-ids="${ids}" data-who="${esc(o.name)}" data-site="${esc(o.site)}" data-t="${esc(o.firstTime)}">✓ Make it a sign-in</button>`
-            : o.kind === "offered_out" ? `<button class="sbtn go" data-soft="signout" data-ids="${ids}" data-who="${esc(o.name)}" data-site="${esc(o.site)}" data-t="${esc(o.time)}">✓ Make it a sign-out</button>` : "";
-          const x = `<button class="sbtn x" data-soft="dismiss" data-ids="${ids}" data-who="${esc(o.name)}" data-site="${esc(o.site)}" title="Remove this scan from the list">✕</button>`;
-          return `<div class="osr soft-r"><div class="osr-top"><b>${esc(o.name)}</b><span class="muted">${esc(o.company)}</span>${x}
-            <span class="osr-t">${esc(o.site)} · ${esc(o.time)}${o.attempts > 1 ? ` (${o.attempts} scans from ${esc(o.firstTime)})` : ""}</span></div>
-            <div class="osr-loc"><span class="pill scn">${what}</span> ${where} ${mapBtn(o.mapUrl)} ${conv}</div></div>`;
+          const out = o.kind === "offered_out";
+          const act = o.kind === "offered" || out
+            ? `<button class="sbtn go" data-soft="${out ? "signout" : "signin"}" data-ids="${ids}" data-who="${esc(o.name)}" data-site="${esc(o.site)}" data-t="${esc(out ? o.time : o.firstTime)}">✓ ${out ? "Sign out" : "Sign in"} at ${esc(out ? o.time : o.firstTime)}</button>` : "";
+          return `<div class="srow">
+            <div class="srow-who"><b>${esc(o.name)}</b> <span class="muted">${esc(o.company)}</span></div>
+            <div class="srow-what">${out ? "Didn't sign out" : "Didn't sign in"} · ${timeTxt(o)} ${whereTxt(o)}${o.mapUrl ? " " + mapBtn(o.mapUrl) : ""}</div>
+            <div class="srow-act">${act}<button class="sbtn x" data-soft="dismiss" data-ids="${ids}" data-who="${esc(o.name)}" data-site="${esc(o.site)}" title="Remove from this list">✕</button></div>
+          </div>`;
+        }).join("") + `</div>`;
+    }
+    // Phones that scanned but never finished registering — nothing to confirm (no name yet), just a heads-up.
+    if(phones.length){
+      html += `<div class="soft phones"><h3>📱 Started registering but didn't finish <span class="muted">(${phones.length})</span></h3>
+        <div class="soft-help">These phones got the sign-up form and never completed it, so we don't know who they are. Ask on site.</div>` +
+        phones.map(o => {
+          const ids = esc(JSON.stringify(o.ids || []));
+          return `<div class="srow">
+            <div class="srow-who"><b>Unknown phone</b></div>
+            <div class="srow-what">${timeTxt(o)} ${whereTxt(o)}</div>
+            <div class="srow-act"><button class="sbtn x" data-soft="dismiss" data-ids="${ids}" data-who="this phone" data-site="${esc(o.site)}" title="Remove from this list">✕</button></div>
+          </div>`;
         }).join("") + `</div>`;
     }
     $("onSiteList").classList.remove("muted");
@@ -630,7 +654,7 @@ function visitRow(v){
 function refusedRow(r){
   return `<div class="ev refused">
     <span class="site">❌ Failed scan${r.site ? " — " + esc(r.site) : ""}</span>
-    <span class="pair"><span class="stamp">At <b>${esc(r.time)}</b> ${mapBtn(r.mapUrl)} ${dist(r.distance)}${r.distance != null ? '<span class="muted" style="font-size:12px"> from site</span>' : ""}</span></span>
+    <span class="pair"><span class="stamp">At <b>${esc(r.time)}</b>${r.attempts > 1 ? ` <span class="muted" style="font-size:12px">(tried ${r.attempts}× until ${esc(r.lastTime)})</span>` : ""} ${mapBtn(r.mapUrl)} ${dist(r.distance)}${r.distance != null ? '<span class="muted" style="font-size:12px"> from site</span>' : ""}</span></span>
     <span class="dur"></span>
     <span class="st" style="color:#b91c1c">${esc(r.why)}</span></div>`;
 }
