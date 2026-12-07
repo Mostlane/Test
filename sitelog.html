@@ -293,7 +293,7 @@
   <div id="pane-people" style="display:none;">
     <div class="card" id="trCard" style="display:none;">
       <h2>📲 New phones waiting for approval</h2>
-      <p class="muted" style="margin:0 0 8px;">Someone registered a new phone and said they already have a SiteLog record. Pick who they are to move the phone (and any visits on it) to their record, or reject it.</p>
+      <p class="muted" style="margin:0 0 8px;">Someone registered a new phone and said they already have a SiteLog record. Pick who they are to move the phone (and any visits on it) to their record. If they were actually new, choose "Nobody — they're new".</p>
       <div id="trList"></div>
     </div>
     <div class="card">
@@ -844,14 +844,15 @@ async function loadTransfers(){
       return `<div class="dup" style="background:#f0f7ff;border-color:#bfdbfe">
         <b>${esc(claimed)}</b>${t.company ? " · " + esc(t.company) : ""} <span class="muted">· asked ${esc(ago(t.requested_at))}${t.visit_count ? " · " + t.visit_count + " visits on the new phone" : ""}</span>
         <div class="ptools" style="margin:8px 0 0"><select data-tsel="${esc(t.id)}" style="flex:1 1 200px;font:inherit;border:1px solid var(--border);border-radius:10px;padding:8px">
-          <option value="">This is…</option>${people.map(x => `<option value="${esc(x.id)}"${guess && guess.id === x.id ? " selected" : ""}>${esc(nameOf(x))} — ${esc(x.company||"")}</option>`).join("")}</select>
+          <option value="">This is…</option><option value="__new__"${guess ? "" : " selected"}>➕ Nobody — they're new, keep them as a new person</option>${people.map(x => `<option value="${esc(x.id)}"${guess && guess.id === x.id ? " selected" : ""}>${esc(nameOf(x))} — ${esc(x.company||"")}</option>`).join("")}</select>
           <button class="tsbtn primary" data-tok="${esc(t.id)}">Approve</button><button class="tsbtn" data-trej="${esc(t.id)}">Reject</button></div></div>`;
     }).join("");
     $("trList").querySelectorAll("[data-tok]").forEach(b => b.onclick = async () => {
       const target = $("trList").querySelector(`[data-tsel="${b.dataset.tok}"]`).value;
       if (!target) return toast("Choose who this is first");
-      if (!(await ask("Move this phone to that person? Their old phone stops working for SiteLog.", { title:"Approve new phone" }))) return;
-      try { await slPost("/approve-transfer", { transferId: b.dataset.tok, targetPersonId: target }); toast("Approved"); loadTransfers(); loadPeople(); } catch(e){ toast(e.message); }
+      const isNew = target === "__new__";
+      if (!(await ask(isNew ? "Keep them as a new person? Their phone and any visits on it stay with them." : "Move this phone to that person? Their old phone stops working for SiteLog.", { title:"Approve new phone" }))) return;
+      try { await slPost("/approve-transfer", { transferId: b.dataset.tok, targetPersonId: target }); toast(isNew ? "Added as a new person" : "Approved"); loadTransfers(); loadPeople(); } catch(e){ toast(e.message); }
     });
     $("trList").querySelectorAll("[data-trej]").forEach(b => b.onclick = async () => {
       if (!(await ask("Reject this request? The new phone's temporary record is deleted.", { title:"Reject", danger:true }))) return;

@@ -12479,6 +12479,13 @@ async function handleInner(request, env, ctx) {
       return json4({ ok: false, error: "Transfer not found or already resolved" }, 404);
     }
     const now2 = (/* @__PURE__ */ new Date()).toISOString().replace("T", " ").slice(0, 19);
+    if (targetPersonId === "__new__") {
+      await env.SITELOG_DB.prepare("UPDATE people SET is_transfer_pending = 0 WHERE id = ?").bind(transfer.temp_person_id).run();
+      await env.SITELOG_DB.prepare(
+        "UPDATE device_transfers SET status = 'approved', target_person_id = ?, resolved_at = ? WHERE id = ?"
+      ).bind(transfer.temp_person_id, now2, transferId).run();
+      return json4({ ok: true, kept: true });
+    }
     await env.SITELOG_DB.prepare("UPDATE visits SET person_id = ? WHERE person_id = ?").bind(targetPersonId, transfer.temp_person_id).run();
     await env.SITELOG_DB.prepare("DELETE FROM devices WHERE person_id = ?").bind(targetPersonId).run();
     await env.SITELOG_DB.prepare("INSERT OR REPLACE INTO devices (device_token, person_id) VALUES (?, ?)").bind(transfer.new_device_token, targetPersonId).run();
