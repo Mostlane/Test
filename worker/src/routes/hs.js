@@ -366,15 +366,17 @@ export async function handle(request, env, ctx, url, sess) {
     const r2key = `projectdocs/${db.tenantId}/${pid}/${Date.now()}-${safe}.pdf`;
     await env.JOB_FILES.put(r2key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: title + ".pdf", by: me, at: new Date().toISOString() } });
     // Replace any earlier filed copy for this form (keeps one current PDF per form).
+    // Site forms live ONLY in the "Site forms & permits" card — reached via
+    // data.projectFile — so we deliberately do NOT create a project_files row
+    // (that would list them under Project Documents + Site Documents). Any row
+    // left by an earlier build is removed here.
     const prev = data.projectFile || null;
     if (prev && prev.fileId) { try { await db.prepare("DELETE FROM project_files WHERE tenant_id=? AND id=?").bind(db.tenantId, prev.fileId).run(); } catch {} }
+    try { await db.prepare("DELETE FROM project_files WHERE tenant_id=? AND project_id=? AND section='Site Forms' AND r2_key=?").bind(db.tenantId, pid, prev && prev.key ? prev.key : "").run(); } catch {}
     if (prev && prev.key && prev.key !== r2key) { try { await env.JOB_FILES.delete(prev.key); } catch {} }
-    const fileId = "PF-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    await db.prepare("INSERT INTO project_files (id, tenant_id, project_id, title, section, r2_key, name, type, hidden, downloadable, uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(fileId, db.tenantId, pid, title, "Site Forms", r2key, title + ".pdf", "application/pdf", 0, 1, me, new Date().toISOString()).run();
-    data.projectFile = { key: r2key, fileId, at: new Date().toISOString() };
+    data.projectFile = { key: r2key, at: new Date().toISOString() };
     await db.prepare("UPDATE hs_documents SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(data), new Date().toISOString(), db.tenantId, id).run();
-    return json({ ok: true, fileId, url: await signedFileUrl(env, url.origin, "/project/doc", r2key, 86400) }, {}, env, request);
+    return json({ ok: true, url: await signedFileUrl(env, url.origin, "/project/doc", r2key, 86400) }, {}, env, request);
   }
 
   // ── Crisp VECTOR PDF of a site form (induction / CDM / hot works), drawn from
@@ -842,33 +844,38 @@ export async function sweepForemanCdm(env, tenantId = 1) {
 
 // One-off, self-gating backfill: re-draw every ALREADY-FILED site-form PDF
 // (induction / CDM / hot works) as a crisp VECTOR PDF from its stored data,
-// overwriting the same R2 object — so the project-filed copy + Site Documents
-// show the new format without anyone re-saving. Runs once per tenant (guarded by
-// the app_config flag), then no-ops on every later tick. Bump FLAG to re-run.
+// overwriting the same R2 object; AND remove the old project_files row so the
+// form no longer appears under Project Documents / Site Documents (it lives only
+// in the "Site forms & permits" card, via data.projectFile). Runs once per tenant
+// (guarded by the app_config flag), then no-ops on every later tick. Bump FLAG to
+// re-run after a change here.
 export async function backfillSiteFormPdfs(env, tenantId = 1) {
-  const FLAG = "hs:siteformpdf:v2";
+  const FLAG = "hs:siteformpdf:v3";
   const db = tenantDB(env, tenantId);
   try { const r = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, FLAG).first(); if (r && r.value === "done") return; } catch { return; }
   await ensureHsCols(db);
   let rows = [];
   try {
-    const r = await db.prepare("SELECT id, doc_type, ref, status, data, created_at, created_by FROM hs_documents WHERE tenant_id=? AND doc_type IN ('induction','cdm','hotworks') AND data LIKE '%\"projectFile\"%'").bind(db.tenantId).all();
+    const r = await db.prepare("SELECT id, doc_type, ref, status, data, created_at, created_by, project_id FROM hs_documents WHERE tenant_id=? AND doc_type IN ('induction','cdm','hotworks') AND data LIKE '%\"projectFile\"%'").bind(db.tenantId).all();
     rows = r.results || [];
   } catch { return; }
-  let done = 0;
+  let done = 0, unlisted = 0;
   for (const row of rows) {
     let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch { continue; }
-    const key = data.projectFile && data.projectFile.key;
+    const pf = data.projectFile || {};
+    const key = pf.key;
     if (!key) continue;
     try {
       const out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
-      if (!out) continue;
-      await env.JOB_FILES.put(key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: (row.ref || row.doc_type) + ".pdf", by: "system (vector backfill)", at: new Date().toISOString() } });
-      done++;
+      if (out) { await env.JOB_FILES.put(key, out, { httpMetadata: { contentType: "application/pdf" }, customMetadata: { name: (row.ref || row.doc_type) + ".pdf", by: "system (vector backfill)", at: new Date().toISOString() } }); done++; }
     } catch {}
+    // Drop the Project-Documents listing for this filed form (by stored fileId or
+    // by its R2 key), and clear the now-defunct fileId on the doc.
+    try { await db.prepare("DELETE FROM project_files WHERE tenant_id=? AND (id=? OR r2_key=?)").bind(db.tenantId, pf.fileId || "", key).run(); unlisted++; } catch {}
+    if (pf.fileId) { try { data.projectFile = { key, at: pf.at || new Date().toISOString() }; await db.prepare("UPDATE hs_documents SET data=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(data), db.tenantId, row.id).run(); } catch {} }
   }
   try { await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, FLAG, "done").run(); } catch {}
-  if (done) console.log("site-form PDF vector backfill: regenerated " + done + " filed copies");
+  if (done || unlisted) console.log("site-form PDF backfill: redrew " + done + ", unlisted " + unlisted + " from Project Documents");
 }
 // Build a human reference number, per tenant.
 //   induction / rams / incident : IND-0001, RA01280, INC-0001 (sequential)

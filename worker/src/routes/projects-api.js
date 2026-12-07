@@ -54,6 +54,19 @@ function normName(s) {
   return String(s || "").toLowerCase().replace(/['’`]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
 function bool(v) { return v === true || v === 1 || v === "1" || v === "true"; }
+// Project-document FOLDERS = the project_files.section value. The ordered folder
+// list is the default "Documents" + the project's stored docFolders + any
+// section still present on a file (so a folder never vanishes while it holds a
+// file). normFolder tidies a user-typed name.
+function normFolder(s) { return String(s == null ? "" : s).trim().replace(/\s+/g, " ").slice(0, 60); }
+function foldersFrom(data, sections) {
+  const out = [], seen = new Set();
+  const add = (n) => { n = normFolder(n); const k = n.toLowerCase(); if (n && !seen.has(k)) { seen.add(k); out.push(n); } };
+  add("Documents");
+  if (data && Array.isArray(data.docFolders)) for (const f of data.docFolders) add(f);
+  for (const s of (sections || [])) add(s);
+  return out;
+}
 
 async function ensureTables__raw(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS projects (
@@ -302,6 +315,16 @@ export async function handle(request, env, ctx, url, sess) {
   };
   const getRow = async (id) => db.prepare("SELECT * FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
   const parse = (row) => { try { return row && row.data ? JSON.parse(row.data) : {}; } catch { return {}; } };
+  // Record a newly-used document folder on the project so an empty one survives.
+  const addFolder = async (projectId, name) => {
+    name = normFolder(name); if (!name || name.toLowerCase() === "documents") return;
+    const prow = await getRow(projectId); if (!prow) return;
+    const pdata = parse(prow);
+    const list = Array.isArray(pdata.docFolders) ? pdata.docFolders.map(normFolder).filter(Boolean) : [];
+    if (list.some(f => f.toLowerCase() === name.toLowerCase())) return;
+    list.push(name); pdata.docFolders = list.slice(0, 80);
+    await db.prepare("UPDATE projects SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(pdata), new Date().toISOString(), db.tenantId, projectId).run();
+  };
 
   // ── List projects ─────────────────────────────────────────────────────────
   if (path === "/projects/list" && method === "GET") {
@@ -563,14 +586,18 @@ export async function handle(request, env, ctx, url, sess) {
   // ── Project documents ─────────────────────────────────────────────────────
   if (path === "/project/docs" && method === "GET") {
     const pid = url.searchParams.get("id") || "";
-    if (!(await getRow(pid))) return error("Project not found", 404, env, request);
+    const prow = await getRow(pid);
+    if (!prow) return error("Project not found", 404, env, request);
     const { results } = await db.prepare(
       "SELECT * FROM project_files WHERE tenant_id=? AND project_id=? ORDER BY uploaded_at DESC"
     ).bind(db.tenantId, pid).all();
     const origin = url.origin;
     const files = [];
+    const sections = [];
     for (const f of results || []) {
-      if (!canManage && f.hidden) continue;   // engineers never see hidden files
+      const vis = canManage || !f.hidden;   // engineers never see hidden files
+      if (vis) sections.push(f.section || "Documents");
+      if (!vis) continue;
       files.push({
         id: f.id, title: f.title || f.name, name: f.name, section: f.section || "Documents",
         type: f.type || "", hidden: !!f.hidden, downloadable: f.downloadable !== 0,
@@ -578,7 +605,7 @@ export async function handle(request, env, ctx, url, sess) {
         url: await signedFileUrl(env, origin, "/project/doc", f.r2_key, 86400),
       });
     }
-    return json({ ok: true, files, canManage }, {}, env, request);
+    return json({ ok: true, files, folders: foldersFrom(parse(prow), sections), canManage }, {}, env, request);
   }
 
   if (path === "/project/doc" && method === "POST") {
@@ -592,12 +619,14 @@ export async function handle(request, env, ctx, url, sess) {
     const r2key = `projectdocs/${tenantId}/${pid}/${Date.now()}-${safe}`;
     await env.JOB_FILES.put(r2key, file.stream(), { httpMetadata: { contentType: file.type || "application/octet-stream" } });
     const id = newId("PF");
+    const section = normFolder(form.get("section") || "Documents") || "Documents";
     await db.prepare(`INSERT INTO project_files (id, tenant_id, project_id, title, section, r2_key, name, type, hidden, downloadable, uploaded_by, uploaded_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
       id, db.tenantId, pid, String(form.get("title") || file.name || "Document"),
-      String(form.get("section") || "Documents"), r2key, file.name || safe, file.type || "",
+      section, r2key, file.name || safe, file.type || "",
       bool(form.get("hidden")) ? 1 : 0, form.get("downloadable") === "0" ? 0 : 1, me, new Date().toISOString()
     ).run();
+    await addFolder(pid, section);   // keep the folder even after its files move/go
     return json({ ok: true, id }, {}, env, request);
   }
 
@@ -609,8 +638,10 @@ export async function handle(request, env, ctx, url, sess) {
     const title = typeof b.title === "string" && b.title.trim() ? b.title.trim().slice(0, 200) : f.title;
     const hidden = b.hidden === undefined ? f.hidden : (bool(b.hidden) ? 1 : 0);
     const dl = b.downloadable === undefined ? f.downloadable : (bool(b.downloadable) ? 1 : 0);
-    await db.prepare("UPDATE project_files SET title=?, hidden=?, downloadable=? WHERE tenant_id=? AND id=?")
-      .bind(title, hidden, dl, db.tenantId, f.id).run();
+    const section = (typeof b.section === "string") ? (normFolder(b.section) || "Documents") : f.section;   // move to a folder
+    await db.prepare("UPDATE project_files SET title=?, section=?, hidden=?, downloadable=? WHERE tenant_id=? AND id=?")
+      .bind(title, section, hidden, dl, db.tenantId, f.id).run();
+    if (typeof b.section === "string") await addFolder(String(f.project_id || ""), section);
     return json({ ok: true }, {}, env, request);
   }
 
@@ -640,6 +671,44 @@ export async function handle(request, env, ctx, url, sess) {
       }
     } catch {}
     return json({ ok: true }, {}, env, request);
+  }
+
+  // ── Document folders (organise Project Documents) ─────────────────────────
+  // A folder is the project_files.section value; the ordered list persists on
+  // projects.data.docFolders so an empty folder survives. create / rename /
+  // delete (deleting moves its files to moveTo, default "Documents" — never
+  // deletes a file). Returns the fresh folder list.
+  if (path === "/project/doc-folder" && method === "POST") {
+    if (!canManage) return error("Forbidden", 403, env, request);
+    const b = await request.json().catch(() => ({}));
+    const pid = String(b.id || "");
+    const prow = await getRow(pid);
+    if (!prow) return error("Project not found", 404, env, request);
+    const pdata = parse(prow);
+    const low = s => s.toLowerCase();
+    let list = Array.isArray(pdata.docFolders) ? pdata.docFolders.map(normFolder).filter(Boolean) : [];
+    if (b.create != null) {
+      const name = normFolder(b.create);
+      if (!name) return error("A folder name is required.", 400, env, request);
+      if (low(name) !== "documents" && !list.some(f => low(f) === low(name))) list.push(name);
+    } else if (b.rename && b.rename.from && b.rename.to != null) {
+      const from = normFolder(b.rename.from), to = normFolder(b.rename.to);
+      if (!to) return error("A new folder name is required.", 400, env, request);
+      if (low(from) === "documents") return error("The default folder can't be renamed.", 400, env, request);
+      await db.prepare("UPDATE project_files SET section=? WHERE tenant_id=? AND project_id=? AND section=?").bind(to, db.tenantId, pid, from).run();
+      list = list.map(f => low(f) === low(from) ? to : f).filter((f, i, a) => a.findIndex(x => low(x) === low(f)) === i && low(f) !== "documents");
+    } else if (b.remove != null) {
+      const name = normFolder(b.remove);
+      if (low(name) === "documents") return error("The default folder can't be removed.", 400, env, request);
+      const moveTo = normFolder(b.moveTo) || "Documents";
+      await db.prepare("UPDATE project_files SET section=? WHERE tenant_id=? AND project_id=? AND section=?").bind(moveTo, db.tenantId, pid, name).run();
+      list = list.filter(f => low(f) !== low(name));
+    } else return error("Nothing to do.", 400, env, request);
+    pdata.docFolders = list.slice(0, 80);
+    await db.prepare("UPDATE projects SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(pdata), new Date().toISOString(), db.tenantId, pid).run();
+    let sections = [];
+    try { const { results } = await db.prepare("SELECT DISTINCT section FROM project_files WHERE tenant_id=? AND project_id=?").bind(db.tenantId, pid).all(); sections = (results || []).map(r => r.section); } catch {}
+    return json({ ok: true, folders: foldersFrom(pdata, sections) }, {}, env, request);
   }
 
   // ── Create a job for this project (multi-engineer possible) ──────────────

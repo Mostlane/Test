@@ -260,7 +260,11 @@
 
     function docsCard() {
       const body = `${CAN ? `<div class="drop" id="dropZone">Drop a file here, or tap to choose. <br><span class="muted">Engineers with Projects access can view these (unless you hide them).</span></div>
-          <div style="margin:8px 0;"><input type="text" id="docSection" placeholder="Section (e.g. Drawings) — optional" style="max-width:280px;display:inline-block;width:auto;"></div>` : ""}
+          <div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label style="font-size:13px;color:#475569;">Upload to folder:</label>
+            <select id="docFolderSel" style="max-width:220px;display:inline-block;width:auto;"></select>
+            <button class="btn small ghost" id="newFolderBtn" type="button">＋ New folder</button>
+          </div>` : ""}
         <div class="doclist" id="docList"><p class="muted">Loading…</p></div>
         <p class="msg" id="docMsg"></p>`;
       const html = sectCard("docs", "📁 Project Documents", body, false);
@@ -271,8 +275,8 @@
     // ── Site forms & permits (H&S: induction / daily CDM / hot works) ──────────
     // Lists this project's forms and lets a permitted user start a new one. The
     // completed PDF is filed against the project (see hs.js /hs/doc/file-to-project)
-    // and shows here + in Site Documents. Hidden entirely if the user has no form
-    // access (the loader hides the card on a 403).
+    // and shows ONLY here — NOT under Project Documents / Site Documents. Hidden
+    // entirely if the user has no form access (the loader hides the card on a 403).
     function siteFormsCard() {
       const foremanBlock = CAN ? `
         <div id="foremanBox" style="margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f0f3f7;">
@@ -1020,16 +1024,42 @@
     g("docPick").addEventListener("click", e => { if (e.target === g("docPick")) closeDocPicker(); });
 
     // ── Documents ─────────────────────────────────────────────────────────────
+    let DOC_FOLDERS = ["Documents"];
     async function loadDocs() {
       let d;
       try { d = await authFetch("/project/docs?id=" + encodeURIComponent(PID)).then(r => r.json()); } catch { return; }
       const list = g("docList"); if (!list) return;
       const files = (d && d.files) || [];
-      if (!files.length) { list.innerHTML = `<p class="muted">No documents yet.</p>`; return; }
-      list.innerHTML = files.map(f => `<div>
-        <span class="nm">📄 <a href="#" data-open="${esc(f.url)}" data-name="${esc(f.title)}" style="text-decoration:none;">${esc(f.title)}</a>${f.hidden ? ' <span class="muted">(hidden)</span>' : ""}<br><span class="muted" style="font-size:12px;">${esc(f.section || "")} · ${esc(f.uploadedBy || "")}</span></span>
-        ${CAN ? `<button class="btn grey small" data-ren="${esc(f.id)}" data-t="${esc(f.title || "")}">✏️ Rename</button><button class="btn grey small" data-hide="${esc(f.id)}" data-h="${f.hidden ? 1 : 0}">${f.hidden ? "Show" : "Hide"}</button><button class="btn red small" data-del="${esc(f.id)}" style="background:#b00020;">✕</button>` : ""}
-      </div>`).join("");
+      DOC_FOLDERS = (d && Array.isArray(d.folders) && d.folders.length) ? d.folders : ["Documents"];
+      // group files under their folder (section)
+      const byFolder = {};
+      for (const f of files) { const k = f.section || "Documents"; (byFolder[k] = byFolder[k] || []).push(f); }
+      // folder order = the stored list, then any stray folder that only lives on a file
+      const order = DOC_FOLDERS.slice();
+      for (const k of Object.keys(byFolder)) if (!order.some(x => x.toLowerCase() === k.toLowerCase())) order.push(k);
+      // keep the "upload to folder" picker in step (preserve the current choice)
+      const sel = g("docFolderSel");
+      if (sel) { const prev = sel.value; sel.innerHTML = order.map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join(""); if (prev && order.some(f => f === prev)) sel.value = prev; }
+      if (!files.length && order.length <= 1) { list.innerHTML = `<p class="muted">No documents yet.</p>`; return; }
+      list.innerHTML = order.map(folder => {
+        const fs = byFolder[folder] || [];
+        const isDefault = folder.toLowerCase() === "documents";
+        const head = `<div style="display:flex;align-items:center;gap:8px;margin:12px 0 2px;padding-top:8px;border-top:1px solid #e6edf5;">
+            <b style="color:#0f2438;">📁 ${esc(folder)}</b> <span class="muted" style="font-size:12px;">${fs.length} file${fs.length === 1 ? "" : "s"}</span>
+            ${CAN && !isDefault ? `<span style="margin-left:auto;display:flex;gap:6px;">
+                <button class="btn grey small" data-frename="${esc(folder)}">Rename</button>
+                <button class="btn grey small" data-fdel="${esc(folder)}">Delete</button></span>` : ""}
+          </div>`;
+        const rows = fs.length ? fs.map(f => `<div style="padding:4px 0 4px 10px;">
+            <span class="nm">📄 <a href="#" data-open="${esc(f.url)}" data-name="${esc(f.title)}" style="text-decoration:none;">${esc(f.title)}</a>${f.hidden ? ' <span class="muted">(hidden)</span>' : ""}<br><span class="muted" style="font-size:12px;">${esc(f.uploadedBy || "")}</span></span>
+            ${CAN ? `<span style="display:inline-flex;gap:4px;flex-wrap:wrap;align-items:center;">
+                <select class="btn grey small" data-fmove="${esc(f.id)}" title="Move to folder" style="padding:4px;">${order.map(o => `<option value="${esc(o)}"${o === folder ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>
+                <button class="btn grey small" data-ren="${esc(f.id)}" data-t="${esc(f.title || "")}">✏️</button>
+                <button class="btn grey small" data-hide="${esc(f.id)}" data-h="${f.hidden ? 1 : 0}">${f.hidden ? "Show" : "Hide"}</button>
+                <button class="btn red small" data-del="${esc(f.id)}" style="background:#b00020;">✕</button></span>` : ""}
+          </div>`).join("") : `<div class="muted" style="padding:2px 0 2px 10px;font-size:12.5px;">Empty${CAN ? " — upload here or move files in." : "."}</div>`;
+        return head + rows;
+      }).join("");
       list.querySelectorAll("[data-open]").forEach(a => a.onclick = e => { e.preventDefault();
         if (window.MLDocViewer) MLDocViewer.open({ url: a.dataset.open, fetchUrl: a.dataset.open, name: a.dataset.name, downloadUrl: a.dataset.open });
         else window.open(a.dataset.open, "_blank");
@@ -1042,7 +1072,10 @@
           loadDocs();
         });
         list.querySelectorAll("[data-hide]").forEach(b => b.onclick = async () => { await authFetch("/project/doc-update", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ fileId: b.dataset.hide, hidden: b.dataset.h !== "1" }) }); loadDocs(); });
-        list.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (!confirm("Delete this document?")) return; await authFetch("/project/doc-delete", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ fileId: b.dataset.del }) }); loadDocs(); loadProject(); });
+        list.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { const ok = window.MLUI ? await MLUI.confirm("Delete this document?", { title: "Delete document", okLabel: "Delete", danger: true }) : confirm("Delete this document?"); if (!ok) return; await authFetch("/project/doc-delete", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ fileId: b.dataset.del }) }); loadDocs(); loadProject(); });
+        list.querySelectorAll("[data-fmove]").forEach(s => s.onchange = async () => { await authFetch("/project/doc-update", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ fileId: s.dataset.fmove, section: s.value }) }); loadDocs(); });
+        list.querySelectorAll("[data-frename]").forEach(b => b.onclick = async () => { const to = await askDocName("", b.dataset.frename, { heading: "Rename folder", sub: "What should this folder be called?", placeholder: "e.g. Drawings" }); if (to == null) return; await authFetch("/project/doc-folder", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ id: PID, rename: { from: b.dataset.frename, to } }) }); loadDocs(); });
+        list.querySelectorAll("[data-fdel]").forEach(b => b.onclick = async () => { const ok = window.MLUI ? await MLUI.confirm("Delete the folder “" + b.dataset.fdel + "”?\n\nIts files move to Documents — nothing is deleted.", { title: "Delete folder", okLabel: "Delete folder", danger: true }) : confirm("Delete folder? Its files move to Documents."); if (!ok) return; await authFetch("/project/doc-folder", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ id: PID, remove: b.dataset.fdel }) }); loadDocs(); });
       }
     }
     function wireDrop() {
@@ -1054,6 +1087,17 @@
       dz.ondragover = e => { e.preventDefault(); dz.classList.add("over"); };
       dz.ondragleave = () => dz.classList.remove("over");
       dz.ondrop = e => { e.preventDefault(); dz.classList.remove("over"); uploadMany(e.dataTransfer.files); };
+      const nf = g("newFolderBtn");
+      if (nf) nf.onclick = async () => {
+        const name = await askDocName("", "", { heading: "New folder", sub: "What should this folder be called?", placeholder: "e.g. Drawings" });
+        if (name == null || !name.trim()) return;
+        try {
+          const r = await authFetch("/project/doc-folder", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ id: PID, create: name.trim() }) }).then(r => r.json());
+          if (!r.ok) throw new Error(r.error || "failed");
+          await loadDocs();
+          const sel = g("docFolderSel"); if (sel && Array.from(sel.options).some(o => o.value === name.trim())) sel.value = name.trim();   // upload into the new folder next
+        } catch (e) { g("docMsg").textContent = "Couldn't add the folder — " + e.message; g("docMsg").className = "msg err"; }
+      };
     }
     async function uploadMany(fileList) {
       const files = Array.from(fileList || []);
@@ -1070,16 +1114,17 @@
           || /^(image|img|photo|untitled|fullsizerender|scan)[-_ ]?\d*$/i.test(n)
           || /^\d{8,}([-_].*)?$/.test(n);
     }
-    function askDocName(fileName, current){
+    function askDocName(fileName, current, opts){
+      opts = opts || {};
       return new Promise(function(resolve){
         var def = current != null ? current : docBaseName(fileName);
         if (current == null && looksAutoName(def)) def = "";
         var ov = document.createElement("div");
         ov.style.cssText = "position:fixed;inset:0;background:rgba(6,24,54,.5);display:flex;align-items:center;justify-content:center;z-index:99999;padding:20px;";
         ov.innerHTML = '<div style="background:#fff;border-radius:14px;max-width:360px;width:100%;padding:18px;box-shadow:0 12px 40px rgba(0,0,0,.3);">'
-          + '<div style="font-weight:700;font-size:16px;color:#0f2438;margin-bottom:4px;">Name this document</div>'
-          + '<div style="font-size:13px;color:#64748b;margin-bottom:10px;">What should it be called?</div>'
-          + '<input id="mlDocNameInp" type="text" placeholder="e.g. Site layout drawing" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;color:#0f2438;">'
+          + '<div style="font-weight:700;font-size:16px;color:#0f2438;margin-bottom:4px;">' + esc(opts.heading || "Name this document") + '</div>'
+          + '<div style="font-size:13px;color:#64748b;margin-bottom:10px;">' + esc(opts.sub || "What should it be called?") + '</div>'
+          + '<input id="mlDocNameInp" type="text" placeholder="' + esc(opts.placeholder || "e.g. Site layout drawing") + '" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px;color:#0f2438;">'
           + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">'
           + '<button id="mlDocNameCancel" style="padding:9px 14px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-weight:600;color:#0f2438;">Cancel</button>'
           + '<button id="mlDocNameSave" style="padding:9px 16px;border:none;background:#003366;color:#fff;border-radius:8px;font-weight:700;">Save</button>'
@@ -1099,7 +1144,7 @@
       const name = await askDocName(file.name);
       if (name == null) { g("docMsg").textContent = ""; return; }   // cancelled — nothing saved
       const fd = new FormData(); fd.append("file", file); fd.append("id", PID);
-      fd.append("title", name); fd.append("section", g("docSection") ? g("docSection").value.trim() || "Documents" : "Documents");
+      fd.append("title", name); fd.append("section", g("docFolderSel") ? (g("docFolderSel").value || "Documents") : "Documents");
       g("docMsg").textContent = "Uploading…"; g("docMsg").className = "msg";
       try {
         const r = await authFetch("/project/doc", { method:"POST", body: fd }).then(r => r.json());
