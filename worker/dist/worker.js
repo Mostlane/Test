@@ -613,13 +613,13 @@ async function encryptPayload(payloadBytes, uaPublicRaw, authSecret, salt, asKey
   const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, tagLength: 128 }, aesKey, plaintext));
   const rs = 4096;
-  const header4 = concat(
+  const header5 = concat(
     salt,
     new Uint8Array([rs >>> 24 & 255, rs >>> 16 & 255, rs >>> 8 & 255, rs & 255]),
     new Uint8Array([asPubRaw.length]),
     asPubRaw
   );
-  return concat(header4, ciphertext);
+  return concat(header5, ciphertext);
 }
 async function importVapidPrivate(env) {
   const pub = b64urlToBytes(env.VAPID_PUBLIC);
@@ -636,10 +636,10 @@ async function importVapidPrivate(env) {
 }
 async function vapidAuth(env, endpoint) {
   const aud = new URL(endpoint).origin;
-  const header4 = bytesToB64url(enc2.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const header5 = bytesToB64url(enc2.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
   const exp = Math.floor(Date.now() / 1e3) + 12 * 3600;
   const payload = bytesToB64url(enc2.encode(JSON.stringify({ aud, exp, sub: env.PUSH_CONTACT || "mailto:admin@mostlane-portal.com" })));
-  const signingInput = header4 + "." + payload;
+  const signingInput = header5 + "." + payload;
   const key = await importVapidPrivate(env);
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc2.encode(signingInput)));
   return `vapid t=${signingInput}.${bytesToB64url(sig)}, k=${env.VAPID_PUBLIC}`;
@@ -5429,8 +5429,8 @@ var init_idempotency = __esm({
 function wrap(str, size, maxW) {
   const words = String(str == null ? "" : str).replace(/\r/g, "").split(/\n/);
   const out = [];
-  for (const para of words) {
-    const w = para.split(/\s+/).filter(Boolean);
+  for (const para2 of words) {
+    const w = para2.split(/\s+/).filter(Boolean);
     if (!w.length) {
       out.push("");
       continue;
@@ -5450,7 +5450,7 @@ function wrap(str, size, maxW) {
 function buildFirestopPdf(record, meta = {}) {
   const doc = new PdfDoc();
   let y = M;
-  const ensure7 = (need) => {
+  const ensure8 = (need) => {
     if (y + need > PAGE_H2 - M) {
       doc.newPage();
       y = M;
@@ -5481,7 +5481,7 @@ function buildFirestopPdf(record, meta = {}) {
     ["Seal category", record.sealCategory]
   ];
   for (let i = 0; i < hdr.length; i += 2) {
-    ensure7(30);
+    ensure8(30);
     const rows = [hdr[i], hdr[i + 1]].filter(Boolean);
     let rowH = 0;
     rows.forEach((pair, c) => {
@@ -5493,13 +5493,13 @@ function buildFirestopPdf(record, meta = {}) {
     });
     y += rowH + 6;
   }
-  ensure7(70);
+  ensure8(70);
   y += 4;
   doc.text(M, y + 9, "Declaration", { size: 10, bold: true, color: BLUE });
   y += 16;
   const decl = record.declaration || "I declare that the work undertaken fully complies with the manufacturers guidance for all products installed. All materials used are correctly installed in accordance with training and to a good standard. Local identification labelling installed to each penetration seal.";
   wrap(decl, 9, CONTENT_W).forEach((ln) => {
-    ensure7(14);
+    ensure8(14);
     doc.text(M, y + 9, ln, { size: 9 });
     y += 12;
   });
@@ -5523,12 +5523,12 @@ function buildFirestopPdf(record, meta = {}) {
     record.dateOfIssue ? "Date: " + record.dateOfIssue : ""
   ].filter(Boolean);
   if (signedBits.length) {
-    ensure7(16);
+    ensure8(16);
     doc.text(M, y + 8, signedBits.join("       "), { size: 9, color: GREY });
     y += 14;
   }
   y += 8;
-  ensure7(20);
+  ensure8(20);
   doc.text(M, y + 10, "Information of the installed fire stopping products", { size: 10, bold: true, color: BLUE });
   y += 22;
   const seals = Array.isArray(record.seals) ? record.seals : [];
@@ -5547,14 +5547,14 @@ function buildFirestopPdf(record, meta = {}) {
       ["Comments", s.comments]
     ];
     const photoH = 74;
-    ensure7(150);
+    ensure8(150);
     const blockTop = y;
     doc.text(M, y + 11, `Seal ${idx + 1}` + (s.sealRef ? " \u2014 " + s.sealRef : ""), { size: 9.5, bold: true });
     y += 20;
     for (let i = 0; i < fieldPairs.length; i += 2) {
       const rows = [fieldPairs[i], fieldPairs[i + 1]].filter(Boolean);
       let rowH = 0;
-      ensure7(26);
+      ensure8(26);
       rows.forEach((pair, c) => {
         const x = M + c * colW;
         label2(x, y + 7, pair[0]);
@@ -5566,7 +5566,7 @@ function buildFirestopPdf(record, meta = {}) {
     }
     const drawPhotos = (title, arr) => {
       if (!arr || !arr.length) return;
-      ensure7(photoH + 18);
+      ensure8(photoH + 18);
       label2(M, y + 8, title);
       y += 12;
       let x = M;
@@ -5580,7 +5580,7 @@ function buildFirestopPdf(record, meta = {}) {
         if (x + w > PAGE_W2 - M) {
           y += photoH + 6;
           x = M;
-          ensure7(photoH + 6);
+          ensure8(photoH + 6);
         }
         try {
           doc.image(bytes, x, y, w, photoH);
@@ -5621,8 +5621,8 @@ var init_firestoppdf = __esm({
 function wrap2(str, size, maxW) {
   const paras = String(str == null ? "" : str).replace(/\r/g, "").split(/\n/);
   const out = [];
-  for (const para of paras) {
-    const w = para.split(/\s+/).filter(Boolean);
+  for (const para2 of paras) {
+    const w = para2.split(/\s+/).filter(Boolean);
     if (!w.length) {
       out.push("");
       continue;
@@ -5642,7 +5642,7 @@ function wrap2(str, size, maxW) {
 function buildJobSheetPdf(data = {}, meta = {}) {
   const doc = new PdfDoc();
   let y = M2;
-  const ensure7 = (need) => {
+  const ensure8 = (need) => {
     if (y + need > PAGE_H3 - M2) {
       doc.newPage();
       y = M2;
@@ -5650,7 +5650,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   };
   const label2 = (x, yy2, s) => doc.text(x, yy2, s, { size: 7.5, bold: true, color: GREY2 });
   const heading = (s) => {
-    ensure7(26);
+    ensure8(26);
     y += 6;
     doc.text(M2, y + 9, s, { size: 10.5, bold: true, color: BLUE2 });
     y += 15;
@@ -5686,7 +5686,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   for (let i = 0; i < details.length; i += 2) {
     const rows = [details[i], details[i + 1]].filter(Boolean);
     let rowH = 0;
-    ensure7(24);
+    ensure8(24);
     rows.forEach((pair, c) => {
       const x = M2 + c * colW;
       label2(x, y + 7, String(pair[0]).toUpperCase());
@@ -5698,7 +5698,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   }
   if (data.siteAddress) {
     const parts = String(data.siteAddress).split(",").map((s) => s.trim()).filter(Boolean);
-    ensure7(17 + parts.length * RH);
+    ensure8(17 + parts.length * RH);
     label2(M2, y + 7, "SITE ADDRESS");
     parts.forEach((ln, li) => doc.text(M2, y + 17 + li * RH, ln, { size: 9 }));
     y += 17 + parts.length * RH + 2;
@@ -5706,14 +5706,14 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   if (data.description) {
     heading("Description");
     wrap2(data.description, 9.5, CONTENT_W2).forEach((ln) => {
-      ensure7(14);
+      ensure8(14);
       doc.text(M2, y + 9, ln, { size: 9.5 });
       y += 12;
     });
   }
   if (data.sla) {
     heading("SLA");
-    ensure7(18);
+    ensure8(18);
     const pill3 = data.sla.met ? "SLA achieved" : "SLA not achieved";
     doc.text(M2, y + 9, pill3, { size: 9.5, bold: true, color: data.sla.met ? OK : BAD });
     if (data.sla.target) doc.text(M2 + textWidth(pill3, 9.5) + 16, y + 9, "Target: " + data.sla.target, { size: 9, color: GREY2 });
@@ -5721,7 +5721,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   }
   if (data.time && data.time.total) {
     heading("Time on job");
-    ensure7(18);
+    ensure8(18);
     const parts = [];
     if (data.time.travelling) parts.push(["Travelling", data.time.travelling]);
     if (data.time.onsite) parts.push(["On site", data.time.onsite]);
@@ -5738,7 +5738,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   if (data.timeline && data.timeline.length) {
     heading("Activity");
     data.timeline.forEach((e) => {
-      ensure7(13);
+      ensure8(13);
       doc.text(M2, y + 9, String(e.status || ""), { size: 9, bold: true });
       const meta2 = "\u2014 " + (e.at || "") + (e.by ? " \xB7 " + e.by : "");
       doc.text(M2 + 120, y + 9, meta2, { size: 8.5, color: GREY2 });
@@ -5749,11 +5749,11 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     heading("Notes");
     data.notes.forEach((n2) => {
       wrap2(n2.note || "", 9.5, CONTENT_W2).forEach((ln) => {
-        ensure7(13);
+        ensure8(13);
         doc.text(M2, y + 9, ln, { size: 9.5 });
         y += 12;
       });
-      ensure7(12);
+      ensure8(12);
       doc.text(M2, y + 8, (n2.by || "Engineer") + (n2.at ? " \xB7 " + n2.at : ""), { size: 8, color: GREY2 });
       y += 14;
     });
@@ -5762,7 +5762,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     const r = data.ra;
     heading("Risk assessment");
     if (r.skipped) {
-      ensure7(16);
+      ensure8(16);
       doc.text(M2, y + 10, "Skipped (Full-Access override)" + (r.by ? " - " + r.by : ""), { size: 9.5, color: BAD });
       y += 16;
     } else {
@@ -5770,7 +5770,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       const cw = CONTENT_W2 / 2;
       for (let i = 0; i < haz.length; i += 2) {
         const pair = [haz[i], haz[i + 1]].filter(Boolean);
-        ensure7(14);
+        ensure8(14);
         pair.forEach((h, c) => {
           const x = M2 + c * cw;
           const tag = h.ok ? "OK" : "REVIEW";
@@ -5784,7 +5784,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
         y += 13;
       }
       y += 3;
-      ensure7(14);
+      ensure8(14);
       doc.text(M2, y + 9, "Safe to proceed: ", { size: 9.5, color: GREY2 });
       doc.text(
         M2 + textWidth("Safe to proceed: ", 9.5),
@@ -5794,12 +5794,12 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       );
       y += 15;
       if (r.notes) wrap2(r.notes, 9, CONTENT_W2).forEach((ln) => {
-        ensure7(12);
+        ensure8(12);
         doc.text(M2, y + 9, ln, { size: 9 });
         y += 11;
       });
       if (r.by) {
-        ensure7(12);
+        ensure8(12);
         doc.text(M2, y + 8, "Assessed by " + r.by + (r.at ? " \xB7 " + r.at : ""), { size: 8, color: GREY2 });
         y += 12;
       }
@@ -5814,7 +5814,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     let col = 0, rowTop = y;
     photos.forEach((p, i) => {
       if (col === 0) {
-        ensure7(cellH + 16);
+        ensure8(cellH + 16);
         rowTop = y;
       }
       const x = M2 + col * (cellW + gap);
@@ -5852,7 +5852,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     if (sig && sig.signedBy) {
       const img = sig.image;
       const sigH = 44, sigMaxW = 200;
-      ensure7((img ? sigH + 8 : 0) + 40);
+      ensure8((img ? sigH + 8 : 0) + 40);
       if (img && img.rgb && img.width && img.height) {
         let w = sigH * (img.width / img.height);
         if (w > sigMaxW) w = sigMaxW;
@@ -5869,7 +5869,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       if (sig.signedAt) doc.text(M2, y + 24, sig.signedAt, { size: 9, color: GREY2 });
       y += 30;
     } else {
-      ensure7(24);
+      ensure8(24);
       doc.text(M2, y + 11, "Not signed.", { size: 9.5, color: GREY2 });
       y += 20;
     }
@@ -10454,7 +10454,7 @@ async function loadPeriod(env, from, to, opts = {}) {
     scansBy.get(s.person_id).push(s);
   }
   const byPerson = /* @__PURE__ */ new Map();
-  const ensure7 = (key, first, last, company) => {
+  const ensure8 = (key, first, last, company) => {
     const name = [first, last].filter(Boolean).join(" ").trim() || "Unknown person";
     if (!byPerson.has(key)) byPerson.set(key, { id: key, name, company: company || "", visits: [] });
     return byPerson.get(key);
@@ -10501,7 +10501,7 @@ async function loadPeriod(env, from, to, opts = {}) {
       note = bits.join(" \xB7 ");
     }
     if (r.office_from_scan) note = r.office_from_scan + (note ? " \xB7 " + note : "");
-    const p = ensure7(r.person_id || [r.first_name, r.last_name].join(" "), r.first_name, r.last_name, r.company);
+    const p = ensure8(r.person_id || [r.first_name, r.last_name].join(" "), r.first_name, r.last_name, r.company);
     p.visits.push({
       _t: inD.getTime(),
       date: dayLabel(day),
@@ -10552,7 +10552,7 @@ async function loadPeriod(env, from, to, opts = {}) {
           break;
         }
       }
-      const p = ensure7(pid, s.first_name, s.last_name, s.company);
+      const p = ensure8(pid, s.first_name, s.last_name, s.company);
       p.visits.push({
         _t: t,
         date: dayLabel(day),
@@ -12256,9 +12256,9 @@ async function handleInner(request, env, ctx) {
   function isAdminAuthorised() {
     const secret = env.SITELOG_ADMIN_SECRET || "";
     if (!secret) return false;
-    const header4 = request.headers.get("x-admin-secret") ?? "";
-    if (!header4) return false;
-    return constantTimeEqual(header4, secret);
+    const header5 = request.headers.get("x-admin-secret") ?? "";
+    if (!header5) return false;
+    return constantTimeEqual(header5, secret);
   }
   function requireAdmin2() {
     if (!isAdminAuthorised()) {
@@ -16746,8 +16746,8 @@ function fmtPeriodUk(row) {
   if (row.planned_date) return fmtUk(row.planned_date);
   const m = /^(\d{4})-(\d{2})/.exec(String(row.period || ""));
   if (!m) return String(row.period || "");
-  const M10 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  return (M10[Number(m[2]) - 1] || m[2]) + " " + m[1].slice(2);
+  const M11 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return (M11[Number(m[2]) - 1] || m[2]) + " " + m[1].slice(2);
 }
 function padCode(v) {
   const d = String(v ?? "").replace(/\D/g, "");
@@ -29320,11 +29320,11 @@ async function optimiseEngineerRoute(env, tenantId, body) {
   }
   if (jobs.length < 2) return { ok: false, error: "Need at least two locatable jobs on this day to optimise a route.", warnings };
   const pts = [home.coord, ...jobs.map((j) => j.coord)];
-  const M10 = await driveMatrix(env, pts);
-  const baseSeq = solveRoute(M10.mins);
+  const M11 = await driveMatrix(env, pts);
+  const baseSeq = solveRoute(M11.mins);
   let order = baseSeq, aiUsed = false, aiReason = "";
   if (useAI && env.ANTHROPIC_API_KEY) {
-    const ai = await anthropicRouteOrder(env, { jobs, matrixMins: M10.mins, dayStart, notes, baseSeq });
+    const ai = await anthropicRouteOrder(env, { jobs, matrixMins: M11.mins, dayStart, notes, baseSeq });
     if (ai.ok) {
       const seq = ai.order.map(Number).filter((nn) => nn >= 1 && nn <= jobs.length);
       const uniq = [...new Set(seq)];
@@ -29343,7 +29343,7 @@ async function optimiseEngineerRoute(env, tenantId, body) {
   const legs = [];
   let cur = 0, t = 0, driveMins = 0, driveMiles = 0, siteMins = 0;
   for (const p of order) {
-    const dMin = M10.mins[cur][p], dMi = M10.miles[cur][p];
+    const dMin = M11.mins[cur][p], dMi = M11.miles[cur][p];
     driveMins += dMin;
     driveMiles += dMi;
     const j = jobs[p - 1];
@@ -29353,7 +29353,7 @@ async function optimiseEngineerRoute(env, tenantId, body) {
     t = arrival + j.durationMin;
     cur = p;
   }
-  const homeMin = M10.mins[cur][0], homeMi = M10.miles[cur][0];
+  const homeMin = M11.mins[cur][0], homeMi = M11.miles[cur][0];
   driveMins += homeMin;
   driveMiles += homeMi;
   let lunch = null;
@@ -29373,7 +29373,7 @@ async function optimiseEngineerRoute(env, tenantId, body) {
     dayStart,
     aiUsed,
     aiReason,
-    matrixSource: M10.source,
+    matrixSource: M11.source,
     home: { postcode: home.postcode },
     legs,
     lunch,
@@ -29387,7 +29387,7 @@ async function optimiseEngineerRoute(env, tenantId, body) {
       dayLengthMins: Math.round(endOffset),
       homeDriveMins: homeMin,
       homeDriveMiles: Math.round(homeMi * 10) / 10,
-      source: M10.source
+      source: M11.source
     },
     warnings
   };
@@ -29443,16 +29443,16 @@ async function optimiseEmDay(env, tenantId, body) {
   const emJobs = jobs.filter((j) => j.twoVisit);
   if (!emJobs.length) return { ok: false, error: "None of these are 3-hour EM (drain-down) jobs \u2014 use the normal route optimiser for a plain round trip.", warnings };
   const pts = [home.coord, ...jobs.map((j) => j.coord)];
-  const M10 = await driveMatrix(env, pts);
+  const M11 = await driveMatrix(env, pts);
   const jobPoint = new Map(jobs.map((j, i) => [j.id, i + 1]));
-  const baseSeq = solveRoute(M10.mins);
+  const baseSeq = solveRoute(M11.mins);
   const outboundJobs = baseSeq.map((p) => jobs[p - 1]);
   function evalPlan(patAtStart) {
     const stops2 = [];
     let cur = 0, t = 0, driveMins = 0, driveMiles = 0, siteMins = 0, waitMins = 0;
     const ready = /* @__PURE__ */ new Map();
     for (const j of outboundJobs) {
-      const p = jobPoint.get(j.id), dMin = M10.mins[cur][p], dMi = M10.miles[cur][p];
+      const p = jobPoint.get(j.id), dMin = M11.mins[cur][p], dMi = M11.miles[cur][p];
       driveMins += dMin;
       driveMiles += dMi;
       if (j.twoVisit) {
@@ -29477,7 +29477,7 @@ async function optimiseEmDay(env, tenantId, body) {
     while (remaining.length) {
       let best2 = -1, bestEnd = Infinity, bi = null;
       for (let k = 0; k < remaining.length; k++) {
-        const j2 = remaining[k], p = jobPoint.get(j2.id), dMin = M10.mins[cur][p];
+        const j2 = remaining[k], p = jobPoint.get(j2.id), dMin = M11.mins[cur][p];
         const arrival = avoidBlocks(t + dMin, checkMin, blkOffsets);
         const here = !!(j2.pat && !patAtStart.get(j2.id));
         const rdy = ready.get(j2.id);
@@ -29495,7 +29495,7 @@ async function optimiseEmDay(env, tenantId, body) {
         if (end < bestEnd) {
           bestEnd = end;
           best2 = k;
-          bi = { p, dMin, dMi: M10.miles[cur][p], arrival, here, checkStart, wait, end };
+          bi = { p, dMin, dMi: M11.miles[cur][p], arrival, here, checkStart, wait, end };
         }
       }
       const j = remaining.splice(best2, 1)[0], dur = checkMin + (bi.here ? patMin : 0);
@@ -29507,7 +29507,7 @@ async function optimiseEmDay(env, tenantId, body) {
       t = bi.end;
       cur = bi.p;
     }
-    const homeMin = M10.mins[cur][0], homeMi = M10.miles[cur][0];
+    const homeMin = M11.mins[cur][0], homeMi = M11.miles[cur][0];
     return { stops: stops2, makespan: t + homeMin, waitMins, driveMins: driveMins + homeMin, driveMiles: driveMiles + homeMi, siteMins, homeMin, homeMi };
   }
   const patSites = emJobs.filter((j) => j.pat);
@@ -29548,7 +29548,7 @@ async function optimiseEmDay(env, tenantId, body) {
     }
   }
   const dayLength = r.makespan + (lunch ? lunchMinutes : 0);
-  if (M10.source === "estimate") warnings.push("Used estimated distances (no live driving times available) \u2014 times are approximate.");
+  if (M11.source === "estimate") warnings.push("Used estimated distances (no live driving times available) \u2014 times are approximate.");
   if (emJobs.length === 1) warnings.push("Only one EM site \u2014 there's no other work to fill its 3-hour drain-down, so expect a long wait before the light check.");
   if (dayLength > dayCapMin) warnings.push(`This plan runs to about ${Math.round(dayLength / 60 * 10) / 10}h \u2014 past the ~${Math.round(dayCapMin / 60)}h day. Consider moving a site to another day.`);
   return {
@@ -29556,7 +29556,7 @@ async function optimiseEmDay(env, tenantId, body) {
     engineer,
     date,
     dayStart,
-    matrixSource: M10.source,
+    matrixSource: M11.source,
     home: { postcode: home.postcode },
     timing: { flickMin, patMin, checkMin, drainMin },
     stops,
@@ -29573,7 +29573,7 @@ async function optimiseEmDay(env, tenantId, body) {
       dayLengthMins: Math.round(dayLength),
       homeDriveMins: r.homeMin,
       homeDriveMiles: rnd1(r.homeMi),
-      source: M10.source
+      source: M11.source
     },
     warnings
   };
@@ -29675,23 +29675,23 @@ async function autoScheduleDay(env, tenantId, body) {
   }
   const pts = [...engs.map((e) => e.coord), ...jobs.map((j) => j.coord)];
   const NE = engs.length;
-  let M10;
-  if (pts.length <= 90) M10 = await roadMatrix(pts);
+  let M11;
+  if (pts.length <= 90) M11 = await roadMatrix(pts);
   else {
     const n = pts.length, mins = Array.from({ length: n }, () => Array(n).fill(0));
     for (let i = 0; i < n; i++) for (let k = 0; k < n; k++) if (i !== k) mins[i][k] = Math.max(1, Math.round(haversineMi(pts[i], pts[k]) * 1.25 / 30 * 60));
-    M10 = { mins, source: "estimate" };
+    M11 = { mins, source: "estimate" };
   }
   const pE = (i) => i, pJ = (k) => NE + k;
   const FERRY = 90, REMOTE = 75;
   const isIow = [...engs.map(() => false), ...jobs.map((j) => !!j.iow)];
-  for (let i = 0; i < pts.length; i++) for (let k2 = 0; k2 < pts.length; k2++) if (i !== k2 && isIow[i] !== isIow[k2]) M10.mins[i][k2] += FERRY;
+  for (let i = 0; i < pts.length; i++) for (let k2 = 0; k2 < pts.length; k2++) if (i !== k2 && isIow[i] !== isIow[k2]) M11.mins[i][k2] += FERRY;
   const insertCost = (ei, k) => {
     const route = [pE(ei), ...engs[ei].seq.map((x) => pJ(x)), pE(ei)], p = pJ(k);
     let bDelta = Infinity, bPos = 1;
     for (let pos = 1; pos < route.length; pos++) {
       const a = route[pos - 1], b = route[pos];
-      const delta = M10.mins[a][p] + M10.mins[p][b] - M10.mins[a][b];
+      const delta = M11.mins[a][p] + M11.mins[p][b] - M11.mins[a][b];
       if (delta < bDelta) {
         bDelta = delta;
         bPos = pos;
@@ -29699,7 +29699,7 @@ async function autoScheduleDay(env, tenantId, body) {
     }
     return { pos: bPos, delta: bDelta };
   };
-  const nearestHome = (k) => Math.min(...engs.map((_, ei) => M10.mins[pE(ei)][pJ(k)]));
+  const nearestHome = (k) => Math.min(...engs.map((_, ei) => M11.mins[pE(ei)][pJ(k)]));
   const order = jobs.map((_, k) => k).sort((a, b) => normPrio(jobs[a].priority) - normPrio(jobs[b].priority) || jobs[b].durationMin - jobs[a].durationMin);
   const unassigned = [], handled = /* @__PURE__ */ new Set();
   const remoteByArea = {};
@@ -29709,13 +29709,13 @@ async function autoScheduleDay(env, tenantId, body) {
     const ks = remoteByArea[area];
     let bestE = -1, bestCost = Infinity;
     engs.forEach((_, ei) => {
-      const c = Math.min(...ks.map((k) => M10.mins[pE(ei)][pJ(k)]));
+      const c = Math.min(...ks.map((k) => M11.mins[pE(ei)][pJ(k)]));
       if (c < bestCost) {
         bestCost = c;
         bestE = ei;
       }
     });
-    const oneWay = bestE >= 0 ? Math.min(...ks.map((k) => M10.mins[pE(bestE)][pJ(k)])) : Infinity;
+    const oneWay = bestE >= 0 ? Math.min(...ks.map((k) => M11.mins[pE(bestE)][pJ(k)])) : Infinity;
     const areaSite2 = ks.reduce((s, k) => s + jobs[k].durationMin, 0);
     const justified = bestE >= 0 && areaSite2 >= oneWay * 2;
     if (!justified) {
@@ -29761,13 +29761,13 @@ async function autoScheduleDay(env, tenantId, body) {
   const lunchTarget = Math.max(0, 13 * 60 - (sh * 60 + sm));
   const plan = engs.map((e, ei) => {
     const sub = [pE(ei), ...e.seq.map((x) => pJ(x))];
-    const subCost = sub.map((a) => sub.map((b) => M10.mins[a][b]));
+    const subCost = sub.map((a) => sub.map((b) => M11.mins[a][b]));
     const solved = solveRoute(subCost);
     const orderedK = solved.map((si) => e.seq[si - 1]);
     const legs = [];
     let cur = pE(ei), t = 0, drive = 0, site = 0, lunchDone = lunch === 0;
     for (const k of orderedK) {
-      const p = pJ(k), dMin = M10.mins[cur][p];
+      const p = pJ(k), dMin = M11.mins[cur][p];
       drive += dMin;
       const j = jobs[k];
       let arrival = t + dMin;
@@ -29782,12 +29782,12 @@ async function autoScheduleDay(env, tenantId, body) {
       t = arrival + j.durationMin;
       cur = p;
     }
-    const homeMin = orderedK.length ? M10.mins[cur][pE(ei)] : 0;
+    const homeMin = orderedK.length ? M11.mins[cur][pE(ei)] : 0;
     drive += homeMin;
     return { username: e.username, name: e.name, hq: !!e.hq, blocks: e.blk.map((b) => ({ offset: b.s, endOffset: b.e, minutes: b.e - b.s, note: b.note })), legs, summary: { jobs: legs.length, driveMins: Math.round(drive), siteMins: site, dayLengthMins: Math.round(t + homeMin) } };
   }).filter((p) => p.legs.length);
-  let matrixSource = M10.source;
-  if (M10.source !== "osrm" && plan.length) {
+  let matrixSource = M11.source;
+  if (M11.source !== "osrm" && plan.length) {
     const coordById = new Map(jobs.map((j) => [j.id, j.coord]));
     const engCoord = new Map(engs.map((e) => [e.username, e.coord]));
     const engBlk = new Map(engs.map((e) => [e.username, e.blk]));
@@ -37103,13 +37103,13 @@ async function handle20(request, env, ctx, url, sess) {
     for (const u of userRows || []) nameOf[u.username] = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.username;
     const map = {};
     const excluded = (u) => TIMESHEET_EXCLUDE.has(String(u || "").trim().toLowerCase()) || TIMESHEET_EXCLUDE.has(String(nameOf[u] || "").trim().toLowerCase());
-    const ensure7 = (u) => map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false });
+    const ensure8 = (u) => map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false });
     for (const u of permUsers || []) {
-      if (!excluded(u.username)) ensure7(u.username);
+      if (!excluded(u.username)) ensure8(u.username);
     }
     for (const r of results || []) {
       if (excluded(r.username)) continue;
-      const e = ensure7(r.username);
+      const e = ensure8(r.username);
       if (isOpenRow(r)) {
         e.open = true;
         e.openDays[r.date] = true;
@@ -37124,7 +37124,7 @@ async function handle20(request, env, ctx, url, sess) {
     for (const [uname, byDate] of Object.entries(leaveAll || {})) {
       if (excluded(uname)) continue;
       if (!officeUsers.has(uname) && !map[uname]) continue;
-      const e = ensure7(uname);
+      const e = ensure8(uname);
       for (const d of days) {
         const h = byDate[d];
         if (!h) continue;
@@ -37373,6 +37373,379 @@ init_tenantdb();
 init_filesign();
 init_push();
 init_pdf();
+
+// src/lib/siteformpdf.js
+init_pdf();
+init_pngdecode();
+var W6 = 595;
+var H4 = 842;
+var M7 = 40;
+var CW3 = W6 - 2 * M7;
+var NAVY5 = [0, 0.2, 0.4];
+var INK5 = [0.1, 0.14, 0.2];
+var MUTE4 = [0.46, 0.52, 0.6];
+var LINE3 = [0.84, 0.87, 0.91];
+var SOFT = [0.965, 0.975, 0.985];
+var BAR = [0.93, 0.95, 0.97];
+var GREEN4 = [0.04, 0.49, 0.2];
+var GREENBG = [0.9, 0.96, 0.92];
+var RED4 = [0.69, 0, 0.13];
+var REDBG = [0.99, 0.92, 0.92];
+var GREY5 = [0.55, 0.59, 0.64];
+var GREYBG = [0.94, 0.95, 0.96];
+var HEADSUB3 = [0.8, 0.86, 0.94];
+var TITLES2 = { induction: "Contractor Site Induction", cdm: "Daily CDM Compliance Checklist", hotworks: "Hot Works Permit" };
+var DECLARATION = "I confirm I have received a site-specific induction and fully understand the safety rules and procedures outlined above. I agree to work in accordance with the site RAMS, follow safe systems of work, wear appropriate PPE, and report unsafe acts or conditions immediately.";
+var HW_FOOTER = "Permit valid for one shift only. Must be displayed at work location. Void if works stop for more than 2 hours. All works must comply with CDM Regulations and approved RAMS.";
+var BRIEFING_ALL = [
+  "Site rules and expected conduct",
+  "PPE requirements (hi-vis, boots, gloves, etc.)",
+  "Welfare arrangements (toilets, mess area)",
+  "Emergency procedures and muster point",
+  "Location of fire extinguishers and first aid kit",
+  "Site hazards (asbestos, live services, etc.)",
+  "Requirement to follow RAMS and safe systems of work",
+  "Permit-to-work systems (hot works, roof access, confined space)",
+  "Working at height procedures",
+  "Housekeeping and material storage",
+  "Accident / near miss reporting procedure"
+];
+var HW_FIRE = [
+  "Area inspected and deemed safe",
+  "Combustibles removed (10m where possible)",
+  "Combustibles protected with fire blankets",
+  "Openings / voids sealed or protected",
+  "Minimum 2 fire extinguishers present",
+  "Fire alarm isolation agreed (if required)",
+  "Fire watch appointed during works",
+  "Gas cylinders secured & flashback arrestors fitted",
+  "Adequate ventilation confirmed"
+];
+var HW_WATCH = ["Continuous fire watch during works", "Fire watch to remain minimum 60 minutes after completion", "Area re-inspected after 1 hour"];
+var CDM_SECTIONS = [
+  { title: "Documentation & Displays", items: ["F10 Notification is displayed on site (if applicable)", "Construction Phase Plan available and up to date", "Site rules displayed clearly", "Emergency contact details and procedures displayed", "Health & Safety File progress updated (if applicable)", "Daily briefing / task briefing delivered and logged", "RAMS reviewed and relevant to tasks being undertaken today", "Permits to work issued (if required) - e.g. hot works, roof access"] },
+  { title: "Workforce & Supervision", items: ["All personnel signed in", "Site-specific inductions completed for any new starters", "PPE worn correctly by all operatives", "Subcontractors supervised and working within agreed RAMS", "Safe systems of work being followed", "Toolbox talk or safety discussion logged (if applicable)"] },
+  { title: "Plant, Equipment & Temporary Works", items: ["All plant/equipment in good condition and checked (daily inspection)", "PAT tested tools only in use", "Scaffold / towers / ladders inspected and tagged", "Temporary electrics and lighting secured and RCD-protected", "Exclusion zones and barriers in place (if required)"] },
+  { title: "Emergency & Incident Management", items: ["Fire extinguishers inspected (visually)", "Escape routes clear and known to all", "First aider on site today", "No incidents or near misses reported today", "If incident occurred, report completed and action taken"] },
+  { title: "Housekeeping & Hazard Checks", items: ["Morning site walk completed before shift start", "All walkways and access routes clear", "No trailing cables or slip/trip hazards", "All work at height areas tidy and materials secure", "Waste and materials stored safely", "Scaffold and working platforms tidy and compliant", "Low level housekeeping acceptable", "High level housekeeping acceptable", "Dust and noise control measures in place", "End-of-day site check completed and signed off"] }
+];
+var S4 = (v) => toWinAnsi(String(v == null ? "" : v));
+function fmtDate2(s) {
+  if (!s) return "";
+  const d = new Date(s);
+  return isNaN(d) ? S4(s) : d.toLocaleDateString("en-GB");
+}
+function wrap5(str, size, maxW, bold) {
+  const out = [];
+  for (const para2 of S4(str).split("\n")) {
+    const words = para2.split(/\s+/).filter(Boolean);
+    let cur = "";
+    for (const w of words) {
+      const t = cur ? cur + " " + w : w;
+      if (textWidth(t, size, !!bold) <= maxW) {
+        cur = t;
+        continue;
+      }
+      if (cur) out.push(cur);
+      if (textWidth(w, size, !!bold) > maxW) {
+        let s = w;
+        while (s.length) {
+          let k = s.length;
+          while (k > 1 && textWidth(s.slice(0, k), size, !!bold) > maxW) k--;
+          out.push(s.slice(0, k));
+          s = s.slice(k);
+        }
+        cur = "";
+      } else cur = w;
+    }
+    out.push(cur);
+  }
+  return out.length ? out : [""];
+}
+async function deflate2(u82) {
+  try {
+    const cs = new CompressionStream("deflate");
+    const w = cs.writable.getWriter();
+    w.write(u82);
+    w.close();
+    return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+async function sigRgb(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== "string") return null;
+  const m = /^data:image\/(png|jpe?g);base64,(.+)$/.exec(dataUrl);
+  if (!m) return null;
+  let bin;
+  try {
+    bin = atob(m[2]);
+  } catch {
+    return null;
+  }
+  const u82 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u82[i] = bin.charCodeAt(i);
+  if (/png/.test(m[1])) {
+    try {
+      const d = await decodePngToRgb(u82, { maxEdge: 650, signature: true });
+      if (!d) return null;
+      const def = await deflate2(d.rgb);
+      return def ? { rgb: def, w: d.width, h: d.height, deflated: true } : { rgb: d.rgb, w: d.width, h: d.height };
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const g = jpegInfo(u82);
+    return { jpeg: u82, w: g.w, h: g.h };
+  } catch {
+    return null;
+  }
+}
+function header4(ctx) {
+  const { pdf, meta, doc } = ctx;
+  const y = 28, h = 62;
+  pdf.rect(M7, y, CW3, h, { fill: NAVY5 });
+  if (meta.logo) {
+    try {
+      const g = jpegInfo(meta.logo);
+      const hh = 24;
+      pdf.image(meta.logo, M7 + 18, y + 19, hh * (g.w / g.h), hh);
+    } catch {
+    }
+  }
+  pdf.text(W6 - M7 - 18, y + 24, S4(ctx.title), { size: 15, bold: true, color: [1, 1, 1], alignRight: true });
+  if (doc.ref) pdf.text(W6 - M7 - 18, y + 42, "No. " + S4(doc.ref), { size: 10, color: HEADSUB3, alignRight: true });
+  if (doc.doc_type === "hotworks") {
+    const notSafe = doc.status === "closed" && (doc.data || {}).finalAreaCheck === "notsafe";
+    const st = doc.status === "closed" ? notSafe ? "CLOSED - AREA NOT SAFE" : "CLOSED OUT" : "OPEN - not yet closed out";
+    pdf.text(W6 - M7 - 18, y + 55, st, { size: 8, bold: true, color: [0.82, 0.88, 0.96], alignRight: true });
+  }
+  ctx.y = y + h + 20;
+}
+function ensure3(ctx, need) {
+  if (ctx.y + need <= H4 - 46) return;
+  ctx.pdf.newPage();
+  const y = 24, h = 28;
+  ctx.pdf.rect(M7, y, CW3, h, { fill: NAVY5 });
+  if (ctx.meta.logo) {
+    try {
+      const g = jpegInfo(ctx.meta.logo);
+      const hh = 15;
+      ctx.pdf.image(ctx.meta.logo, M7 + 14, y + 6.5, hh * (g.w / g.h), hh);
+    } catch {
+    }
+  }
+  ctx.pdf.text(W6 - M7 - 14, y + 18, S4(ctx.title) + (ctx.doc.ref ? " - " + S4(ctx.doc.ref) : ""), { size: 9, bold: true, color: [1, 1, 1], alignRight: true });
+  ctx.y = y + h + 18;
+}
+function sectionBar(ctx, text) {
+  ensure3(ctx, 46);
+  const h = 22;
+  ctx.pdf.rect(M7, ctx.y, CW3, h, { fill: BAR });
+  ctx.pdf.rect(M7, ctx.y, 3, h, { fill: NAVY5 });
+  ctx.pdf.text(M7 + 12, ctx.y + 15, S4(text).toUpperCase(), { size: 9.5, bold: true, color: NAVY5 });
+  ctx.y += h + 9;
+}
+function fieldGrid(ctx, fields) {
+  const colW = (CW3 - 18) / 2;
+  let i = 0;
+  while (i < fields.length) {
+    const f = fields[i];
+    if (f.full) {
+      const vlines = wrap5(f.value || "-", 10.5, CW3).slice(0, 3);
+      const rh2 = 20 + vlines.length * 13;
+      ensure3(ctx, rh2 + 2);
+      ctx.pdf.text(M7, ctx.y + 9, S4(f.label), { size: 8, bold: true, color: MUTE4 });
+      vlines.forEach((ln, li) => ctx.pdf.text(M7, ctx.y + 23 + li * 13, ln, { size: 10.5, color: INK5 }));
+      ctx.y += rh2;
+      i += 1;
+      continue;
+    }
+    const pair = [f];
+    if (i + 1 < fields.length && !fields[i + 1].full) pair.push(fields[i + 1]);
+    const cells = pair.map((pf) => wrap5(pf.value || "-", 10.5, colW).slice(0, 2));
+    const maxLines = Math.max(...cells.map((c) => c.length));
+    const rh = 20 + maxLines * 13;
+    ensure3(ctx, rh + 2);
+    pair.forEach((pf, ci) => {
+      const x = M7 + (ci === 1 ? colW + 18 : 0);
+      ctx.pdf.text(x, ctx.y + 9, S4(pf.label), { size: 8, bold: true, color: MUTE4 });
+      cells[ci].forEach((ln, li) => ctx.pdf.text(x, ctx.y + 23 + li * 13, ln, { size: 10.5, color: INK5 }));
+    });
+    ctx.y += rh;
+    i += pair.length;
+  }
+  ctx.y += 6;
+}
+function para(ctx, text, size = 9.5, color = INK5) {
+  for (const ln of wrap5(text, size, CW3 - 8)) {
+    ensure3(ctx, size + 5);
+    ctx.pdf.text(M7 + 6, ctx.y + size, ln, { size, color });
+    ctx.y += size + 3.5;
+  }
+  ctx.y += 5;
+}
+function answerPill(ctx, xRight, yBase, state) {
+  const map = { yes: ["Yes", GREEN4, GREENBG], no: ["No", RED4, REDBG], na: ["N/A", GREY5, GREYBG] };
+  const m = map[state];
+  if (!m) {
+    ctx.pdf.text(xRight, yBase, "-", { size: 9, color: GREY5, alignRight: true });
+    return;
+  }
+  const w = textWidth(m[0], 8, true) + 16;
+  ctx.pdf.roundRect(xRight - w, yBase - 9.5, w, 14, 7, { fill: m[2] });
+  ctx.pdf.text(xRight - w / 2, yBase, m[0], { size: 8, bold: true, color: m[1], center: true });
+}
+function checkList(ctx, items, checked) {
+  const set = new Set((checked || []).map((x) => String(x)));
+  for (const it of items) {
+    const lines = wrap5(it, 9.5, CW3 - 28);
+    const rh = Math.max(16, lines.length * 11 + 4);
+    ensure3(ctx, rh);
+    const on = set.has(it);
+    ctx.pdf.rect(M7 + 3, ctx.y + 1.5, 11, 11, { stroke: on ? GREEN4 : LINE3, lw: 1, fill: on ? GREENBG : null });
+    if (on) {
+      ctx.pdf.line(M7 + 5.5, ctx.y + 7, M7 + 8, ctx.y + 9.5, { stroke: GREEN4, lw: 1.3 });
+      ctx.pdf.line(M7 + 8, ctx.y + 9.5, M7 + 12.5, ctx.y + 3.5, { stroke: GREEN4, lw: 1.3 });
+    }
+    lines.forEach((ln, li) => ctx.pdf.text(M7 + 24, ctx.y + 10 + li * 11, ln, { size: 9.5, color: INK5 }));
+    ctx.y += rh;
+  }
+  ctx.y += 5;
+}
+async function sigBox(ctx, label2, name, dataUrl, w = 270) {
+  ensure3(ctx, 80);
+  const top = ctx.y, boxH = 54;
+  ctx.pdf.rect(M7, top, w, boxH, { stroke: LINE3, lw: 0.8, fill: [1, 1, 1] });
+  const sig = await sigRgb(dataUrl);
+  if (sig) {
+    const pad = 6, maxW = w - 2 * pad, maxH = boxH - 2 * pad;
+    const sc = Math.min(maxW / sig.w, maxH / sig.h);
+    const iw = sig.w * sc, ih = sig.h * sc, ix = M7 + pad, iy = top + pad + (maxH - ih) / 2;
+    if (sig.jpeg) ctx.pdf.image(sig.jpeg, ix, iy, iw, ih);
+    else ctx.pdf.imageRGB(sig.rgb, sig.w, sig.h, ix, iy, iw, ih, { deflated: !!sig.deflated });
+  } else ctx.pdf.text(M7 + 10, top + boxH / 2 + 3, "(not signed)", { size: 9, color: GREY5 });
+  ctx.pdf.text(M7, top + boxH + 13, S4(label2) + (name ? ": " + S4(name) : ""), { size: 9, bold: true, color: INK5 });
+  ctx.y = top + boxH + 22;
+}
+function statusBanner(ctx, text, good) {
+  ensure3(ctx, 28);
+  ctx.pdf.rect(M7, ctx.y, CW3, 22, { fill: good ? GREENBG : REDBG });
+  ctx.pdf.text(M7 + 12, ctx.y + 15, S4(text), { size: 10, bold: true, color: good ? GREEN4 : RED4 });
+  ctx.y += 30;
+}
+async function induction(ctx, d) {
+  sectionBar(ctx, "Site details");
+  fieldGrid(ctx, [{ label: "PROJECT", value: d.project, full: true }, { label: "SITE ADDRESS", value: d.siteAddress, full: true }, { label: "SITE MANAGER", value: d.siteManager }, { label: "START DATE", value: fmtDate2(d.startDate) }]);
+  sectionBar(ctx, "Site induction briefing includes");
+  for (const b of d.briefing && d.briefing.length ? d.briefing : BRIEFING_ALL) {
+    const lines = wrap5(b, 9.5, CW3 - 20);
+    ensure3(ctx, Math.max(14, lines.length * 12));
+    ctx.pdf.text(M7 + 7, ctx.y + 9, "-", { size: 9.5, color: NAVY5 });
+    lines.forEach((ln, li) => ctx.pdf.text(M7 + 18, ctx.y + 9 + li * 12, ln, { size: 9.5, color: INK5 }));
+    ctx.y += Math.max(14, lines.length * 12);
+  }
+  ctx.y += 8;
+  sectionBar(ctx, "Contractors inducted");
+  const cons = (d.contractors || []).filter((c) => c && (c.fullName || c.company));
+  if (!cons.length) para(ctx, "No contractors recorded.", 9.5, MUTE4);
+  for (const [i, c] of cons.entries()) {
+    ensure3(ctx, 24);
+    ctx.pdf.text(M7, ctx.y + 9, "CONTRACTOR " + (i + 1), { size: 8, bold: true, color: NAVY5 });
+    ctx.y += 16;
+    fieldGrid(ctx, [{ label: "FULL NAME", value: c.fullName }, { label: "COMPANY", value: c.company }, { label: "TRADE / ROLE", value: c.trade }, { label: "CONTACT", value: c.contact }, { label: "CSCS NO.", value: c.cscs || "N/A" }, { label: "DATE", value: fmtDate2(c.date) }]);
+    await sigBox(ctx, "Contractor signature", c.fullName, c.signature);
+    if (i < cons.length - 1) {
+      ensure3(ctx, 10);
+      ctx.pdf.line(M7, ctx.y, W6 - M7, ctx.y, { stroke: LINE3, lw: 0.6 });
+      ctx.y += 12;
+    }
+  }
+  sectionBar(ctx, "Declaration");
+  para(ctx, DECLARATION, 9.5);
+  sectionBar(ctx, "Induction given by");
+  await sigBox(ctx, "Signature", d.inductorName, d.inductorSignature);
+}
+async function cdm(ctx, d) {
+  sectionBar(ctx, "Project & site");
+  fieldGrid(ctx, [{ label: "PROJECT", value: d.project, full: true }, { label: "SITE LOCATION", value: d.siteLocation }, { label: "DATE", value: fmtDate2(d.date) }, { label: "SITE MANAGER", value: d.siteManager }, { label: "TIME COMPLETED", value: d.timeCompleted }]);
+  const ans = d.answers || {};
+  CDM_SECTIONS.forEach((sec, s) => {
+    sectionBar(ctx, sec.title);
+    sec.items.forEach((it, i) => {
+      const lines = wrap5(it, 9.5, CW3 - 74);
+      const rh = Math.max(17, lines.length * 11 + 6);
+      ensure3(ctx, rh);
+      if (i % 2) ctx.pdf.rect(M7, ctx.y, CW3, rh, { fill: SOFT });
+      lines.forEach((ln, li) => ctx.pdf.text(M7 + 8, ctx.y + 11.5 + li * 11, ln, { size: 9.5, color: INK5 }));
+      answerPill(ctx, W6 - M7 - 8, ctx.y + rh / 2 + 3, ans[s + "-" + i] || "");
+      ctx.y += rh;
+    });
+    ctx.y += 7;
+  });
+  if (d.notes) {
+    sectionBar(ctx, "Notes / actions");
+    para(ctx, d.notes, 9.5);
+  }
+  sectionBar(ctx, "Sign-off");
+  await sigBox(ctx, "Signature", d.byName, d.bySignature);
+}
+async function hotworks(ctx, d, doc) {
+  sectionBar(ctx, "Permit details");
+  fieldGrid(ctx, [{ label: "PROJECT", value: d.project, full: true }, { label: "SITE", value: d.site }, { label: "CLIENT / PC", value: d.client }, { label: "DATE", value: fmtDate2(d.date) }, { label: "ISSUED BY", value: d.issuedBy }, { label: "VALID FROM", value: d.validFrom }, { label: "VALID UNTIL", value: d.validUntil }]);
+  sectionBar(ctx, "1 - Description of hot works");
+  fieldGrid(ctx, [{ label: "LOCATION", value: d.location, full: true }, { label: "NATURE OF WORKS", value: d.nature, full: true }, { label: "EQUIPMENT", value: d.equipment, full: true }]);
+  sectionBar(ctx, "2 - Fire & safety precautions");
+  checkList(ctx, HW_FIRE, d.fire);
+  sectionBar(ctx, "3 - Fire watch requirements");
+  checkList(ctx, HW_WATCH, d.watch);
+  fieldGrid(ctx, [{ label: "FIRE WATCH NAME", value: d.watchName, full: true }]);
+  const ops = (d.operatives || []).filter((o) => o && (o.name || o.company));
+  sectionBar(ctx, "4 - Operatives");
+  if (!ops.length) para(ctx, "No operatives recorded.", 9.5, MUTE4);
+  for (const [i, o] of ops.entries()) {
+    fieldGrid(ctx, [{ label: "OPERATIVE " + (i + 1), value: o.name }, { label: "COMPANY", value: o.company }]);
+    await sigBox(ctx, "Signature", o.name, o.signature);
+  }
+  sectionBar(ctx, "5 - Permit issued by");
+  fieldGrid(ctx, [{ label: "PRINT NAME", value: d.issuedByName, full: true }]);
+  await sigBox(ctx, "Signature", d.issuedByName, d.issuedBySignature);
+  sectionBar(ctx, "Close out");
+  if (doc.status === "closed") {
+    const notSafe = d.finalAreaCheck === "notsafe";
+    statusBanner(ctx, notSafe ? "AREA DECLARED NOT SAFE" : "AREA DECLARED SAFE", !notSafe);
+    fieldGrid(ctx, [{ label: "COMPLETION TIME", value: d.completionTime }, { label: "CLOSED OUT BY", value: d.closerName || d.closedBy }, { label: "CONTINUOUS FIRE WATCH", value: d.fireWatchContinuous ? "Yes" : "-" }, { label: "FIRE WATCH 60 MIN AFTER", value: d.fireWatch60 ? "Yes" : "-" }, { label: "RE-INSPECTED AFTER 1 HOUR", value: d.reInspected ? "Yes" : "-" }]);
+    if (d.closeNotes) para(ctx, "Notes: " + d.closeNotes, 9.5);
+    await sigBox(ctx, "Signature", d.closerName || d.closedBy, d.managerSignature);
+  } else para(ctx, "Not yet closed out.", 9.5, MUTE4);
+  ctx.y += 4;
+  para(ctx, HW_FOOTER, 7.5, MUTE4);
+}
+function footer3(pdf, doc) {
+  const n = pdf.pages.length;
+  const left = "Mostlane" + (doc.ref ? " - " + S4(doc.ref) : "") + " - Generated " + (/* @__PURE__ */ new Date()).toLocaleDateString("en-GB");
+  for (let i = 0; i < n; i++) {
+    pdf.lineOn(i, M7, H4 - 34, W6 - M7, { grey: true });
+    pdf.textOn(i, M7, H4 - 22, left, { size: 7.5, grey: true });
+    pdf.textOn(i, W6 - M7, H4 - 22, "Page " + (i + 1) + " of " + n, { size: 7.5, grey: true, alignRight: true });
+  }
+}
+async function buildSiteFormPdf(doc, meta = {}) {
+  const d = doc && doc.data || {};
+  const pdf = new PdfDoc();
+  const ctx = { pdf, y: 0, doc, meta, title: TITLES2[doc.doc_type] || "Site Form" };
+  header4(ctx);
+  if (doc.doc_type === "induction") await induction(ctx, d);
+  else if (doc.doc_type === "cdm") await cdm(ctx, d);
+  else if (doc.doc_type === "hotworks") await hotworks(ctx, d, doc);
+  else para(ctx, "Unsupported form type.", 10, MUTE4);
+  footer3(pdf, doc);
+  return pdf.bytes();
+}
+
+// src/routes/hs.js
+init_logo();
 init_once();
 var PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC", cpp: "CPP", cdm: "CDM" };
 var SITE_FORM_TYPES = /* @__PURE__ */ new Set(["induction", "hotworks", "cdm"]);
@@ -37711,8 +38084,7 @@ async function handle23(request, env, ctx, url, sess) {
   if (path === "/hs/doc/file-to-project" && method === "POST") {
     const b = await request.json().catch(() => ({}));
     const id = String(b.id || "");
-    const pages = Array.isArray(b.pages) ? b.pages : [];
-    if (!id || !pages.length) return error("id and pages required", 400, env, request);
+    if (!id) return error("id required", 400, env, request);
     const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
     if (!row) return error("Document not found", 404, env, request);
     const pid = row.project_id ? String(row.project_id) : "";
@@ -37721,13 +38093,20 @@ async function handle23(request, env, ctx, url, sess) {
       return error("Not allowed.", 403, env, request);
     const proj = await db.prepare("SELECT id FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, pid).first();
     if (!proj) return error("Project not found", 404, env, request);
-    const out = buildRaContinuousPdf(pages, row.ref);
-    if (!out) return error("No usable page images.", 400, env, request);
     let data = {};
     try {
       data = row.data ? JSON.parse(row.data) : {};
     } catch {
     }
+    let out;
+    if (SITE_FORM_TYPES.has(row.doc_type)) {
+      out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+    } else {
+      const pages = Array.isArray(b.pages) ? b.pages : [];
+      if (!pages.length) return error("pages required", 400, env, request);
+      out = buildRaContinuousPdf(pages, row.ref);
+    }
+    if (!out) return error("Couldn't build the PDF.", 400, env, request);
     const typeName = { induction: "Site Induction", hotworks: "Hot Works Permit", cdm: "Daily CDM Checklist" }[row.doc_type] || "Site Form";
     const statusTag = row.doc_type === "hotworks" ? row.status === "closed" ? " (closed out)" : " (open)" : "";
     const title = `${typeName} ${row.ref || ""}${statusTag}`.trim();
@@ -37752,6 +38131,34 @@ async function handle23(request, env, ctx, url, sess) {
     data.projectFile = { key: r2key, fileId, at: (/* @__PURE__ */ new Date()).toISOString() };
     await db.prepare("UPDATE hs_documents SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(data), (/* @__PURE__ */ new Date()).toISOString(), db.tenantId, id).run();
     return json({ ok: true, fileId, url: await signedFileUrl(env, url.origin, "/project/doc", r2key, 86400) }, {}, env, request);
+  }
+  if (path === "/hs/doc/form-pdf" && method === "GET") {
+    const id = q.get("id");
+    if (!id) return error("Missing id", 400, env, request);
+    const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
+    if (!row) return error("Document not found", 404, env, request);
+    if (!SITE_FORM_TYPES.has(row.doc_type)) return error("No crisp PDF for this document type.", 400, env, request);
+    if (!isHS) {
+      const pid = row.project_id ? String(row.project_id) : "";
+      const signer = parseArr(row.sign_requests).some((s) => s.username === me);
+      const foreman = !!pid && await isForemanOfProject(db, pid, me);
+      const siteOk = foreman || canForm(row.doc_type) && !!pid && await canSeeProjectById(db, pid, me, perms);
+      if (!signer && !siteOk) return error("You don't have access to this document.", 403, env, request);
+    }
+    let data = {};
+    try {
+      data = row.data ? JSON.parse(row.data) : {};
+    } catch {
+    }
+    const out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+    if (!out) return error("Couldn't build the PDF.", 500, env, request);
+    const safe = String(row.ref || row.doc_type).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60);
+    return new Response(out, { status: 200, headers: {
+      ...corsHeaders(env, request),
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${safe}.pdf"`,
+      "Cache-Control": "no-store"
+    } });
   }
   if (path === "/hs/doc" && method === "GET") {
     const id = url.searchParams.get("id");
@@ -40685,7 +41092,7 @@ async function handle29(request, env, ctx, url, sess) {
   const me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
   const admin = perms.FullAccess === "Yes" || perms.SLAAdmin === "Yes" || perms.TimesheetAdmin === "Yes";
-  await ensure3(env);
+  await ensure4(env);
   if (path === "/sites/register" && method === "GET") {
     const reg = await loadRegister(env, tid);
     return json({ ok: true, sites: reg.list, aliases: reg.aliases, ignored: reg.ignored }, {}, env, request);
@@ -41610,7 +42017,7 @@ async function scanIntake(request, env) {
     const site = String(b.site || b.siteName || "").trim();
     const dir = b.direction === "out" ? "out" : "in";
     if (!username || !site) return new Response(JSON.stringify({ ok: false, error: "username and site required" }), { status: 400, headers: { "Content-Type": "application/json" } });
-    await ensure3(env);
+    await ensure4(env);
     await env.DB.prepare(
       "INSERT INTO sitelog_scans (tenant_id, username, site, direction, at, source) VALUES (?,?,?,?,?,?)"
     ).bind(
@@ -42109,7 +42516,7 @@ function buildSeriesBuckets(from, to, mode, labourByB, poByB) {
 async function reconcileSitelogSessions(env, tid, opts) {
   const o = opts || {};
   if (!env.SITELOG_ADMIN_SECRET) return { ok: false, reason: "SITELOG_ADMIN_SECRET unset" };
-  await ensure3(env);
+  await ensure4(env);
   const now2 = o.now ? new Date(o.now) : /* @__PURE__ */ new Date();
   const to = londonDate3(now2.toISOString());
   const fromD = new Date(now2.getTime() - (o.days || 4) * 864e5);
@@ -42288,7 +42695,7 @@ async function ensure__raw(env) {
   } catch {
   }
 }
-var ensure3 = onceMigration(ensure__raw);
+var ensure4 = onceMigration(ensure__raw);
 async function writeProjFin(env, tid, costingKey, { value, planned, name } = {}) {
   if (!costingKey) return null;
   const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
@@ -45563,7 +45970,7 @@ async function ensure__raw2(env) {
   )`).run();
   READY3 = true;
 }
-var ensure4 = onceMigration(ensure__raw2);
+var ensure5 = onceMigration(ensure__raw2);
 function isOwner(env, me) {
   return lc(me) === lc(env.OWNER_USERNAME || "Jamie Line");
 }
@@ -45658,7 +46065,7 @@ async function handle31(request, env, ctx, url, sess) {
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/messages(?=\/|$)/, "") || "/";
-  await ensure4(env);
+  await ensure5(env);
   if (sub === "/unread" && method === "GET") {
     const r = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM messages WHERE tenant_id=? AND lower(to_user)=lower(?) AND seen=0 AND COALESCE(deleted,0)=0"
@@ -45887,7 +46294,7 @@ async function ensure__raw3(env) {
   )`).run();
   READY4 = true;
 }
-var ensure5 = onceMigration(ensure__raw3);
+var ensure6 = onceMigration(ensure__raw3);
 function jr6(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
@@ -45942,7 +46349,7 @@ function fmtWhen2(iso) {
     return iso;
   }
 }
-function wrap5(str, size, maxW) {
+function wrap6(str, size, maxW) {
   const words = String(str || "").split(/\s+/), lines = [];
   let cur = "";
   for (const w of words) {
@@ -45957,7 +46364,7 @@ function wrap5(str, size, maxW) {
 }
 function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   const doc = new PdfDoc();
-  const L2 = 56, R2 = 539, W8 = R2 - L2;
+  const L2 = 56, R2 = 539, W9 = R2 - L2;
   let y = 44;
   try {
     const lw = 150, lh = lw * (MOSTLANE_LOGO_H / MOSTLANE_LOGO_W);
@@ -45972,7 +46379,7 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   y += 28;
   const row = (label2, val2) => {
     doc.text(L2, y, label2, { size: 11, bold: true });
-    for (const ln of wrap5(val2 || "", 11, W8 - 70)) {
+    for (const ln of wrap6(val2 || "", 11, W9 - 70)) {
       doc.text(L2 + 70, y, ln, { size: 11 });
       y += 16;
     }
@@ -45986,12 +46393,12 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   y += 4;
   doc.hr(L2, y, R2, { grey: true });
   y += 22;
-  for (const para of String(memo.body || "").split(/\n/)) {
-    if (!para.trim()) {
+  for (const para2 of String(memo.body || "").split(/\n/)) {
+    if (!para2.trim()) {
       y += 10;
       continue;
     }
-    for (const ln of wrap5(para, 11, W8)) {
+    for (const ln of wrap6(para2, 11, W9)) {
       if (y > 770) {
         doc.newPage();
         y = 60;
@@ -46010,7 +46417,7 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   y += 22;
   doc.text(L2, y, "Acknowledgement", { size: 12, bold: true });
   y += 18;
-  for (const ln of wrap5("I confirm that I have read and understood the content of this memo.", 11, W8)) {
+  for (const ln of wrap6("I confirm that I have read and understood the content of this memo.", 11, W9)) {
     doc.text(L2, y, ln, { size: 11 });
     y += 16;
   }
@@ -46052,7 +46459,7 @@ async function handle32(request, env, ctx, url, sess) {
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/memos(?=\/|$)/, "") || "/";
-  await ensure5(env);
+  await ensure6(env);
   const needFull = async () => {
     if (!await isFull2(env, tid, me)) {
       return jr6({ error: "Admins only" }, headers, 403);
@@ -46250,12 +46657,12 @@ init_pdf();
 init_logo();
 var L = 56;
 var R = 539;
-var W6 = R - L;
-var NAVY5 = [0, 0.2, 0.41];
+var W7 = R - L;
+var NAVY6 = [0, 0.2, 0.41];
 var TOP = 92;
 var BOTTOM = 772;
 var MONTHS3 = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-function fmtDate2(iso) {
+function fmtDate3(iso) {
   try {
     const d = new Date(iso);
     return `${d.getUTCDate()} ${MONTHS3[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
@@ -46272,7 +46679,7 @@ function fmtWhen3(iso) {
     return String(iso || "");
   }
 }
-function wrap6(str, size, maxW, bold) {
+function wrap7(str, size, maxW, bold) {
   const words = String(str == null ? "" : str).split(/\s+/), lines = [];
   let cur = "";
   for (const w of words) {
@@ -46325,13 +46732,13 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
   } catch {
     y = 96;
   }
-  for (const ln of wrap6(String(docObj.title || "Document"), 20, W6, true)) {
-    doc.text(L, y, ln, { size: 20, bold: true, color: NAVY5 });
+  for (const ln of wrap7(String(docObj.title || "Document"), 20, W7, true)) {
+    doc.text(L, y, ln, { size: 20, bold: true, color: NAVY6 });
     y += 26;
   }
   y += 2;
   if (sig.issuerName || sig.issuerDateISO) {
-    doc.text(L, y, `Issued by: ${sig.issuerName || ""}${sig.issuerDateISO ? "   \xB7   " + fmtDate2(sig.issuerDateISO) : ""}`, { size: 10, grey: true });
+    doc.text(L, y, `Issued by: ${sig.issuerName || ""}${sig.issuerDateISO ? "   \xB7   " + fmtDate3(sig.issuerDateISO) : ""}`, { size: 10, grey: true });
     y += 16;
   }
   if (ref) {
@@ -46365,12 +46772,12 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
   function emitTable(rows) {
     if (!rows.length) return;
     const ncol = Math.max(...rows.map((r) => r.length));
-    const colW = W6 / ncol, pad = 5, csize = 9.5, clh = 13;
-    const drawRow = (cells, header4) => {
+    const colW = W7 / ncol, pad = 5, csize = 9.5, clh = 13;
+    const drawRow = (cells, header5) => {
       const wrapped = [];
       let maxLines = 1;
       for (let c = 0; c < ncol; c++) {
-        const w = wrapWords(boldWords(cells[c] || ""), csize, colW - pad * 2, header4);
+        const w = wrapWords(boldWords(cells[c] || ""), csize, colW - pad * 2, header5);
         wrapped.push(w);
         if (w.length > maxLines) maxLines = w.length;
       }
@@ -46383,7 +46790,7 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
         for (const ln of wrapped[c]) {
           let tx = cx + pad;
           for (const tok of ln) {
-            const b = header4 || tok.bold;
+            const b = header5 || tok.bold;
             doc.text(tx, ty, tok.w, { size: csize, bold: b });
             tx += textWidth(tok.w, csize, b) + textWidth(" ", csize);
           }
@@ -46424,18 +46831,18 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
     if (/^#\s+/.test(line2)) {
       need(26);
       y += 6;
-      emitWords(L, line2.replace(/^#\s+/, ""), 15, { bold: true, color: NAVY5 }, 20);
+      emitWords(L, line2.replace(/^#\s+/, ""), 15, { bold: true, color: NAVY6 }, 20);
       y += 2;
       continue;
     }
     if (/^##\s+/.test(line2)) {
       need(20);
       y += 4;
-      emitWords(L, line2.replace(/^##\s+/, ""), 12, { bold: true, color: NAVY5 }, 16);
+      emitWords(L, line2.replace(/^##\s+/, ""), 12, { bold: true, color: NAVY6 }, 16);
       continue;
     }
     if (/^[-•]\s+/.test(line2)) {
-      const parts = wrapWords(boldWords(line2.replace(/^[-•]\s+/, "")), 10.5, W6 - 16);
+      const parts = wrapWords(boldWords(line2.replace(/^[-•]\s+/, "")), 10.5, W7 - 16);
       need(parts.length * 15);
       doc.text(L + 4, y, "\u2022", { size: 10.5 });
       for (const ln of parts) {
@@ -46456,7 +46863,7 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
   need(200);
   doc.hr(L, y, R, { grey: true });
   y += 20;
-  doc.text(L, y, "Signatures", { size: 13, bold: true, color: NAVY5 });
+  doc.text(L, y, "Signatures", { size: 13, bold: true, color: NAVY6 });
   y += 22;
   const block = (label2, name, sigJpeg, whenLine, extra) => {
     need(110);
@@ -46498,7 +46905,7 @@ function buildSignDocPdf(docObj = {}, sig = {}) {
     "Issued and signed by (Mostlane):",
     sig.issuerName,
     sig.issuerSigJpeg,
-    sig.issuerDateISO ? "Issued: " + fmtDate2(sig.issuerDateISO) : "",
+    sig.issuerDateISO ? "Issued: " + fmtDate3(sig.issuerDateISO) : "",
     null
   );
   if (sig.signedAtISO) {
@@ -46575,7 +46982,7 @@ async function ensure__raw4(env) {
   }
   READY5 = true;
 }
-var ensure6 = onceMigration(ensure__raw4);
+var ensure7 = onceMigration(ensure__raw4);
 function jr7(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
@@ -46642,7 +47049,7 @@ async function handle33(request, env, ctx, url, sess) {
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/documents(?=\/|$)/, "") || "/";
-  await ensure6(env);
+  await ensure7(env);
   const needFull = async () => {
     if (!await isFull3(env, tid, me)) return jr7({ error: "Admins only" }, headers, 403);
     return null;
@@ -49125,9 +49532,9 @@ async function buildAuthHeader(wwwAuth, user, pass, methodHttp, uri) {
   h += extra;
   return h;
 }
-function parseAuthParams(header4) {
+function parseAuthParams(header5) {
   const out = {};
-  const s = header4.replace(/^\s*[A-Za-z]+\s+/, "");
+  const s = header5.replace(/^\s*[A-Za-z]+\s+/, "");
   const re = /(\w+)\s*=\s*(?:"([^"]*)"|([^,]*))/g;
   let m;
   while (m = re.exec(s)) out[m[1].toLowerCase()] = m[2] !== void 0 ? m[2] : (m[3] || "").trim();
@@ -49322,7 +49729,7 @@ function mondayOf6(ymd2) {
 var clampDom = (dom) => Math.min(28, Math.max(1, Number(dom) || 1));
 function occurrence(task, now2) {
   const today = lonYMD(now2);
-  const [Y, M10] = today.split("-").map(Number);
+  const [Y, M11] = today.split("-").map(Number);
   const hm = /^([01]\d|2[0-3]):[0-5]\d$/.test(task.due_time || "") ? task.due_time : "17:00";
   let periodKey, startYMD, dueYMD;
   const pad = (n) => String(n).padStart(2, "0");
@@ -49343,7 +49750,7 @@ function occurrence(task, now2) {
       break;
     }
     case "quarterly": {
-      const q = Math.floor((M10 - 1) / 3), qMonth = q * 3 + 1;
+      const q = Math.floor((M11 - 1) / 3), qMonth = q * 3 + 1;
       periodKey = "Q:" + Y + "-" + (q + 1);
       startYMD = `${Y}-${pad(qMonth)}-01`;
       dueYMD = `${Y}-${pad(qMonth)}-${pad(clampDom(task.due_dom))}`;
@@ -50128,7 +50535,7 @@ var STATUSES = [
   { key: "cert_signoff", label: "Sign off the certificate", who: "signoff", rank: 6 },
   { key: "done", label: "Done", who: "", rank: 7 }
 ];
-var S4 = Object.fromEntries(STATUSES.map((s) => [s.key, s]));
+var S5 = Object.fromEntries(STATUSES.map((s) => [s.key, s]));
 var QUOTE_PATH = /* @__PURE__ */ new Set(["to_quote", "quoted", "ordered", "works_booked", "cert_update"]);
 var FIN_BUILTIN = /* @__PURE__ */ new Set(["complete", "closed jobs", "closed", "invoiced"]);
 var WORKS_CODES = /* @__PURE__ */ new Set(["C1", "C2", "FI"]);
@@ -50357,14 +50764,14 @@ function deriveStatus(c, ctx) {
   return { status: st, outcome };
 }
 function maxRank(a, b) {
-  return (S4[b] ? S4[b].rank : 0) > (S4[a] ? S4[a].rank : 0) ? b : a;
+  return (S5[b] ? S5[b].rank : 0) > (S5[a] ? S5[a].rank : 0) ? b : a;
 }
 function nextStatus(c, derived) {
   const cur = c.status || "due";
   if (derived === c.ev_status) return cur;
   if (derived === "cert_signoff" && QUOTE_PATH.has(cur)) return cur;
   if (cur === "done") return cur;
-  return S4[derived].rank > (S4[cur] ? S4[cur].rank : 0) ? derived : cur;
+  return S5[derived].rank > (S5[cur] ? S5[cur].rank : 0) ? derived : cur;
 }
 function invoicesNeeded(c) {
   const out = [];
@@ -50544,7 +50951,7 @@ async function reconcile(env, tid, opts) {
       if (hit) logPush(c, "system", `Remedials done on the test job \u2014 completed again by ${hit.by || "the engineer"} on ${String(hit.at).slice(0, 10)} (check)`);
     }
     if (nx !== c.status) {
-      logPush(c, "system", `${S4[c.status] ? S4[c.status].label : c.status} \u2192 ${S4[nx].label}`);
+      logPush(c, "system", `${S5[c.status] ? S5[c.status].label : c.status} \u2192 ${S5[nx].label}`);
       c.status = nx;
       c.status_at = nowIso();
       c.status_by = "system";
@@ -50622,8 +51029,8 @@ function shapeRow3(store, c, ctx, extra) {
     onChart: !!store,
     caseId: c ? c.id : null,
     status,
-    statusLabel: instRec && status === "due" ? "Install records required" : S4[status] ? S4[status].label : status,
-    who: S4[status] ? S4[status].who : "",
+    statusLabel: instRec && status === "due" ? "Install records required" : S5[status] ? S5[status].label : status,
+    who: S5[status] ? S5[status].who : "",
     statusAt: c ? c.status_at : null,
     statusBy: c ? c.status_by : "",
     manual: !!(c && c.status_manual),
@@ -50917,7 +51324,7 @@ async function handle40(request, env, ctx, url, sess) {
     return ok({ caseId: c.id });
   }
   if (path === "/eicr/status") {
-    if (!S4[b.status]) return error("Unknown status", 400, env, request);
+    if (!S5[b.status]) return error("Unknown status", 400, env, request);
     const c = await caseFor(b, true);
     if (b.status === "done" && (c.status === "cert_signoff" || c.status === "cert_update") && !full) return error("Only Full Access can sign off a certificate", 403, env, request);
     const from = c.status;
@@ -50930,7 +51337,7 @@ async function handle40(request, env, ctx, url, sess) {
       c.quote_by = me;
     }
     if (QUOTE_PATH.has(b.status) && !c.outcome) c.outcome = "remedials";
-    logPush(c, me, `Status set by hand: ${S4[from] ? S4[from].label : from || "\u2014"} \u2192 ${S4[b.status].label}${b.note ? " (" + String(b.note).slice(0, 200) + ")" : ""}`);
+    logPush(c, me, `Status set by hand: ${S5[from] ? S5[from].label : from || "\u2014"} \u2192 ${S5[b.status].label}${b.note ? " (" + String(b.note).slice(0, 200) + ")" : ""}`);
     if (c.closed_at && b.status !== "done") c.closed_at = null;
     await saveCase(env, tid, c);
     return ok({ caseId: c.id });
@@ -50978,7 +51385,7 @@ async function handle40(request, env, ctx, url, sess) {
     c.quote_by = me;
     if (b.quoteRef !== void 0) c.quote_ref = String(b.quoteRef || "").trim().slice(0, 60) || null;
     if (b.quoteValue !== void 0 && money3) c.quote_value = Number(b.quoteValue) || null;
-    if (S4[c.status].rank < S4.quoted.rank) {
+    if (S5[c.status].rank < S5.quoted.rank) {
       c.status = "quoted";
       c.status_at = nowIso();
       c.status_by = me;
@@ -51129,7 +51536,7 @@ async function migrateOld(env, tid, by, force) {
       const st = OLD_STAGE[o.stage12];
       if (!code || !st) continue;
       const c = ensureCase(code, "old schedule");
-      if (S4[st].rank > S4[c.status || "due"].rank) {
+      if (S5[st].rank > S5[c.status || "due"].rank) {
         c.status = st;
         c.status_at = nowIso();
         c.status_by = "migration";
@@ -51176,7 +51583,7 @@ async function migrateOld(env, tid, by, force) {
       }
       c.outcome = "remedials";
       const target = stage === "in_works" ? "works_booked" : stage === "ordered" ? "ordered" : stage === "quoted" ? "quoted" : "to_quote";
-      if (S4[target].rank > S4[c.status || "due"].rank) {
+      if (S5[target].rank > S5[c.status || "due"].rank) {
         c.status = target;
         c.status_at = nowIso();
         c.status_by = "migration";
@@ -51834,18 +52241,18 @@ init_auth();
 
 // src/lib/cablecalcpdf.js
 init_pdf();
-var W7 = 595;
-var H4 = 842;
-var M7 = 40;
-var CW3 = W7 - M7 * 2;
-var S5 = (v) => toWinAnsi(String(v == null ? "" : v));
-var NAVY6 = [0, 0.2, 0.41];
-var INK5 = [0.09, 0.14, 0.22];
-var GREY5 = [0.42, 0.47, 0.53];
+var W8 = 595;
+var H5 = 842;
+var M8 = 40;
+var CW4 = W8 - M8 * 2;
+var S6 = (v) => toWinAnsi(String(v == null ? "" : v));
+var NAVY7 = [0, 0.2, 0.41];
+var INK6 = [0.09, 0.14, 0.22];
+var GREY6 = [0.42, 0.47, 0.53];
 var CARD4 = [0.97, 0.98, 0.99];
 var BORDER3 = [0.84, 0.87, 0.9];
-var GREEN4 = [0.13, 0.55, 0.3];
-var RED4 = [0.78, 0.16, 0.16];
+var GREEN5 = [0.13, 0.55, 0.3];
+var RED5 = [0.78, 0.16, 0.16];
 var AMBER2 = [0.7, 0.44, 0.03];
 var ZEBRA4 = [0.955, 0.965, 0.975];
 function card(doc, x, y, w, h, r = 10) {
@@ -51853,13 +52260,13 @@ function card(doc, x, y, w, h, r = 10) {
   doc.roundRect(x, y, w, h, r, { fill: CARD4 });
 }
 function label(doc, x, y, str) {
-  doc.text(x, y, S5(str).toUpperCase(), { size: 6.6, color: GREY5 });
+  doc.text(x, y, S6(str).toUpperCase(), { size: 6.6, color: GREY6 });
 }
 function val(doc, x, y, str, opt = {}) {
-  doc.text(x, y, S5(str), Object.assign({ size: 9.5, color: INK5 }, opt));
+  doc.text(x, y, S6(str), Object.assign({ size: 9.5, color: INK6 }, opt));
 }
-function wrap7(str, width, size) {
-  const words = S5(str).split(/\s+/);
+function wrap8(str, width, size) {
+  const words = S6(str).split(/\s+/);
   const lines = [];
   let cur = "";
   for (const w of words) {
@@ -51884,36 +52291,36 @@ function wrap7(str, width, size) {
   return lines;
 }
 function buildCableCalcPdf(record, meta = {}) {
-  const doc = new PdfDoc(W7, H4);
+  const doc = new PdfDoc(W8, H5);
   const inp = record.inputs || {};
   const v = record.values || {};
   const checks = record.checks || [];
   const m = record.meta || {};
-  doc.rect(0, 0, W7, 92, { fill: NAVY6 });
+  doc.rect(0, 0, W8, 92, { fill: NAVY7 });
   if (meta.logo) {
     try {
       const g = jpegInfo(meta.logo);
       const hh = 30;
-      doc.image(meta.logo, M7, 20, hh * (g.w / g.h), hh);
+      doc.image(meta.logo, M8, 20, hh * (g.w / g.h), hh);
     } catch {
     }
   }
-  doc.text(M7, 70, "Cable Calculation Report", { size: 17, bold: true, color: [1, 1, 1] });
-  doc.text(W7 - M7, 34, S5(m.company || "Mostlane"), { size: 10, bold: true, color: [1, 1, 1], alignRight: true });
-  doc.text(W7 - M7, 50, S5("Ref: " + (record.ref || record.id || "\u2014")), { size: 8.5, color: [0.8, 0.86, 0.94], alignRight: true });
-  doc.text(W7 - M7, 64, S5("Date: " + (m.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10))), { size: 8.5, color: [0.8, 0.86, 0.94], alignRight: true });
+  doc.text(M8, 70, "Cable Calculation Report", { size: 17, bold: true, color: [1, 1, 1] });
+  doc.text(W8 - M8, 34, S6(m.company || "Mostlane"), { size: 10, bold: true, color: [1, 1, 1], alignRight: true });
+  doc.text(W8 - M8, 50, S6("Ref: " + (record.ref || record.id || "\u2014")), { size: 8.5, color: [0.8, 0.86, 0.94], alignRight: true });
+  doc.text(W8 - M8, 64, S6("Date: " + (m.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10))), { size: 8.5, color: [0.8, 0.86, 0.94], alignRight: true });
   const overall = record.incomplete ? "INCOMPLETE" : record.pass ? "COMPLIANT" : "NOT COMPLIANT";
-  const oc = record.incomplete ? AMBER2 : record.pass ? GREEN4 : RED4;
+  const oc = record.incomplete ? AMBER2 : record.pass ? GREEN5 : RED5;
   const pw = textWidth(overall, 9) + 22;
-  doc.roundRect(M7, 108, pw, 20, 10, { fill: oc });
-  doc.text(M7 + 11, 122, overall, { size: 9, bold: true, color: [1, 1, 1] });
-  doc.text(M7 + pw + 12, 122, S5(m.title || (inp.circuitRef ? "Circuit " + inp.circuitRef : "Single circuit")), { size: 10.5, bold: true, color: INK5 });
+  doc.roundRect(M8, 108, pw, 20, 10, { fill: oc });
+  doc.text(M8 + 11, 122, overall, { size: 9, bold: true, color: [1, 1, 1] });
+  doc.text(M8 + pw + 12, 122, S6(m.title || (inp.circuitRef ? "Circuit " + inp.circuitRef : "Single circuit")), { size: 10.5, bold: true, color: INK6 });
   let y = 144;
-  const colW = (CW3 - 14) / 2, cx2 = M7 + colW + 14;
+  const colW = (CW4 - 14) / 2, cx2 = M8 + colW + 14;
   const cardH = 128;
-  card(doc, M7, y, colW, cardH);
+  card(doc, M8, y, colW, cardH);
   card(doc, cx2, y, colW, cardH);
-  label(doc, M7 + 12, y + 16, "Circuit");
+  label(doc, M8 + 12, y + 16, "Circuit");
   label(doc, cx2 + 12, y + 16, "Installation");
   const phase = inp.phases === 3 ? "3-phase 400 V" : "1-phase 230 V";
   const left = [
@@ -51935,8 +52342,8 @@ function buildCableCalcPdf(record, meta = {}) {
   const rowGap = 17.5;
   left.forEach((r, i) => {
     const ry = y + 34 + i * rowGap;
-    label(doc, M7 + 12, ry, r[0]);
-    val(doc, M7 + 12, ry + 11, r[1]);
+    label(doc, M8 + 12, ry, r[0]);
+    val(doc, M8 + 12, ry + 11, r[1]);
   });
   right.forEach((r, i) => {
     const ry = y + 34 + i * rowGap;
@@ -51944,8 +52351,8 @@ function buildCableCalcPdf(record, meta = {}) {
     val(doc, cx2 + 12, ry + 11, r[1]);
   });
   y += cardH + 14;
-  card(doc, M7, y, CW3, 34);
-  label(doc, M7 + 12, y + 14, "Correction factors (BS 7671 App 4)");
+  card(doc, M8, y, CW4, 34);
+  label(doc, M8 + 12, y + 14, "Correction factors (BS 7671 App 4)");
   const facs = [
     ["Ca", v.Ca && v.Ca.value],
     ["Cg", v.Cg && v.Cg.value],
@@ -51953,14 +52360,14 @@ function buildCableCalcPdf(record, meta = {}) {
     ["Cc", v.Cc && v.Cc.value],
     ["Product", v.factorProduct]
   ];
-  let fx = M7 + 12;
+  let fx = M8 + 12;
   facs.forEach((f) => {
     const t = f[0] + " " + (f[1] == null ? "\u2014" : f[1]);
-    doc.text(fx, y + 27, S5(t), { size: 9, color: INK5, bold: f[0] === "Product" });
+    doc.text(fx, y + 27, S6(t), { size: 9, color: INK6, bold: f[0] === "Product" });
     fx += textWidth(t, 9) + 26;
   });
   y += 34 + 16;
-  doc.text(M7, y, "Verification", { size: 11, bold: true, color: NAVY6 });
+  doc.text(M8, y, "Verification", { size: 11, bold: true, color: NAVY7 });
   y += 8;
   const cols = [
     { key: "res", label: "", w: 0.05, align: "c" },
@@ -51968,32 +52375,32 @@ function buildCableCalcPdf(record, meta = {}) {
     { key: "reg", label: "BS 7671", w: 0.14 },
     { key: "detail", label: "Result", w: 0.47 }
   ];
-  card(doc, M7, y, CW3, 20, 6);
-  let cxp = M7 + 8;
+  card(doc, M8, y, CW4, 20, 6);
+  let cxp = M8 + 8;
   cols.forEach((c) => {
-    if (c.label) doc.text(c.align === "c" ? cxp + CW3 * c.w / 2 - textWidth(c.label, 7) / 2 : cxp, y + 13, c.label.toUpperCase(), { size: 7, color: GREY5 });
-    cxp += CW3 * c.w;
+    if (c.label) doc.text(c.align === "c" ? cxp + CW4 * c.w / 2 - textWidth(c.label, 7) / 2 : cxp, y + 13, c.label.toUpperCase(), { size: 7, color: GREY6 });
+    cxp += CW4 * c.w;
   });
   y += 24;
   const rowH = 9;
   checks.forEach((c, i) => {
-    const detailLines = wrap7(c.detail || "", CW3 * 0.47 - 12, 8.4);
+    const detailLines = wrap8(c.detail || "", CW4 * 0.47 - 12, 8.4);
     const rh = Math.max(20, 8 + detailLines.length * 10.5);
-    if (i % 2) doc.rect(M7, y - 4, CW3, rh, { fill: ZEBRA4 });
-    let cxr = M7 + 8;
-    const dotc = c.pass === true ? GREEN4 : c.pass === false ? RED4 : AMBER2;
-    doc.roundRect(M7 + CW3 * 0.05 / 2 - 3.5, y + 1, 7, 7, 3.5, { fill: dotc });
-    cxr += CW3 * 0.05;
-    doc.text(cxr, y + 8, S5(c.label), { size: 8.6, bold: true, color: INK5 });
-    cxr += CW3 * 0.34;
-    doc.text(cxr, y + 8, S5(c.reg), { size: 8, color: GREY5 });
-    cxr += CW3 * 0.14;
-    detailLines.forEach((ln, k) => doc.text(cxr, y + 8 + k * 10.5, ln, { size: 8.4, color: INK5 }));
+    if (i % 2) doc.rect(M8, y - 4, CW4, rh, { fill: ZEBRA4 });
+    let cxr = M8 + 8;
+    const dotc = c.pass === true ? GREEN5 : c.pass === false ? RED5 : AMBER2;
+    doc.roundRect(M8 + CW4 * 0.05 / 2 - 3.5, y + 1, 7, 7, 3.5, { fill: dotc });
+    cxr += CW4 * 0.05;
+    doc.text(cxr, y + 8, S6(c.label), { size: 8.6, bold: true, color: INK6 });
+    cxr += CW4 * 0.34;
+    doc.text(cxr, y + 8, S6(c.reg), { size: 8, color: GREY6 });
+    cxr += CW4 * 0.14;
+    detailLines.forEach((ln, k) => doc.text(cxr, y + 8 + k * 10.5, ln, { size: 8.4, color: INK6 }));
     y += rh;
   });
   y += 12;
-  card(doc, M7, y, CW3, 58);
-  label(doc, M7 + 12, y + 15, "Key figures");
+  card(doc, M8, y, CW4, 58);
+  label(doc, M8 + 12, y + 15, "Key figures");
   const figs = [
     ["Ib", v.Ib, "A"],
     ["In", v.In, "A"],
@@ -52004,37 +52411,37 @@ function buildCableCalcPdf(record, meta = {}) {
     ["Fault current", v.faultCurrent, "A"],
     ["Min CPC", v.minCpcCsa, "mm\xB2"]
   ];
-  const perRow = 4, fw = CW3 / perRow;
+  const perRow = 4, fw = CW4 / perRow;
   figs.forEach((f, i) => {
     const col = i % perRow, row = Math.floor(i / perRow);
-    const fxx = M7 + 12 + col * fw, fyy = y + 30 + row * 20;
-    doc.text(fxx, fyy, S5(f[0]), { size: 7.4, color: GREY5 });
-    doc.text(fxx + 62, fyy, S5((f[1] == null ? "\u2014" : f[1]) + (f[1] == null ? "" : " " + f[2])), { size: 8.6, bold: true, color: INK5 });
+    const fxx = M8 + 12 + col * fw, fyy = y + 30 + row * 20;
+    doc.text(fxx, fyy, S6(f[0]), { size: 7.4, color: GREY6 });
+    doc.text(fxx + 62, fyy, S6((f[1] == null ? "\u2014" : f[1]) + (f[1] == null ? "" : " " + f[2])), { size: 8.6, bold: true, color: INK6 });
   });
   y += 58 + 12;
   if ((record.warnings || []).length) {
     record.warnings.forEach((w) => {
-      const lines = wrap7("\u2022 " + w, CW3 - 8, 8);
-      lines.forEach((ln, k) => doc.text(M7, y + k * 10, ln, { size: 8, color: AMBER2 }));
+      const lines = wrap8("\u2022 " + w, CW4 - 8, 8);
+      lines.forEach((ln, k) => doc.text(M8, y + k * 10, ln, { size: 8, color: AMBER2 }));
       y += lines.length * 10 + 3;
     });
     y += 4;
   }
-  if (y > H4 - 120) {
-    doc.newPage(W7, H4);
-    y = M7;
+  if (y > H5 - 120) {
+    doc.newPage(W8, H5);
+    y = M8;
   }
-  card(doc, M7, y, CW3, 66);
-  label(doc, M7 + 12, y + 15, "Declaration");
-  doc.text(M7 + 12, y + 30, S5("Calculated by: " + (m.engineer || "\u2014")), { size: 9, color: INK5 });
-  doc.text(M7 + 12, y + 44, S5("Position / qualification: " + (m.qualification || "\u2014")), { size: 9, color: INK5 });
-  doc.text(W7 - M7 - 12, y + 30, S5("Date: " + (m.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10))), { size: 9, color: INK5, alignRight: true });
-  doc.text(M7 + 12, y + 58, S5("This report is a design-verification aid. All values must be confirmed by a competent person against BS 7671 and the manufacturer's data before use."), { size: 6.8, color: GREY5 });
+  card(doc, M8, y, CW4, 66);
+  label(doc, M8 + 12, y + 15, "Declaration");
+  doc.text(M8 + 12, y + 30, S6("Calculated by: " + (m.engineer || "\u2014")), { size: 9, color: INK6 });
+  doc.text(M8 + 12, y + 44, S6("Position / qualification: " + (m.qualification || "\u2014")), { size: 9, color: INK6 });
+  doc.text(W8 - M8 - 12, y + 30, S6("Date: " + (m.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10))), { size: 9, color: INK6, alignRight: true });
+  doc.text(M8 + 12, y + 58, S6("This report is a design-verification aid. All values must be confirmed by a competent person against BS 7671 and the manufacturer's data before use."), { size: 6.8, color: GREY6 });
   const total = doc.pages.length;
   for (let p = 0; p < total; p++) {
-    doc.lineOn(p, M7, H4 - 30, W7 - M7, { grey: true });
-    doc.textOn(p, M7, H4 - 18, "Mostlane Cable Calculator \u2014 checking aid, not a substitute for BS 7671 / a competent person", { size: 6.6, grey: true });
-    doc.textOn(p, W7 - M7, H4 - 18, "Page " + (p + 1) + " of " + total, { size: 6.6, grey: true, alignRight: true });
+    doc.lineOn(p, M8, H5 - 30, W8 - M8, { grey: true });
+    doc.textOn(p, M8, H5 - 18, "Mostlane Cable Calculator \u2014 checking aid, not a substitute for BS 7671 / a competent person", { size: 6.6, grey: true });
+    doc.textOn(p, W8 - M8, H5 - 18, "Page " + (p + 1) + " of " + total, { size: 6.6, grey: true, alignRight: true });
   }
   return doc.bytes();
 }
@@ -52297,7 +52704,7 @@ var LOGO_W = 76;
 var LOGO_H = LOGO_W * (MOSTLANE_LOGO_H / MOSTLANE_LOGO_W);
 var PW2 = 842;
 var PH2 = 595;
-var M8 = 26;
+var M9 = 26;
 var ROW_H3 = 14.5;
 var LINE_H = 10;
 var ROW_PAD = 4.5;
@@ -52312,16 +52719,16 @@ var COLS4 = [
   { key: "days", label: "Days", w: 26 }
 ];
 var LEFT_W = COLS4.reduce((a, c) => a + c.w, 0);
-var GRID_X = M8 + LEFT_W;
-var GRID_W = PW2 - M8 - GRID_X;
+var GRID_X = M9 + LEFT_W;
+var GRID_W = PW2 - M9 - GRID_X;
 var WORKS_DEFAULT_PX = 230;
 var PX_TO_PT = 168 / WORKS_DEFAULT_PX;
 function applyWorksWidth(worksW) {
   const px = Math.max(120, Math.min(560, Number(worksW) || WORKS_DEFAULT_PX));
   COLS4[0].w = Math.max(90, Math.min(380, Math.round(px * PX_TO_PT)));
   LEFT_W = COLS4.reduce((a, c) => a + c.w, 0);
-  GRID_X = M8 + LEFT_W;
-  GRID_W = PW2 - M8 - GRID_X;
+  GRID_X = M9 + LEFT_W;
+  GRID_W = PW2 - M9 - GRID_X;
 }
 var MIN_DAY_W = 6.5;
 var EXTRA_COL = [0.706, 0.325, 0.035];
@@ -52469,7 +52876,7 @@ function buildProgrammePdf(data, meta = {}) {
   }
   const headerBlockH = 89;
   const footerH = 18;
-  const bodyH = PH2 - M8 - headerBlockH - HDR_H - footerH - M8;
+  const bodyH = PH2 - M9 - headerBlockH - HDR_H - footerH - M9;
   const inWindow2 = (t, win) => {
     if (!t._start || !t._end) return false;
     const from = Math.round((t._start - s0) / DAY);
@@ -52497,7 +52904,7 @@ function buildProgrammePdf(data, meta = {}) {
   let first = true;
   const totalPages = pages.length;
   let pageNo = 0;
-  let lastGridBot = M8 + 100;
+  let lastGridBot = M9 + 100;
   {
     for (const page of pages) {
       const win = page.win, rows = page.rows;
@@ -52506,39 +52913,39 @@ function buildProgrammePdf(data, meta = {}) {
       pageNo++;
       if (!first) doc.newPage(PW2, PH2);
       first = false;
-      let tx = M8;
+      let tx = M9;
       if (LOGO_BYTES) {
         try {
-          doc.image(LOGO_BYTES, M8, M8 - 2, LOGO_W, LOGO_H);
-          tx = M8 + LOGO_W + 12;
+          doc.image(LOGO_BYTES, M9, M9 - 2, LOGO_W, LOGO_H);
+          tx = M9 + LOGO_W + 12;
         } catch (e) {
         }
       }
-      let y = M8 + 14;
+      let y = M9 + 14;
       doc.text(tx, y, meta.title || data.title || "Programme of works", { size: 15, bold: true });
       const revLbl = meta.rev ? `Rev ${meta.rev}` : "DRAFT \u2014 not issued";
       const issued = meta.issuedAt ? ` \xB7 issued ${fmtFull(new Date(meta.issuedAt))}` : "";
-      doc.text(PW2 - M8, y, revLbl + issued, { size: 9.5, bold: true, alignRight: true, color: meta.rev ? [0.09, 0.4, 0.2] : [0.72, 0.4, 0.05] });
+      doc.text(PW2 - M9, y, revLbl + issued, { size: 9.5, bold: true, alignRight: true, color: meta.rev ? [0.09, 0.4, 0.2] : [0.72, 0.4, 0.05] });
       y += 13;
       const subBits = [meta.client, meta.site, meta.ref ? "Ref " + meta.ref : ""].filter(Boolean).join(" \xB7 ");
       if (subBits) {
         doc.text(tx, y, subBits, { size: 9, grey: true });
       }
-      doc.text(PW2 - M8, y, `Start ${fmtFull(s0)} \xB7 End ${fmtFull(e0)} \xB7 ${Math.round((e0 - s0) / DAY) + 1} days on programme`, { size: 9, alignRight: true, grey: true });
+      doc.text(PW2 - M9, y, `Start ${fmtFull(s0)} \xB7 End ${fmtFull(e0)} \xB7 ${Math.round((e0 - s0) / DAY) + 1} days on programme`, { size: 9, alignRight: true, grey: true });
       y += 15;
       const rangeLbl = windows.length > 1 ? `Days ${win.from + 1}\u2013${win.from + win.days} of ${totalDays}  (${fmtDM(winStart)}\u2013${fmtDM(addDays4(winStart, win.days - 1))})` : "";
-      if (rangeLbl) doc.text(PW2 - M8, y, rangeLbl, { size: 8.5, alignRight: true, grey: true });
+      if (rangeLbl) doc.text(PW2 - M9, y, rangeLbl, { size: 8.5, alignRight: true, grey: true });
       const LEG_LINE_H = 11;
-      const legendRightL1 = PW2 - M8 - (rangeLbl ? textWidth(rangeLbl, 8.5) + 14 : 0);
-      let lx = M8, line2 = 0, dropped = 0;
+      const legendRightL1 = PW2 - M9 - (rangeLbl ? textWidth(rangeLbl, 8.5) + 14 : 0);
+      let lx = M9, line2 = 0, dropped = 0;
       for (const c of contractors) {
         if (!c.name) continue;
         const w = 11 + textWidth(c.name, 8.5) + 14;
-        const right = line2 === 0 ? legendRightL1 : PW2 - M8;
+        const right = line2 === 0 ? legendRightL1 : PW2 - M9;
         if (lx + w > right) {
           if (line2 === 0) {
             line2 = 1;
-            lx = M8;
+            lx = M9;
           } else {
             dropped++;
             continue;
@@ -52551,10 +52958,10 @@ function buildProgrammePdf(data, meta = {}) {
       }
       if (hasExtra) {
         const w = 11 + textWidth("Extra works", 8.5) + 14;
-        const right = line2 === 0 ? legendRightL1 : PW2 - M8;
+        const right = line2 === 0 ? legendRightL1 : PW2 - M9;
         if (lx + w > right && line2 === 0) {
           line2 = 1;
-          lx = M8;
+          lx = M9;
         }
         const ly = y + line2 * LEG_LINE_H;
         doc.rect(lx, ly - 7, 8, 8, { fill: [0.85, 0.87, 0.9] });
@@ -52564,10 +52971,10 @@ function buildProgrammePdf(data, meta = {}) {
       }
       if (blocks.length) {
         const w = 11 + textWidth("Blocked out", 8.5) + 14;
-        const right = line2 === 0 ? legendRightL1 : PW2 - M8;
+        const right = line2 === 0 ? legendRightL1 : PW2 - M9;
         if (lx + w > right && line2 === 0) {
           line2 = 1;
-          lx = M8;
+          lx = M9;
         }
         const ly = y + line2 * LEG_LINE_H;
         doc.rect(lx, ly - 7, 8, 8, { fill: [0.86, 0.83, 0.96] });
@@ -52575,11 +52982,11 @@ function buildProgrammePdf(data, meta = {}) {
         lx += w;
       }
       if (dropped) doc.text(lx, y + line2 * LEG_LINE_H, `+${dropped} more`, { size: 8, grey: true });
-      y = M8 + headerBlockH;
+      y = M9 + headerBlockH;
       const pageRowsH = rows.reduce((a, t) => a + t._h, 0);
       const gridTop = y, gridBot = gridTop + HDR_H + pageRowsH;
-      doc.rect(M8, gridTop, LEFT_W + win.days * dayW, HDR_H, { fill: [0.945, 0.958, 0.975] });
-      let cx = M8;
+      doc.rect(M9, gridTop, LEFT_W + win.days * dayW, HDR_H, { fill: [0.945, 0.958, 0.975] });
+      let cx = M9;
       for (const col of COLS4) {
         doc.text(cx + 3, gridTop + 14, col.label, { size: 8, bold: true, color: [0.2, 0.28, 0.38] });
         cx += col.w;
@@ -52642,21 +53049,21 @@ function buildProgrammePdf(data, meta = {}) {
         });
       }
       doc.line(GRID_X, gridTop + 11, GRID_X + win.days * dayW, gridTop + 11, { stroke: [0.86, 0.89, 0.93], lw: 0.4 });
-      doc.line(M8, gridTop, M8 + LEFT_W + win.days * dayW, gridTop, { stroke: [0.7, 0.75, 0.8] });
-      doc.line(M8, gridTop + HDR_H, M8 + LEFT_W + win.days * dayW, gridTop + HDR_H, { stroke: [0.7, 0.75, 0.8] });
+      doc.line(M9, gridTop, M9 + LEFT_W + win.days * dayW, gridTop, { stroke: [0.7, 0.75, 0.8] });
+      doc.line(M9, gridTop + HDR_H, M9 + LEFT_W + win.days * dayW, gridTop + HDR_H, { stroke: [0.7, 0.75, 0.8] });
       let ry = gridTop + HDR_H;
       rows.forEach((t) => {
         const rh = t._h;
         const col = t._c ? hex2rgb(t._c.colour) : [0.55, 0.62, 0.7];
-        (t._lines || [t.name || ""]).forEach((ln, li) => doc.text(M8 + 3, ry + 10.5 + li * LINE_H, ln, { size: 8.5 }));
+        (t._lines || [t.name || ""]).forEach((ln, li) => doc.text(M9 + 3, ry + 10.5 + li * LINE_H, ln, { size: 8.5 }));
         if (t._c) {
-          doc.rect(M8 + COLS4[0].w + 2, ry + 3.5, 7, 7, { fill: col });
-          doc.text(M8 + COLS4[0].w + 12, ry + 10.5, fitText(t._c.name, COLS4[1].w - 16, 8), { size: 8 });
+          doc.rect(M9 + COLS4[0].w + 2, ry + 3.5, 7, 7, { fill: col });
+          doc.text(M9 + COLS4[0].w + 12, ry + 10.5, fitText(t._c.name, COLS4[1].w - 16, 8), { size: 8 });
         }
-        if (t._start) doc.text(M8 + COLS4[0].w + COLS4[1].w + 3, ry + 10.5, fmtDM(t._start), { size: 8 });
-        if (t._end) doc.text(M8 + COLS4[0].w + COLS4[1].w + COLS4[2].w + 3, ry + 10.5, fmtDM(t._end), { size: 8, color: [0.05, 0.45, 0.42] });
-        doc.text(M8 + LEFT_W - 5, ry + 10.5, String(Math.max(1, Number(t.days) || 1)) + (t.wknd ? "*" : ""), { size: 8, alignRight: true });
-        doc.line(M8, ry + rh, M8 + LEFT_W + win.days * dayW, ry + rh, { stroke: [0.9, 0.92, 0.95], lw: 0.4 });
+        if (t._start) doc.text(M9 + COLS4[0].w + COLS4[1].w + 3, ry + 10.5, fmtDM(t._start), { size: 8 });
+        if (t._end) doc.text(M9 + COLS4[0].w + COLS4[1].w + COLS4[2].w + 3, ry + 10.5, fmtDM(t._end), { size: 8, color: [0.05, 0.45, 0.42] });
+        doc.text(M9 + LEFT_W - 5, ry + 10.5, String(Math.max(1, Number(t.days) || 1)) + (t.wknd ? "*" : ""), { size: 8, alignRight: true });
+        doc.line(M9, ry + rh, M9 + LEFT_W + win.days * dayW, ry + rh, { stroke: [0.9, 0.92, 0.95], lw: 0.4 });
         if (t._start && t._end) {
           const marked = [];
           for (let d = t._start; d <= t._end; d = addDays4(d, 1)) {
@@ -52686,20 +53093,20 @@ function buildProgrammePdf(data, meta = {}) {
         }
         ry += rh;
       });
-      doc.rect(M8, gridTop, LEFT_W + win.days * dayW, HDR_H + pageRowsH, { stroke: [0.7, 0.75, 0.8], lw: 0.8 });
+      doc.rect(M9, gridTop, LEFT_W + win.days * dayW, HDR_H + pageRowsH, { stroke: [0.7, 0.75, 0.8], lw: 0.8 });
       doc.line(GRID_X, gridTop, GRID_X, gridBot, { stroke: [0.7, 0.75, 0.8] });
       lastGridBot = gridBot;
-      const fy = PH2 - M8 + 6;
+      const fy = PH2 - M9 + 6;
       const wm = `Prepared by Mostlane Construction \xB7 ${revLbl}${issued}${meta.sharedWith ? " \xB7 shared with " + meta.sharedWith : ""}`;
-      doc.text(M8, fy, wm + (tasks.some((t) => t.wknd) ? "   (* works weekends & bank holidays)" : ""), { size: 7.5, grey: true });
-      doc.text(PW2 - M8, fy, `Page ${pageNo} of ${totalPages}`, { size: 7.5, alignRight: true, grey: true });
+      doc.text(M9, fy, wm + (tasks.some((t) => t.wknd) ? "   (* works weekends & bank holidays)" : ""), { size: 7.5, grey: true });
+      doc.text(PW2 - M9, fy, `Page ${pageNo} of ${totalPages}`, { size: 7.5, alignRight: true, grey: true });
     }
   }
   const notes = String(data.notes || meta.notes || "").trim();
   const items = Array.isArray(data.noteItems) ? data.noteItems.filter((n) => n && String(n.text || "").trim()) : [];
   if (notes || items.length) {
     const plain = items.filter((n) => !n.discuss), disc = items.filter((n) => n.discuss);
-    const PAD = 10, LH = 12, contentW = PW2 - 2 * M8 - 2 * PAD;
+    const PAD = 10, LH = 12, contentW = PW2 - 2 * M9 - 2 * PAD;
     const notesLines = notes ? wrapLines2(notes, contentW, 10, 0) : [];
     const plainW = plain.map((n) => wrapLines2(String(n.text).trim(), contentW - 12, 10, 0));
     const discW = disc.map((n) => wrapLines2(String(n.text).trim(), contentW - 12, 10, 0));
@@ -52712,17 +53119,17 @@ function buildProgrammePdf(data, meta = {}) {
     }
     const boxH = 2 * PAD + adv;
     let boxTop, ownPage = false;
-    if (lastGridBot + 14 + boxH <= PH2 - M8) {
+    if (lastGridBot + 14 + boxH <= PH2 - M9) {
       boxTop = lastGridBot + 14;
     } else {
       doc.newPage(PW2, PH2);
-      boxTop = M8 + 14;
+      boxTop = M9 + 14;
       ownPage = true;
     }
-    doc.roundRect(M8, boxTop, PW2 - 2 * M8, boxH, 6, { fill: [0.953, 0.965, 0.98], stroke: [0.7, 0.75, 0.8] });
-    const x0 = M8 + PAD;
+    doc.roundRect(M9, boxTop, PW2 - 2 * M9, boxH, 6, { fill: [0.953, 0.965, 0.98], stroke: [0.7, 0.75, 0.8] });
+    const x0 = M9 + PAD;
     let ny = boxTop + PAD + 10;
-    const para = (lines, x) => {
+    const para2 = (lines, x) => {
       for (const ln of lines) {
         doc.text(x, ny, ln, { size: 10 });
         ny += LH;
@@ -52731,12 +53138,12 @@ function buildProgrammePdf(data, meta = {}) {
     doc.text(x0, ny, "Notes", { size: 12, bold: true, color: [0, 0.22, 0.41] });
     ny += 16;
     if (notesLines.length) {
-      para(notesLines, x0);
+      para2(notesLines, x0);
       ny += 4;
     }
     for (const w of plainW) {
       doc.text(x0, ny, "\u2022", { size: 10 });
-      para(w, x0 + 12);
+      para2(w, x0 + 12);
     }
     if (disc.length) {
       ny += 6;
@@ -52744,10 +53151,10 @@ function buildProgrammePdf(data, meta = {}) {
       ny += 16;
       for (const w of discW) {
         doc.text(x0, ny, "\u2022", { size: 10 });
-        para(w, x0 + 12);
+        para2(w, x0 + 12);
       }
     }
-    if (ownPage) doc.text(M8, PH2 - M8 + 6, `Prepared by Mostlane Construction`, { size: 7.5, grey: true });
+    if (ownPage) doc.text(M9, PH2 - M9 + 6, `Prepared by Mostlane Construction`, { size: 7.5, grey: true });
   }
   return doc.bytes();
 }
@@ -53511,8 +53918,8 @@ var LOGO_W2 = 70;
 var LOGO_H2 = LOGO_W2 * (MOSTLANE_LOGO_H / MOSTLANE_LOGO_W);
 var PW3 = 842;
 var PH3 = 595;
-var M9 = 28;
-var NAVY7 = [0, 0.2, 0.41];
+var M10 = 28;
+var NAVY8 = [0, 0.2, 0.41];
 var HILITE = [1, 0.98, 0.78];
 var EXTRA = [0.7, 0.33, 0.04];
 var ZEBRA5 = [0.965, 0.975, 0.985];
@@ -53624,7 +54031,7 @@ function buildValuationPdf(data, meta = {}) {
   const currentId = data.currentColumnId || (C.cols[C.cols.length - 1] || {}).id;
   const VAL_W_IDEAL = 66, VAL_W_MIN = 44;
   const idxW = 22, costW = 66, totW = 66, remW = 66, pctW = 40;
-  const gridX = M9, gridRight = PW3 - M9;
+  const gridX = M10, gridRight = PW3 - M10;
   const fixedRight = costW + totW + remW + pctW;
   let nVal = C.perCol.length;
   let avail = gridRight - gridX - idxW - fixedRight;
@@ -53675,20 +54082,20 @@ function buildValuationPdf(data, meta = {}) {
   }
   pages.push(cur);
   const drawHeader = () => {
-    doc.rect(0, 0, PW3, HEAD_H - 20, { fill: NAVY7 });
+    doc.rect(0, 0, PW3, HEAD_H - 20, { fill: NAVY8 });
     if (LOGO_BYTES2) {
       try {
-        doc.image(LOGO_BYTES2, M9, 14, LOGO_W2, LOGO_H2);
+        doc.image(LOGO_BYTES2, M10, 14, LOGO_W2, LOGO_H2);
       } catch {
       }
     }
-    const tx = M9 + LOGO_W2 + 14;
+    const tx = M10 + LOGO_W2 + 14;
     doc.text(tx, 30, toWinAnsi(meta.title || data.title || "Valuation"), { size: 15, bold: true, color: [1, 1, 1] });
     const sub = [meta.ref, meta.client || data.client, meta.projectNumber || data.projectNumber ? "Project " + (meta.projectNumber || data.projectNumber) : ""].filter(Boolean).join("   \xB7   ");
     if (sub) doc.text(tx, 46, toWinAnsi(sub), { size: 9.5, color: [0.85, 0.9, 0.96] });
     doc.text(gridRight, 30, "VALUATION", { size: 9, bold: true, color: [0.75, 0.82, 0.9], alignRight: true });
     doc.text(gridRight, 44, (/* @__PURE__ */ new Date()).toLocaleDateString("en-GB"), { size: 9, color: [0.85, 0.9, 0.96], alignRight: true });
-    doc.rect(gridX, HEAD_H, gridRight - gridX, TH_H, { fill: NAVY7 });
+    doc.rect(gridX, HEAD_H, gridRight - gridX, TH_H, { fill: NAVY8 });
     for (const c of cols) {
       if (c.colId === currentId) doc.rect(c.x, HEAD_H, c.w, TH_H, { fill: [0.12, 0.3, 0.5] });
       const lbl = toWinAnsi(c.label);
@@ -53752,7 +54159,7 @@ function buildValuationPdf(data, meta = {}) {
         doc.newPage(PW3, PH3);
         y = 40;
       }
-      doc.text(gridX, y + 2, "Summary", { size: 11, bold: true, color: NAVY7 });
+      doc.text(gridX, y + 2, "Summary", { size: 11, bold: true, color: NAVY8 });
       y += 12;
       const bubbleW = 168, bubbleH = 58, gap = 10;
       let bx = gridX, by = y;
@@ -53762,7 +54169,7 @@ function buildValuationPdf(data, meta = {}) {
           by += bubbleH + gap;
         }
         doc.rect(bx, by, bubbleW, bubbleH, { fill: [0.97, 0.98, 0.99], stroke: GRID2, lw: 0.6 });
-        doc.text(bx + 8, by + 14, toWinAnsi(title), { size: 8, bold: true, color: NAVY7 });
+        doc.text(bx + 8, by + 14, toWinAnsi(title), { size: 8, bold: true, color: NAVY8 });
         lines.forEach((ln, i) => doc.text(bx + 8, by + 28 + i * 11, toWinAnsi(ln), { size: 8.5, color: [0.12, 0.16, 0.22] }));
         bx += bubbleW + gap;
       };
@@ -53787,9 +54194,9 @@ function buildValuationPdf(data, meta = {}) {
   });
   const total = doc.pages.length;
   for (let i = 0; i < total; i++) {
-    doc.lineOn(i, M9, PH3 - 30, PW3 - M9, { grey: true });
-    doc.textOn(i, M9, PH3 - 18, toWinAnsi((meta.ref ? meta.ref + "  \xB7  " : "") + (meta.title || data.title || "Valuation")), { size: 7.5, grey: true });
-    doc.textOn(i, PW3 - M9, PH3 - 18, "Page " + (i + 1) + " of " + total, { size: 7.5, grey: true, alignRight: true });
+    doc.lineOn(i, M10, PH3 - 30, PW3 - M10, { grey: true });
+    doc.textOn(i, M10, PH3 - 18, toWinAnsi((meta.ref ? meta.ref + "  \xB7  " : "") + (meta.title || data.title || "Valuation")), { size: 7.5, grey: true });
+    doc.textOn(i, PW3 - M10, PH3 - 18, "Page " + (i + 1) + " of " + total, { size: 7.5, grey: true, alignRight: true });
     doc.textOn(i, PW3 / 2, PH3 - 18, "Mostlane", { size: 7.5, grey: true, center: true });
   }
   return doc.bytes();

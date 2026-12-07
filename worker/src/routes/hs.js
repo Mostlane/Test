@@ -17,6 +17,8 @@ import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
 import { signedFileUrl, verifyFileSig } from "../lib/filesign.js";
 import { sendToUser } from "./push.js";
 import { PdfDoc, jpegInfo } from "../lib/pdf.js";
+import { buildSiteFormPdf } from "../lib/siteformpdf.js";
+import { logoBytes } from "../lib/logo.js";
 import { onceMigration } from "../lib/once.js";
 
 const PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC", cpp: "CPP", cdm: "CDM" };
@@ -335,8 +337,7 @@ export async function handle(request, env, ctx, url, sess) {
   if (path === "/hs/doc/file-to-project" && method === "POST") {
     const b = await request.json().catch(() => ({}));
     const id = String(b.id || "");
-    const pages = Array.isArray(b.pages) ? b.pages : [];
-    if (!id || !pages.length) return error("id and pages required", 400, env, request);
+    if (!id) return error("id required", 400, env, request);
     const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
     if (!row) return error("Document not found", 404, env, request);
     const pid = row.project_id ? String(row.project_id) : "";
@@ -345,9 +346,19 @@ export async function handle(request, env, ctx, url, sess) {
       return error("Not allowed.", 403, env, request);
     const proj = await db.prepare("SELECT id FROM projects WHERE tenant_id=? AND id=?").bind(db.tenantId, pid).first();
     if (!proj) return error("Project not found", 404, env, request);
-    const out = buildRaContinuousPdf(pages, row.ref);
-    if (!out) return error("No usable page images.", 400, env, request);
     let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    // Site forms (induction / CDM / hot works) render as CRISP VECTOR PDFs built
+    // from the stored data — not client-rasterised page images. Any other type
+    // keeps the legacy image path (the client posts `pages`).
+    let out;
+    if (SITE_FORM_TYPES.has(row.doc_type)) {
+      out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+    } else {
+      const pages = Array.isArray(b.pages) ? b.pages : [];
+      if (!pages.length) return error("pages required", 400, env, request);
+      out = buildRaContinuousPdf(pages, row.ref);
+    }
+    if (!out) return error("Couldn't build the PDF.", 400, env, request);
     const typeName = { induction: "Site Induction", hotworks: "Hot Works Permit", cdm: "Daily CDM Checklist" }[row.doc_type] || "Site Form";
     const statusTag = row.doc_type === "hotworks" ? (row.status === "closed" ? " (closed out)" : " (open)") : "";
     const title = `${typeName} ${row.ref || ""}${statusTag}`.trim();
@@ -364,6 +375,34 @@ export async function handle(request, env, ctx, url, sess) {
     data.projectFile = { key: r2key, fileId, at: new Date().toISOString() };
     await db.prepare("UPDATE hs_documents SET data=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(data), new Date().toISOString(), db.tenantId, id).run();
     return json({ ok: true, fileId, url: await signedFileUrl(env, url.origin, "/project/doc", r2key, 86400) }, {}, env, request);
+  }
+
+  // ── Crisp VECTOR PDF of a site form (induction / CDM / hot works), drawn from
+  // the stored data (not a client screenshot) — used for both Preview and
+  // Download. Same access as GET /hs/doc. Streamed inline.
+  if (path === "/hs/doc/form-pdf" && method === "GET") {
+    const id = q.get("id");
+    if (!id) return error("Missing id", 400, env, request);
+    const row = await db.prepare("SELECT * FROM hs_documents WHERE tenant_id=? AND id=?").bind(db.tenantId, id).first();
+    if (!row) return error("Document not found", 404, env, request);
+    if (!SITE_FORM_TYPES.has(row.doc_type)) return error("No crisp PDF for this document type.", 400, env, request);
+    if (!isHS) {
+      const pid = row.project_id ? String(row.project_id) : "";
+      const signer = parseArr(row.sign_requests).some(s => s.username === me);
+      const foreman = !!pid && await isForemanOfProject(db, pid, me);
+      const siteOk = foreman || (canForm(row.doc_type) && !!pid && await canSeeProjectById(db, pid, me, perms));
+      if (!signer && !siteOk) return error("You don't have access to this document.", 403, env, request);
+    }
+    let data = {}; try { data = row.data ? JSON.parse(row.data) : {}; } catch {}
+    const out = await buildSiteFormPdf({ doc_type: row.doc_type, ref: row.ref, status: row.status, created_at: row.created_at, created_by: row.created_by, data }, { logo: logoBytes() });
+    if (!out) return error("Couldn't build the PDF.", 500, env, request);
+    const safe = String(row.ref || row.doc_type).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 60);
+    return new Response(out, { status: 200, headers: {
+      ...corsHeaders(env, request),
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${safe}.pdf"`,
+      "Cache-Control": "no-store"
+    }});
   }
 
   // Get one document — full H&S access, a signer, or a permitted site-form user
