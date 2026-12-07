@@ -85,6 +85,7 @@ export function periodFor(kind, dateKey) {
 // Every such visit is state "scanned" and flagged "Scanned but not confirmed".
 const num = v => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v))) ? null : Number(v);
 const EARLY_OUT_MS = 60 * 60000;
+const REFUSED_BURST_MS = 10 * 60000;   // repeat failures from one phone within this gap = one failed scan
 const SCAN_EARLY = 5 * 60, SCAN_LATE = 21 * 60, PRE_CONFIRM_MS = 20 * 60000, POST_SIGNOUT_MS = 30 * 60000, MIN_SPAN_MS = 30 * 60000;
 const minsOfDay = hhmm => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
 function plausible(d) { const m = minsOfDay(london(d).hhmm); return m >= SCAN_EARLY && m <= SCAN_LATE; }
@@ -371,10 +372,11 @@ export async function adminLogs(env, origin, { from, to, personId, site }) {
   let refused = [];
   try {
     refused = (await db.prepare(`
-      SELECT l.at, l.outcome, l.reason, l.person_id, l.device_token, l.site, l.nearest_site, l.lat, l.lng, l.distance_m,
+      SELECT l.at, l.outcome, l.reason, COALESCE(l.person_id, dv.person_id) AS person_id, l.device_token, l.site, l.nearest_site, l.lat, l.lng, l.distance_m,
              p.first_name, p.last_name, p.company
-      FROM scan_log l LEFT JOIN people p ON p.id = l.person_id
-      WHERE l.refused = 1 AND COALESCE(l.kind,'') <> 'recheck' AND l.at >= ? AND l.at < ?${personId ? " AND l.person_id = ?" : ""}
+      FROM scan_log l LEFT JOIN devices dv ON dv.device_token = l.device_token
+        LEFT JOIN people p ON p.id = COALESCE(l.person_id, dv.person_id)
+      WHERE l.refused = 1 AND COALESCE(l.kind,'') <> 'recheck' AND l.at >= ? AND l.at < ?${personId ? " AND COALESCE(l.person_id, dv.person_id) = ?" : ""}
       ORDER BY l.at`).bind(...[addDays(from, -1), addDays(to, 2)].concat(personId ? [personId] : [])).all()).results || [];
   } catch (e) { /* scan_log not created yet */ }
   const byKey = new Map(people.map(p => [p.pid || p.name, p]));
@@ -392,11 +394,17 @@ export async function adminLogs(env, origin, { from, to, personId, site }) {
       byKey.set(key, p); people.push(p);
     }
     p.refused = p.refused || [];
+    // A phone retrying the same failure (e.g. location blocked, tapped 15 times in a minute) is ONE
+    // failed scan with N attempts, not N failed scans.
+    const last = p.refused[p.refused.length - 1];
+    if (last && last.day === day && last.outcome === r.outcome && last.site === where && +d - last._t <= REFUSED_BURST_MS) {
+      last.attempts++; last._t = +d; last.lastTime = london(d).hhmm; continue;
+    }
     let mapUrl = null;
     if (canSign && r.person_id && num(r.lat) != null)
       mapUrl = await signedFileUrl(env, origin, MAP_PATH, [r.person_id, day, "scan:" + r.at, "x"].join("|"), MAP_TTL_VIEW);
     p.refused.push({ day, date: niceDate(day, { weekday: "short", day: "numeric", month: "short" }).replace(",", ""),
-      time: london(d).hhmm, site: where, why: REFUSAL_TEXT[r.outcome] || r.reason || "The scan didn't go through",
+      time: london(d).hhmm, site: where, outcome: r.outcome, attempts: 1, _t: +d, why: REFUSAL_TEXT[r.outcome] || r.reason || "The scan didn't go through",
       distance: r.distance_m != null ? Math.round(Number(r.distance_m)) : null, mapUrl, hasLocation: num(r.lat) != null });
   }
   const nowMs = Date.now();
@@ -406,7 +414,7 @@ export async function adminLogs(env, origin, { from, to, personId, site }) {
     const soFarOf = v => v.state === "open" && v.inMs ? Math.max(0, Math.round((nowMs - v.inMs) / 60000)) : 0;
     const soFar = p.visits.reduce((n, v) => n + soFarOf(v), 0);
     const refusedN = (p.refused || []).length;
-    return { pid: p.pid, name: p.name, company: p.company, refused: p.refused || [],
+    return { pid: p.pid, name: p.name, company: p.company, refused: (p.refused || []).map(({ _t, ...x }) => x),
       visits: p.visits.map(v => ({ day: v.day, date: v.date, site: v.site, inTime: v.inTime, outTime: v.outTime,
         mins: Math.round(v.mins || 0), state: v.state, note: v.note, inOk: v.inOk, outOk: v.outOk,
         inDist: v.inDist != null ? Math.round(Number(v.inDist)) : null, outDist: v.outDist != null ? Math.round(Number(v.outDist)) : null,
@@ -449,9 +457,13 @@ export async function liveNow(env, origin) {
 
   // Offered-but-not-tapped: today's scans that showed Sign in / Sign out (or the new-phone form) and were never pressed.
   const since = new Date(nowMs - 26 * 3600e3).toISOString();
-  const scans = ((await db.prepare(`SELECT l.id, l.at, l.outcome, l.person_id, l.device_token, l.site, l.lat, l.lng, l.accuracy,
+  // A new phone's first scans are logged before it registers (person_id NULL); read the phone's
+  // person now, so a phone that went on to register is shown as that person, not "Unregistered".
+  const scans = ((await db.prepare(`SELECT l.id, l.at, l.outcome, COALESCE(l.person_id, dv.person_id) AS person_id,
+      (l.person_id IS NULL AND dv.person_id IS NOT NULL) AS registered_after, l.device_token, l.site, l.lat, l.lng, l.accuracy,
       p.first_name, p.last_name, p.company
-    FROM scan_log l LEFT JOIN people p ON p.id = l.person_id
+    FROM scan_log l LEFT JOIN devices dv ON dv.device_token = l.device_token
+      LEFT JOIN people p ON p.id = COALESCE(l.person_id, dv.person_id)
     WHERE l.kind = 'scan' AND l.outcome IN ('confirm_check_in','confirm_sign_out','first_visit') AND l.dismissed_at IS NULL
       AND l.at >= ? ORDER BY l.at`).bind(since).all()).results || [])
     .filter(r => { const d = parseUtc(r.at); return d && london(d).key === today; });
@@ -472,6 +484,7 @@ export async function liveNow(env, origin) {
     const d = parseUtc(r.at), t = +d, mine = visitsBy.get(r.person_id) || [];
     let kind = r.outcome === "first_visit" ? "new_phone" : r.outcome === "confirm_sign_out" ? "offered_out" : "offered";
     let visitId = null;
+    if (kind === "new_phone" && r.person_id) continue;   // that phone registered afterwards — its own sign-in/offer shows instead
     if (kind === "offered" && mine.some(v => v.tin >= t - 60000)) continue;               // signed in after = taken up
     if (kind === "offered_out") {
       const ov = mine.find(v => v.site === r.site && v.tout == null && v.tin <= t);

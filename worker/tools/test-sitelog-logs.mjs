@@ -15,6 +15,7 @@ function d1(db) {
 const sl = new DatabaseSync(":memory:");
 sl.exec(`CREATE TABLE people (id TEXT PRIMARY KEY, first_name TEXT, last_name TEXT, company TEXT, archived INTEGER DEFAULT 0, is_transfer_pending INTEGER DEFAULT 0);
 CREATE TABLE visits (id TEXT PRIMARY KEY, person_id TEXT, site_code TEXT, check_in_at TEXT, check_out_at TEXT, auto_checkout INTEGER DEFAULT 0, transferred_to TEXT, manual_entry INTEGER DEFAULT 0, provided_site_name TEXT, sign_in_verified INTEGER DEFAULT 0, sign_out_verified INTEGER DEFAULT 0, sign_in_distance_m REAL, sign_out_distance_m REAL, lat REAL, lng REAL, accuracy REAL, out_lat REAL, out_lng REAL, out_accuracy REAL, offline_synced INTEGER DEFAULT 0);
+CREATE TABLE devices (device_token TEXT PRIMARY KEY, person_id TEXT);
 CREATE TABLE sites (site_name TEXT, lat REAL, lng REAL, radius_m INTEGER, archived INTEGER DEFAULT 0);
 CREATE TABLE scan_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, outcome TEXT, refused INTEGER DEFAULT 0, reason TEXT, device_token TEXT, person_id TEXT, site TEXT, lat REAL, lng REAL, accuracy REAL, distance_m INTEGER, nearest_site TEXT, detail TEXT);
 INSERT INTO sites VALUES ('Site A',50.8,-1.1,500,0),('Site B',50.9,-1.2,500,0);
@@ -104,4 +105,23 @@ sa = await ts.softScanAction(env, "Boss", { action: "signout", ids: outo.ids });
 const vo = sl.prepare("SELECT * FROM visits WHERE id = 'vo'").get();
 ok(sa.status === 200 && vo.check_out_at && vo.sign_out_verified === 1, "soft scan → sign-out closes the visit, verified");
 ok(!(await ts.liveNow(env, O)).onSite.some(x => x.pid === "p3"), "no longer on site");
+// A phone that scanned before registering (person_id NULL on its first scans) and then registered
+// is that person — not an "Unregistered phone".
+sl.exec(`INSERT INTO devices VALUES ('latephone','p1');
+ INSERT INTO scan_log (at,kind,outcome,refused,person_id,site,lat,lng,accuracy,device_token) VALUES
+ ('${isoAgo(15)}','scan','first_visit',0,NULL,'Site A',50.8,-1.1,7,'latephone'),
+ ('${isoAgo(14)}','scan','first_visit',0,NULL,'Site A',50.8,-1.1,7,'stillnew')`);
+const nw3 = await ts.liveNow(env, O);
+ok(!nw3.offered.some(x => x.kind === "new_phone" && x.ids.length && sl.prepare("SELECT device_token FROM scan_log WHERE id=?").get(x.ids[0]).device_token === "latephone"),
+  "a phone that registered afterwards isn't listed as an unregistered phone");
+ok(nw3.offered.filter(x => x.kind === "new_phone").length === 1, "a phone that never registered is still listed");
+// Failed scans: a phone retrying the same failure in a burst counts once, with the attempts noted.
+sl.exec(`INSERT INTO scan_log (at,kind,outcome,refused,person_id,site,device_token) VALUES
+ ('2026-10-14T08:27:00.000Z','scan','phone_denied',1,NULL,NULL,'burst1'),('2026-10-14T08:27:30.000Z','scan','phone_denied',1,NULL,NULL,'burst1'),
+ ('2026-10-14T08:29:00.000Z','scan','phone_denied',1,NULL,NULL,'burst1'),('2026-10-14T10:17:00.000Z','scan','phone_denied',1,NULL,NULL,'burst1')`);
+const rb = await ts.adminLogs(env, O, { from: "2026-10-14", to: "2026-10-14" });
+const bp = rb.people.find(p => p.name === "Unregistered phone");
+ok(bp && bp.refused.length === 2 && bp.refused[0].attempts === 3 && bp.refused[0].lastTime && bp.refused[1].attempts === 1 && rb.summary.refused === 2,
+  "burst of 3 failures = 1 failed scan (3 attempts); a later one counts separately");
+ok(!("_t" in bp.refused[0]), "internal timing field not sent to the page");
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

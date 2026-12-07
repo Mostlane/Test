@@ -1240,6 +1240,17 @@ async function handleInner(request, env, ctx) {
 
       const now = new Date().toISOString().replace("T", " ").slice(0, 19);
 
+      // "They're new": the person tapped "I already have a record" but didn't have one.
+      // Keep their temporary record as a normal person — phone and visits stay as they are.
+      if (targetPersonId === "__new__") {
+        await env.SITELOG_DB.prepare("UPDATE people SET is_transfer_pending = 0 WHERE id = ?")
+          .bind(transfer.temp_person_id).run();
+        await env.SITELOG_DB.prepare(
+          "UPDATE device_transfers SET status = 'approved', target_person_id = ?, resolved_at = ? WHERE id = ?"
+        ).bind(transfer.temp_person_id, now, transferId).run();
+        return json({ ok: true, kept: true });
+      }
+
       await env.SITELOG_DB.prepare("UPDATE visits SET person_id = ? WHERE person_id = ?")
         .bind(targetPersonId, transfer.temp_person_id).run();
 

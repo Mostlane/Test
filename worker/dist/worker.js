@@ -10705,10 +10705,11 @@ async function adminLogs(env, origin, { from, to, personId, site }) {
   let refused = [];
   try {
     refused = (await db.prepare(`
-      SELECT l.at, l.outcome, l.reason, l.person_id, l.device_token, l.site, l.nearest_site, l.lat, l.lng, l.distance_m,
+      SELECT l.at, l.outcome, l.reason, COALESCE(l.person_id, dv.person_id) AS person_id, l.device_token, l.site, l.nearest_site, l.lat, l.lng, l.distance_m,
              p.first_name, p.last_name, p.company
-      FROM scan_log l LEFT JOIN people p ON p.id = l.person_id
-      WHERE l.refused = 1 AND COALESCE(l.kind,'') <> 'recheck' AND l.at >= ? AND l.at < ?${personId ? " AND l.person_id = ?" : ""}
+      FROM scan_log l LEFT JOIN devices dv ON dv.device_token = l.device_token
+        LEFT JOIN people p ON p.id = COALESCE(l.person_id, dv.person_id)
+      WHERE l.refused = 1 AND COALESCE(l.kind,'') <> 'recheck' AND l.at >= ? AND l.at < ?${personId ? " AND COALESCE(l.person_id, dv.person_id) = ?" : ""}
       ORDER BY l.at`).bind(...[addDays(from, -1), addDays(to, 2)].concat(personId ? [personId] : [])).all()).results || [];
   } catch (e) {
   }
@@ -10730,6 +10731,13 @@ async function adminLogs(env, origin, { from, to, personId, site }) {
       people.push(p);
     }
     p.refused = p.refused || [];
+    const last = p.refused[p.refused.length - 1];
+    if (last && last.day === day && last.outcome === r.outcome && last.site === where && +d - last._t <= REFUSED_BURST_MS) {
+      last.attempts++;
+      last._t = +d;
+      last.lastTime = london(d).hhmm;
+      continue;
+    }
     let mapUrl = null;
     if (canSign && r.person_id && num(r.lat) != null)
       mapUrl = await signedFileUrl(env, origin, MAP_PATH, [r.person_id, day, "scan:" + r.at, "x"].join("|"), MAP_TTL_VIEW);
@@ -10738,6 +10746,9 @@ async function adminLogs(env, origin, { from, to, personId, site }) {
       date: niceDate(day, { weekday: "short", day: "numeric", month: "short" }).replace(",", ""),
       time: london(d).hhmm,
       site: where,
+      outcome: r.outcome,
+      attempts: 1,
+      _t: +d,
       why: REFUSAL_TEXT[r.outcome] || r.reason || "The scan didn't go through",
       distance: r.distance_m != null ? Math.round(Number(r.distance_m)) : null,
       mapUrl,
@@ -10754,7 +10765,7 @@ async function adminLogs(env, origin, { from, to, personId, site }) {
       pid: p.pid,
       name: p.name,
       company: p.company,
-      refused: p.refused || [],
+      refused: (p.refused || []).map(({ _t, ...x }) => x),
       visits: p.visits.map((v) => ({
         day: v.day,
         date: v.date,
@@ -10837,9 +10848,11 @@ async function liveNow(env, origin) {
     });
   }
   const since = new Date(nowMs - 26 * 36e5).toISOString();
-  const scans = ((await db.prepare(`SELECT l.id, l.at, l.outcome, l.person_id, l.device_token, l.site, l.lat, l.lng, l.accuracy,
+  const scans = ((await db.prepare(`SELECT l.id, l.at, l.outcome, COALESCE(l.person_id, dv.person_id) AS person_id,
+      (l.person_id IS NULL AND dv.person_id IS NOT NULL) AS registered_after, l.device_token, l.site, l.lat, l.lng, l.accuracy,
       p.first_name, p.last_name, p.company
-    FROM scan_log l LEFT JOIN people p ON p.id = l.person_id
+    FROM scan_log l LEFT JOIN devices dv ON dv.device_token = l.device_token
+      LEFT JOIN people p ON p.id = COALESCE(l.person_id, dv.person_id)
     WHERE l.kind = 'scan' AND l.outcome IN ('confirm_check_in','confirm_sign_out','first_visit') AND l.dismissed_at IS NULL
       AND l.at >= ? ORDER BY l.at`).bind(since).all()).results || []).filter((r) => {
     const d = parseUtc(r.at);
@@ -10860,6 +10873,7 @@ async function liveNow(env, origin) {
     const d = parseUtc(r.at), t = +d, mine = visitsBy.get(r.person_id) || [];
     let kind = r.outcome === "first_visit" ? "new_phone" : r.outcome === "confirm_sign_out" ? "offered_out" : "offered";
     let visitId = null;
+    if (kind === "new_phone" && r.person_id) continue;
     if (kind === "offered" && mine.some((v) => v.tin >= t - 6e4)) continue;
     if (kind === "offered_out") {
       const ov = mine.find((v) => v.site === r.site && v.tout == null && v.tin <= t);
@@ -11363,7 +11377,7 @@ async function handle5(request, env, ctx, url, sess) {
   }
   return error("Not found", 404, env, request);
 }
-var CFG_KEY3, SENT_KEY, DAILY_FROM, DAILY_FORCE, WEEKLY_FROM, dow, mondayOf2, num, EARLY_OUT_MS, SCAN_EARLY, SCAN_LATE, PRE_CONFIRM_MS, POST_SIGNOUT_MS, MIN_SPAN_MS, minsOfDay, softReady, REFUSAL_TEXT, MAX_RANGE_DAYS, idList, esc3, MAP_PATH, MAP_TTL_EMAIL, MAP_TTL_VIEW, SCAN_LABEL;
+var CFG_KEY3, SENT_KEY, DAILY_FROM, DAILY_FORCE, WEEKLY_FROM, dow, mondayOf2, num, EARLY_OUT_MS, REFUSED_BURST_MS, SCAN_EARLY, SCAN_LATE, PRE_CONFIRM_MS, POST_SIGNOUT_MS, MIN_SPAN_MS, minsOfDay, softReady, REFUSAL_TEXT, MAX_RANGE_DAYS, idList, esc3, MAP_PATH, MAP_TTL_EMAIL, MAP_TTL_VIEW, SCAN_LABEL;
 var init_sitelogts = __esm({
   "src/routes/sitelogts.js"() {
     init_http();
@@ -11381,6 +11395,7 @@ var init_sitelogts = __esm({
     mondayOf2 = (key) => addDays(key, -((dow(key) + 6) % 7));
     num = (v) => v === null || v === void 0 || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
     EARLY_OUT_MS = 60 * 6e4;
+    REFUSED_BURST_MS = 10 * 6e4;
     SCAN_EARLY = 5 * 60;
     SCAN_LATE = 21 * 60;
     PRE_CONFIRM_MS = 20 * 6e4;
@@ -12464,6 +12479,13 @@ async function handleInner(request, env, ctx) {
       return json4({ ok: false, error: "Transfer not found or already resolved" }, 404);
     }
     const now2 = (/* @__PURE__ */ new Date()).toISOString().replace("T", " ").slice(0, 19);
+    if (targetPersonId === "__new__") {
+      await env.SITELOG_DB.prepare("UPDATE people SET is_transfer_pending = 0 WHERE id = ?").bind(transfer.temp_person_id).run();
+      await env.SITELOG_DB.prepare(
+        "UPDATE device_transfers SET status = 'approved', target_person_id = ?, resolved_at = ? WHERE id = ?"
+      ).bind(transfer.temp_person_id, now2, transferId).run();
+      return json4({ ok: true, kept: true });
+    }
     await env.SITELOG_DB.prepare("UPDATE visits SET person_id = ? WHERE person_id = ?").bind(targetPersonId, transfer.temp_person_id).run();
     await env.SITELOG_DB.prepare("DELETE FROM devices WHERE person_id = ?").bind(targetPersonId).run();
     await env.SITELOG_DB.prepare("INSERT OR REPLACE INTO devices (device_token, person_id) VALUES (?, ?)").bind(transfer.new_device_token, targetPersonId).run();
