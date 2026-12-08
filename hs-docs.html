@@ -664,7 +664,7 @@
         const closeBtn = (isHw && !closed) ? `<button class="btn small" style="background:#0a7d33;" onclick="closeOutPermit(${esc(JSON.stringify(String(x.id)))})">Close out</button> ` : "";
         return `
         <tr>
-          <td><b>${esc(x.ref || "—")}</b>${status}<br><span class="muted">${esc(x.site || "")}</span></td>
+          <td><b>${esc(x.ref || "—")}</b>${status}${x.who ? `<br><span style="color:#0f2438;font-weight:600;">👤 ${esc(x.who)}</span>` : ""}<br><span class="muted">${esc(x.site || "")}</span></td>
           <td class="muted">${esc(fmtDate(x.created_at))}<br>${esc(x.created_by || "")}</td>
           <td style="text-align:right; white-space:nowrap;">
             ${closeBtn}<button class="btn ghost small" onclick="openDoc(${esc(JSON.stringify(String(x.id)))})">Open</button>
