@@ -147,7 +147,12 @@
   // Everything (answers, notes, photos, mileage…) is saved on-device as you go,
   // so a crash / killed app / dead signal loses nothing: reopen the page and
   // the draft is restored. IndexedDB (not localStorage) so photos fit too.
-  const meUser = sessionStorage.getItem("mostlaneUser") || localStorage.getItem("mostlaneUser") || "me";
+  // Key the on-device draft by a PERSISTENT id first (localStorage survives an
+  // iOS webview kill; sessionStorage does NOT). Keying off sessionStorage meant
+  // that after the camera evicted the page the key changed and the draft wouldn't
+  // restore — the check "disappeared". localStorage username is the stable key.
+  const meUser = localStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser")
+    || sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || "me";
   const DRAFT_KEY = "draft:" + meUser;
   function idb() { return new Promise((res, rej) => { const r = indexedDB.open("mlVanCheck", 1); r.onupgradeneeded = () => r.result.createObjectStore("d"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
   async function draftPut(v) { try { const d = await idb(); await new Promise((res, rej) => { const tx = d.transaction("d", "readwrite"); tx.objectStore("d").put(v, DRAFT_KEY); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) {} }
@@ -370,7 +375,10 @@
       try {
         const data = await shrink(f);
         const entry = { data }; slotPhotos[id] = entry; renderSlots(); saveDraft();
-        uploadPhoto(data, id).then(key => { if (key && slotPhotos[id] === entry) { entry.key = key; saveDraft(); } });
+        // Once the server has it, DROP the big data URL from memory + the draft and
+        // show the server thumbnail instead — holding ~16 full-res data URLs at once
+        // is what gets the phone's browser killed mid-check ("it disappeared").
+        uploadPhoto(data, id).then(key => { if (key && slotPhotos[id] === entry) { entry.key = key; entry.data = null; renderSlots(); saveDraft(); } });
       }
       catch (err) { alert("Couldn't read that photo — try again."); }
     };
@@ -399,11 +407,14 @@
         if (done) return;
         try {
           let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
-          const scale = Math.min(1, 1600 / Math.max(w, h));
+          const scale = Math.min(1, 1280 / Math.max(w, h));
           w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
           const c = document.createElement("canvas"); c.width = w; c.height = h;
           c.getContext("2d").drawImage(img, 0, 0, w, h);
-          clearTimeout(t); done = true; cleanup(); resolve(c.toDataURL("image/jpeg", 0.75));
+          clearTimeout(t); done = true; cleanup();
+          const out = c.toDataURL("image/jpeg", 0.7);
+          try { c.width = c.height = 0; } catch (e) {}   // release the canvas backing store
+          resolve(out);
         } catch (e) { clearTimeout(t); fallback(); }
       };
       img.onerror = () => { clearTimeout(t); fallback(); };
@@ -421,7 +432,8 @@
       try {
         const data = await shrink(f);
         const entry = { data }; photos.push(entry); renderPhotos(); saveDraft();
-        uploadPhoto(data, "extra").then(key => { if (key) { entry.key = key; saveDraft(); } });
+        // Free the big data URL once uploaded (see slot note) — show the server thumb.
+        uploadPhoto(data, "extra").then(key => { if (key) { entry.key = key; entry.data = null; renderPhotos(); saveDraft(); } });
       }
       catch (e) { alert("Couldn't read that photo — try again."); }
     };
