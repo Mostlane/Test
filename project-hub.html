@@ -354,11 +354,16 @@
             ? (notSafe ? `<span class="pill" style="background:#fdecea;color:#b00020;">⚠️ Closed — NOT SAFE</span>` : `<span class="pill" style="background:#e6f6ec;color:#0a7d33;">✅ Closed</span>`)
             : `<span class="pill" style="background:#fff6e5;color:#8a5a00;">🟠 Open — needs close-out</span>`) : "";
         const when = it.date ? esc(it.date) : (it.created_at ? esc(fmtDate(it.created_at)) : "");
+        const who = it.who ? esc(it.who) : "";
+        // Name the row for WHO the form is for (inducted contractor / hot-works
+        // operative); CDM has no "who" so it keeps its reference as the title.
+        const title = who || esc(it.ref || t[1]);
+        const sub = [esc(t[1]), (who && it.ref) ? esc(it.ref) : "", when, it.created_by ? "by " + esc(it.created_by) : ""].filter(Boolean).join(" · ");
         const pdf = it.pdfUrl ? `<a class="btn small ghost" href="${esc(it.pdfUrl)}" target="_blank" rel="noopener">📄 PDF</a>` : "";
         const openLink = `<a class="btn small ghost" href="/hs-docs.html?open=${encodeURIComponent(it.id)}">Open</a>`;
         const closeLink = (isHw && !closed) ? `<a class="btn small" style="background:#0a7d33;color:#fff;" href="/hs-docs.html?open=${encodeURIComponent(it.id)}">Close out</a>` : "";
         return `<div class="todo">
-          <span class="lbl">${t[0]} ${esc(it.ref || t[1])} ${pill}<small>${esc(t[1])}${when ? " · " + when : ""}${it.created_by ? " · " + esc(it.created_by) : ""}</small></span>
+          <span class="lbl">${t[0]} ${title} ${pill}<small>${sub}</small></span>
           <span class="act" style="flex-wrap:wrap;gap:6px;">${pdf}${closeLink}${openLink}</span>
         </div>`;
       }).join("");

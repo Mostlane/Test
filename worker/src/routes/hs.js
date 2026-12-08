@@ -27,6 +27,24 @@ const PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC
 // of portal users on any project they can see — see getFormUsers / canSeeProjectById.
 const SITE_FORM_TYPES = new Set(["induction", "hotworks", "cdm"]);
 
+// A short "who is this form for" label for the list views: the contractor(s)
+// inducted, or the operative(s) on a hot-works permit (else who issued it). A
+// daily CDM check isn't "for" a person, so it has none (the date identifies it).
+function formWho(docType, d) {
+  d = d || {};
+  const names = (arr, key) => (Array.isArray(arr) ? arr : [])
+    .map(x => String((x && (x[key] || x.name || x.fullName)) || "").trim()).filter(Boolean);
+  let list = [];
+  if (docType === "induction") list = names(d.contractors, "fullName");
+  else if (docType === "hotworks") {
+    list = names(d.operatives, "name");
+    if (!list.length && (d.issuedByName || d.issuedBy)) list = [String(d.issuedByName || d.issuedBy).trim()];
+  }
+  const uniq = [...new Set(list.filter(Boolean))];
+  if (!uniq.length) return "";
+  return uniq.length <= 2 ? uniq.join(", ") : uniq.slice(0, 2).join(", ") + " +" + (uniq.length - 2);
+}
+
 // Self-migrating extra columns on hs_documents: file attachments (appended to
 // the PDF) and remote sign-off requests (sent to a portal user to view+sign).
 // Both are kept OUT of the form's `data` blob so a form re-save never wipes them.
@@ -321,7 +339,7 @@ export async function handle(request, env, ctx, url, sess) {
       let d = {}; try { d = r.data ? JSON.parse(r.data) : {}; } catch {}
       const pf = d.projectFile && d.projectFile.key ? d.projectFile : null;
       items.push({
-        id: r.id, doc_type: r.doc_type, ref: r.ref, status: r.status,
+        id: r.id, doc_type: r.doc_type, ref: r.ref, status: r.status, who: formWho(r.doc_type, d),
         created_by: r.created_by, created_at: r.created_at, updated_at: r.updated_at,
         date: d.date || d.startDate || "", expiresAt: d.expiresAt || "",
         finalAreaCheck: d.finalAreaCheck || (d.finalSafe ? "safe" : ""),
@@ -477,10 +495,15 @@ export async function handle(request, env, ctx, url, sess) {
   if (path === "/hs/docs" && method === "GET") {
     const type = url.searchParams.get("type");
     const stmt = type
-      ? db.prepare("SELECT id, doc_type, ref, site, status, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND doc_type=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId, type)
-      : db.prepare("SELECT id, doc_type, ref, site, status, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId);
+      ? db.prepare("SELECT id, doc_type, ref, site, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND doc_type=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId, type)
+      : db.prepare("SELECT id, doc_type, ref, site, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId);
     const { results } = await stmt.all();
-    return json({ ok: true, docs: results || [] }, {}, env, request);
+    const docs = (results || []).map(r => {
+      let d = {}; try { d = r.data ? JSON.parse(r.data) : {}; } catch {}
+      const { data, ...rest } = r;   // drop the heavy blob; expose a "who" label
+      return { ...rest, who: formWho(r.doc_type, d) };
+    });
+    return json({ ok: true, docs }, {}, env, request);
   }
 
   // (GET /hs/doc is handled above the gate so permitted site-form users reach it.)

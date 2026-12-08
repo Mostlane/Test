@@ -37804,6 +37804,19 @@ init_logo();
 init_once();
 var PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC", cpp: "CPP", cdm: "CDM" };
 var SITE_FORM_TYPES = /* @__PURE__ */ new Set(["induction", "hotworks", "cdm"]);
+function formWho(docType, d) {
+  d = d || {};
+  const names = (arr, key) => (Array.isArray(arr) ? arr : []).map((x) => String(x && (x[key] || x.name || x.fullName) || "").trim()).filter(Boolean);
+  let list = [];
+  if (docType === "induction") list = names(d.contractors, "fullName");
+  else if (docType === "hotworks") {
+    list = names(d.operatives, "name");
+    if (!list.length && (d.issuedByName || d.issuedBy)) list = [String(d.issuedByName || d.issuedBy).trim()];
+  }
+  const uniq = [...new Set(list.filter(Boolean))];
+  if (!uniq.length) return "";
+  return uniq.length <= 2 ? uniq.join(", ") : uniq.slice(0, 2).join(", ") + " +" + (uniq.length - 2);
+}
 async function ensureHsCols__raw(db) {
   for (const col of ["attachments TEXT", "sign_requests TEXT", "project_id TEXT"]) {
     try {
@@ -38125,6 +38138,7 @@ async function handle23(request, env, ctx, url, sess) {
         doc_type: r.doc_type,
         ref: r.ref,
         status: r.status,
+        who: formWho(r.doc_type, d),
         created_by: r.created_by,
         created_at: r.created_at,
         updated_at: r.updated_at,
@@ -38279,9 +38293,18 @@ async function handle23(request, env, ctx, url, sess) {
     return error("This needs H&S access.", 403, env, request);
   if (path === "/hs/docs" && method === "GET") {
     const type = url.searchParams.get("type");
-    const stmt = type ? db.prepare("SELECT id, doc_type, ref, site, status, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND doc_type=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId, type) : db.prepare("SELECT id, doc_type, ref, site, status, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId);
+    const stmt = type ? db.prepare("SELECT id, doc_type, ref, site, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? AND doc_type=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId, type) : db.prepare("SELECT id, doc_type, ref, site, status, data, created_by, created_at, updated_at FROM hs_documents WHERE tenant_id=? ORDER BY created_at DESC LIMIT 500").bind(db.tenantId);
     const { results } = await stmt.all();
-    return json({ ok: true, docs: results || [] }, {}, env, request);
+    const docs = (results || []).map((r) => {
+      let d = {};
+      try {
+        d = r.data ? JSON.parse(r.data) : {};
+      } catch {
+      }
+      const { data, ...rest } = r;
+      return { ...rest, who: formWho(r.doc_type, d) };
+    });
+    return json({ ok: true, docs }, {}, env, request);
   }
   if (path === "/hs/doc/attach" && method === "POST") {
     const form = await request.formData();
