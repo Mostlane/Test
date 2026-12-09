@@ -54,6 +54,22 @@
     .slot img { width:56px; height:56px; object-fit:cover; border-radius:8px; border:2px solid var(--ok); }
     .slot .cam { background:var(--brand); color:#fff; border:none; border-radius:9px; padding:9px 12px; font:600 13px inherit; font-family:inherit; cursor:pointer; }
     .slot .redo { background:#5b6b7b; }
+    /* In-page camera (getUserMedia) — keeps capture INSIDE the page so the native
+       camera app can't evict the installed PWA. z-index above the status-bar cap. */
+    #camOverlay { position:fixed; inset:0; z-index:2147483600; background:#000; display:none; flex-direction:column; }
+    #camOverlay.show { display:flex; }
+    .cam-stage { flex:1; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; min-height:0; }
+    #camVideo, #camStill { max-width:100%; max-height:100%; width:auto; height:auto; display:block; }
+    #camStill { display:none; }
+    #camOverlay.frozen #camVideo { display:none; }
+    #camOverlay.frozen #camStill { display:block; }
+    .cam-label { position:absolute; top:calc(env(safe-area-inset-top,0px) + 10px); left:0; right:0; text-align:center; color:#fff; font:600 15px inherit; font-family:inherit; text-shadow:0 1px 4px rgba(0,0,0,.7); padding:0 14px; pointer-events:none; }
+    .cam-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px 20px calc(env(safe-area-inset-bottom,0px) + 18px); background:#000; }
+    .cam-bar button { font:700 15px inherit; font-family:inherit; cursor:pointer; border-radius:12px; border:none; padding:13px 16px; }
+    .cam-x { background:#2a2f36; color:#fff; }
+    .cam-use { background:var(--ok); color:#fff; }
+    .cam-redo { background:#5b6b7b; color:#fff; }
+    .cam-shot { width:72px; height:72px; border-radius:50%; background:#fff; border:5px solid rgba(255,255,255,.45); box-shadow:0 0 0 3px #000 inset; padding:0; flex:none; }
   </style>
 </head>
 <body>
@@ -130,7 +146,22 @@
       </div>
       <p class="msg" id="msg"></p>
       <button class="btn" id="submitBtn" style="width:100%;">Submit van check</button>
-      <p style="text-align:center;color:#9aa7b4;font-size:11px;margin:10px 0 0;">van check build 4</p>
+      <p style="text-align:center;color:#9aa7b4;font-size:11px;margin:10px 0 0;">van check build 5 · in-page camera</p>
+    </div>
+  </div>
+
+  <!-- In-page camera overlay (getUserMedia). Live preview → tap the shutter → review → Use. -->
+  <div id="camOverlay" aria-hidden="true">
+    <div class="cam-stage">
+      <div class="cam-label" id="camLabel"></div>
+      <video id="camVideo" playsinline autoplay muted></video>
+      <canvas id="camStill"></canvas>
+    </div>
+    <div class="cam-bar">
+      <button type="button" class="cam-x" id="camCancel">✕ Cancel</button>
+      <button type="button" class="cam-shot" id="camShot" aria-label="Take photo"></button>
+      <button type="button" class="cam-redo" id="camRetake" style="display:none;">↻ Retake</button>
+      <button type="button" class="cam-use" id="camUse" style="display:none;">✓ Use photo</button>
     </div>
   </div>
 
@@ -373,7 +404,7 @@
   g("safeNo").onclick = () => { safe = false; renderSafe(); saveDraft(); };
 
   // ── Named photo slots (oil, tyres, cab…) — one camera shot each ──
-  function slotSrc(p) { return p.data ? p.data : API + "/asset-thumb?key=" + encodeURIComponent(p.key); }
+  function slotSrc(p) { return p.thumb ? p.thumb : (p.data ? p.data : API + "/asset-thumb?key=" + encodeURIComponent(p.key)); }
   function renderSlots() {
     g("slotList").innerHTML = (CFG.photoSlots || []).map(sl => {
       const p = slotPhotos[sl.id];
@@ -385,24 +416,18 @@
     }).join("");
   }
   g("slotList").addEventListener("click", e => {
-    const id = e.target.dataset.slot; if (!id) return;
-    // capture="environment" forces the CAMERA on phones — no gallery picker.
-    const input = document.createElement("input");
-    input.type = "file"; input.accept = "image/*";
-    input.setAttribute("capture", "environment");
-    input.onchange = async () => {
-      const f = input.files[0]; if (!f) return;
-      try {
-        const data = await shrink(f);
-        const entry = { data }; slotPhotos[id] = entry; renderSlots(); saveDraft(); vclog("slot", id + " len=" + (data ? data.length : 0));
-        // Once the server has it, DROP the big data URL from memory + the draft and
-        // show the server thumbnail instead — holding ~16 full-res data URLs at once
-        // is what gets the phone's browser killed mid-check ("it disappeared").
-        uploadPhoto(data, id).then(key => { if (key && slotPhotos[id] === entry) { entry.key = key; entry.data = null; renderSlots(); saveDraft(); } });
-      }
-      catch (err) { alert("Couldn't read that photo — try again."); }
-    };
-    input.click();
+    const btn = e.target.closest ? e.target.closest("button[data-slot]") : null;
+    const id = btn ? btn.dataset.slot : (e.target.dataset ? e.target.dataset.slot : "");
+    if (!id) return;
+    const sl = (CFG.photoSlots || []).find(s => s.id === id);
+    capturePhoto(sl ? sl.label : "Photo", imgs => {
+      const entry = { data: imgs.full, thumb: imgs.thumb }; slotPhotos[id] = entry;
+      renderSlots(); saveDraft(); vclog("slot", id + " len=" + (imgs.full ? imgs.full.length : 0));
+      // Once the server has it, DROP the big data URL from memory + the draft (the
+      // tiny on-device thumb stays for display) — holding ~16 full-res images at
+      // once is itself enough to get the phone's browser to kill the page.
+      uploadPhoto(imgs.full, id).then(key => { if (key && slotPhotos[id] === entry) { entry.key = key; entry.data = null; renderSlots(); saveDraft(); } });
+    });
   });
 
   // Shrink a chosen image to a JPEG data-URL. MUST always settle and MUST cope
@@ -418,7 +443,7 @@
         if (done) return;
         vclog("shrink-fallback", (file && (file.type || "")) + " " + (file && file.size || 0) + "b");
         try { const fr = new FileReader();
-          fr.onload = () => { if (done) return; done = true; cleanup(); resolve(fr.result); };
+          fr.onload = () => { if (done) return; done = true; cleanup(); resolve({ full: fr.result, thumb: fr.result }); };
           fr.onerror = () => { if (done) return; done = true; cleanup(); reject(new Error("image")); };
           fr.readAsDataURL(file);
         } catch (e) { if (!done) { done = true; cleanup(); reject(new Error("image")); } }
@@ -433,36 +458,114 @@
           const c = document.createElement("canvas"); c.width = w; c.height = h;
           c.getContext("2d").drawImage(img, 0, 0, w, h);
           clearTimeout(t); done = true; cleanup();
-          const out = c.toDataURL("image/jpeg", 0.7);
+          const full = c.toDataURL("image/jpeg", 0.7);
+          const thumb = thumbFrom(c, w, h);
           try { c.width = c.height = 0; } catch (e) {}   // release the canvas backing store
-          resolve(out);
+          resolve({ full, thumb });
         } catch (e) { clearTimeout(t); fallback(); }
       };
       img.onerror = () => { clearTimeout(t); fallback(); };
       img.src = url;
     });
   }
-  g("addPhoto").onclick = () => {
-    if (photos.length >= 6) { alert("6 extra photos max."); return; }
-    // capture="environment" forces the CAMERA on phones — no gallery picker.
+  // A small (~240px) display thumbnail from a source canvas. The ON-SCREEN <img>
+  // and the on-device draft use THIS, never the full-res photo — keeping ~16
+  // full-resolution bitmaps in the DOM is itself enough to make an iPhone evict
+  // the page. (On workers.dev the server's /asset-thumb can't resize, so the
+  // thumbnail has to be made here on the phone.)
+  function thumbFrom(src, w, h) {
+    try {
+      const tsc = Math.min(1, 240 / Math.max(w, h));
+      const tw = Math.max(1, Math.round(w * tsc)), th = Math.max(1, Math.round(h * tsc));
+      const tc = document.createElement("canvas"); tc.width = tw; tc.height = th;
+      tc.getContext("2d").drawImage(src, 0, 0, tw, th);
+      const out = tc.toDataURL("image/jpeg", 0.6);
+      try { tc.width = tc.height = 0; } catch (e) {}
+      return out;
+    } catch (e) { return null; }
+  }
+
+  // ── In-page camera (getUserMedia) ───────────────────────────────────────────
+  // THE fix for "it works for ~10 seconds then photos won't upload until I refresh".
+  // The native <input capture> opens the iOS camera APP, which EVICTS the installed
+  // PWA's page (field logs showed a full reload after every single shot, and often
+  // the page just goes dead until a manual refresh). An in-page camera keeps
+  // everything inside the page — no app switch, no eviction, no reload — so a driver
+  // can rattle through all ~16 shots without the page dying. Falls back to the
+  // native file input if the camera can't be opened (permission denied / no camera).
+  const camOv = g("camOverlay"), camVideo = g("camVideo"), camStill = g("camStill");
+  let camStream = null, camCb = null, camBusy = false;
+  function camStop() {
+    try { if (camStream) camStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    camStream = null; try { camVideo.srcObject = null; } catch (e) {}
+  }
+  function camClose() {
+    camStop(); camCb = null;
+    camOv.classList.remove("show", "frozen"); camOv.setAttribute("aria-hidden", "true");
+    try { document.body.style.overflow = ""; } catch (e) {}
+  }
+  function camLive() { camOv.classList.remove("frozen"); g("camShot").style.display = ""; g("camRetake").style.display = "none"; g("camUse").style.display = "none"; }
+  function camFrozen() { camOv.classList.add("frozen"); g("camShot").style.display = "none"; g("camRetake").style.display = ""; g("camUse").style.display = ""; }
+  async function openCamera(label, cb) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { vclog("cam-fallback", "no getUserMedia"); captureViaFileInput(cb); return; }
+    camCb = cb; g("camLabel").textContent = label || "";
+    camOv.classList.add("show"); camOv.setAttribute("aria-hidden", "false"); camLive();
+    try { document.body.style.overflow = "hidden"; } catch (e) {}
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      camVideo.srcObject = camStream; await camVideo.play().catch(() => {});
+      vclog("cam", "open " + (label || ""));
+    } catch (err) {
+      vclog("cam-error", (err && (err.name || err.message)) || "?");
+      camClose(); captureViaFileInput(cb);   // no permission / no camera → native path
+    }
+  }
+  g("camCancel").onclick = () => camClose();
+  g("camShot").onclick = () => {
+    if (!camStream) return;
+    const vw = camVideo.videoWidth || 1280, vh = camVideo.videoHeight || 960;
+    camStill.width = vw; camStill.height = vh;
+    try { camStill.getContext("2d").drawImage(camVideo, 0, 0, vw, vh); } catch (e) { return; }
+    camFrozen();
+  };
+  g("camRetake").onclick = () => camLive();
+  g("camUse").onclick = () => {
+    if (camBusy) return; camBusy = true;
+    let imgs = null;
+    try { const full = camStill.toDataURL("image/jpeg", 0.7); const thumb = thumbFrom(camStill, camStill.width, camStill.height); imgs = { full, thumb }; } catch (e) { imgs = null; }
+    const cb = camCb;
+    try { camStill.width = camStill.height = 0; } catch (e) {}
+    camClose(); camBusy = false;
+    if (cb && imgs && imgs.full) cb(imgs); else if (cb) alert("Couldn't capture that photo — try again.");
+  };
+  // If the app is backgrounded with the camera open, iOS pauses the stream — release
+  // it and close so we never hold the camera or show a frozen preview on return.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && camStream) camClose(); });
+
+  // Native camera via a file input — the automatic fallback when getUserMedia can't run.
+  function captureViaFileInput(cb) {
     const input = document.createElement("input");
     input.type = "file"; input.accept = "image/*";
     input.setAttribute("capture", "environment");
     input.onchange = async () => {
       const f = input.files[0]; if (!f) return;
-      try {
-        const data = await shrink(f);
-        const entry = { data }; photos.push(entry); renderPhotos(); saveDraft(); vclog("extra", "len=" + (data ? data.length : 0));
-        // Free the big data URL once uploaded (see slot note) — show the server thumb.
-        uploadPhoto(data, "extra").then(key => { if (key) { entry.key = key; entry.data = null; renderPhotos(); saveDraft(); } });
-      }
-      catch (e) { alert("Couldn't read that photo — try again."); }
+      try { const imgs = await shrink(f); cb(imgs); }
+      catch (err) { alert("Couldn't read that photo — try again."); }
     };
     input.click();
+  }
+  function capturePhoto(label, cb) { openCamera(label, cb); }
+  g("addPhoto").onclick = () => {
+    if (photos.length >= 6) { alert("6 extra photos max."); return; }
+    capturePhoto("Extra photo", imgs => {
+      const entry = { data: imgs.full, thumb: imgs.thumb }; photos.push(entry); renderPhotos(); saveDraft(); vclog("extra", "len=" + (imgs.full ? imgs.full.length : 0));
+      // Free the big data URL once uploaded (see slot note) — the tiny thumb stays for display.
+      uploadPhoto(imgs.full, "extra").then(key => { if (key) { entry.key = key; entry.data = null; renderPhotos(); saveDraft(); } });
+    });
   };
   function renderPhotos() {
     g("photoRow").innerHTML = photos.map((p, i) => `
-      <span class="ph"><img src="${p.data ? p.data : esc(API + "/asset-thumb?key=" + encodeURIComponent(p.key))}" alt="">
+      <span class="ph"><img src="${p.thumb ? p.thumb : (p.data ? p.data : esc(API + "/asset-thumb?key=" + encodeURIComponent(p.key)))}" alt="">
       <button class="rm" data-rm="${i}">✕</button></span>`).join("");
   }
   g("photoRow").addEventListener("click", e => { if (e.target.dataset.rm !== undefined) { photos.splice(Number(e.target.dataset.rm), 1); renderPhotos(); saveDraft(); } });
