@@ -130,6 +130,7 @@
       </div>
       <p class="msg" id="msg"></p>
       <button class="btn" id="submitBtn" style="width:100%;">Submit van check</button>
+      <p style="text-align:center;color:#9aa7b4;font-size:11px;margin:10px 0 0;">van check build 4</p>
     </div>
   </div>
 
@@ -154,6 +155,24 @@
   const meUser = localStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser")
     || sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || "me";
   const DRAFT_KEY = "draft:" + meUser;
+
+  // Temporary field diagnostics (→ POST /vancheck/clientlog): record JS errors, the
+  // page being hidden/unloaded (iOS can EVICT the page when the native camera
+  // opens) and reloads, plus each photo step, so a real on-phone failure is
+  // captured instead of guessed. keepalive so it still sends as the page unloads.
+  function vclog(ev, detail) {
+    try {
+      fetch(API + "/vancheck/clientlog", { method: "POST", keepalive: true,
+        headers: { "Authorization": "Bearer " + localStorage.getItem("mostlaneToken"), "Content-Type": "application/json" },
+        body: JSON.stringify({ ev, detail: String(detail == null ? "" : detail).slice(0, 200)
+          + " | ph:" + Object.keys(slotPhotos).length + "+" + photos.length
+          + " | " + (navigator.userAgent || "").slice(0, 68) }) }).catch(() => {});
+    } catch (e) {}
+  }
+  window.addEventListener("error", e => vclog("jserror", (e.message || "") + " @" + String(e.filename || "").split("/").pop() + ":" + (e.lineno || "")));
+  window.addEventListener("unhandledrejection", e => vclog("reject", (e.reason && (e.reason.message || e.reason)) || "?"));
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") vclog("hidden", "backgrounded"); });
+  window.addEventListener("pageshow", e => vclog("pageshow", "persisted=" + (e.persisted ? 1 : 0)));
   function idb() { return new Promise((res, rej) => { const r = indexedDB.open("mlVanCheck", 1); r.onupgradeneeded = () => r.result.createObjectStore("d"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
   async function draftPut(v) { try { const d = await idb(); await new Promise((res, rej) => { const tx = d.transaction("d", "readwrite"); tx.objectStore("d").put(v, DRAFT_KEY); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) {} }
   async function draftGet() { try { const d = await idb(); return await new Promise((res, rej) => { const tx = d.transaction("d", "readonly"); const q = tx.objectStore("d").get(DRAFT_KEY); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); }); } catch (e) { return null; } }
@@ -175,6 +194,7 @@
     catch (e) { document.querySelector(".wrap").innerHTML = "<p class='muted'>Couldn't load — check your connection and try again.</p>"; return; }
     if (!d.ok) { document.querySelector(".wrap").innerHTML = "<p class='muted'>" + esc(d.error || "Couldn't load this check.") + "</p>"; return; }
     CFG = d;
+    vclog("load", "week=" + (d.week || "") + (CUSTOM_ID ? " custom" : "") + (d.myCheck ? " hasMyCheck" : ""));
     // Make every checklist/equipment item carry a stable id, so the driver can
     // always answer them however the office adds or removes items. (The worker
     // assigns ids on save too — this is belt-and-braces for any legacy/edge data.)
@@ -374,7 +394,7 @@
       const f = input.files[0]; if (!f) return;
       try {
         const data = await shrink(f);
-        const entry = { data }; slotPhotos[id] = entry; renderSlots(); saveDraft();
+        const entry = { data }; slotPhotos[id] = entry; renderSlots(); saveDraft(); vclog("slot", id + " len=" + (data ? data.length : 0));
         // Once the server has it, DROP the big data URL from memory + the draft and
         // show the server thumbnail instead — holding ~16 full-res data URLs at once
         // is what gets the phone's browser killed mid-check ("it disappeared").
@@ -396,6 +416,7 @@
       const cleanup = () => { try { URL.revokeObjectURL(url); } catch (e) {} };
       const fallback = () => {
         if (done) return;
+        vclog("shrink-fallback", (file && (file.type || "")) + " " + (file && file.size || 0) + "b");
         try { const fr = new FileReader();
           fr.onload = () => { if (done) return; done = true; cleanup(); resolve(fr.result); };
           fr.onerror = () => { if (done) return; done = true; cleanup(); reject(new Error("image")); };
@@ -431,7 +452,7 @@
       const f = input.files[0]; if (!f) return;
       try {
         const data = await shrink(f);
-        const entry = { data }; photos.push(entry); renderPhotos(); saveDraft();
+        const entry = { data }; photos.push(entry); renderPhotos(); saveDraft(); vclog("extra", "len=" + (data ? data.length : 0));
         // Free the big data URL once uploaded (see slot note) — show the server thumb.
         uploadPhoto(data, "extra").then(key => { if (key) { entry.key = key; entry.data = null; renderPhotos(); saveDraft(); } });
       }
@@ -501,6 +522,7 @@
       || (CFG.equipment || []).some(it => answers[it.id] && toneOf(it, "equip", answers[it.id]) === "issue");
     if (hasDefects && safe === true && !confirm("You've reported defects but marked it SAFE to drive. Continue?")) return;
     g("submitBtn").disabled = true;
+    vclog("submit", "veh=" + g("f_vehicle").value);
     // Land any photos still held as data URLs first, so the submit below is a few
     // KB of keys — not a multi-MB wall the phone aborts on weak signal.
     msg.textContent = "Finishing photo upload…";
@@ -517,6 +539,7 @@
           safeToDrive: safe, note: g("f_note").value.trim(),
         }) }).then(r => r.json());
       if (!r.ok) throw new Error(r.error || "send failed");
+      vclog("submit-ok", "");
       msg.className = "msg ok"; msg.textContent = "Van check submitted ✓";
       await draftDel();
       const d = await authFetch("/vancheck/config").then(r => r.json());
@@ -529,6 +552,7 @@
         await draftDel();
         try { const d = await authFetch("/vancheck/config").then(r => r.json()); if (d.ok) { CFG = d; g("dueBox").className = "due ok"; g("dueBox").textContent = "✅ This week's check is done."; showDone(); } } catch (e2) {}
       } else {
+        vclog("submit-fail", e.message || "?");
         msg.className = "msg err"; msg.textContent = "Couldn't send — " + e.message;
       }
     }

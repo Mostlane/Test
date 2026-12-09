@@ -19,6 +19,7 @@ import { permissionsFor } from "../lib/auth.js";
 import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
 import { getRules, saveRules, isSuppressed } from "../lib/suppress.js";
 import { sendToUser } from "./push.js";
+import { recordEvent } from "./health.js";
 import { onceMigration } from "../lib/once.js";
 
 const SETTINGS_KEY = "vancheck:settings";
@@ -367,6 +368,21 @@ export async function handle(request, env, ctx, url, sess) {
     const p = await permissionsFor(env, tenantId, me);
     return p.FullAccess === "Yes" || p.Vehicles === "Yes";
   };
+
+  // ── Client-side diagnostics (temporary): the van-check form beacons JS errors,
+  // the page being hidden/unloaded (iOS camera eviction) and photo steps here, so
+  // a field failure is RECORDED instead of inferred. Logged to health_events
+  // kind='vcclient'. Best-effort; never fails the caller.
+  if (path === "/vancheck/clientlog" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    ctx?.waitUntil?.(recordEvent(env, tenantId, {
+      kind: "vcclient",
+      endpoint: ("vc:" + String(b.ev || "")).slice(0, 200),
+      message: (me + " · " + String(b.detail || "")).slice(0, 500),
+      status: 0, ms: 0,
+    }).catch(() => {}));
+    return json({ ok: true }, {}, env, request);
+  }
 
   // ── Settings ────────────────────────────────────────────────────────────────
   if (path === "/vancheck/settings" && method === "GET") {
