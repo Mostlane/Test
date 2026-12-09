@@ -38792,6 +38792,405 @@ init_http();
 init_auth();
 init_tenantdb();
 init_push();
+
+// src/routes/health.js
+init_http();
+init_tenantdb();
+init_push();
+function json2(data, status, env, request) {
+  return new Response(JSON.stringify(data), {
+    status: status || 200,
+    headers: { "Content-Type": "application/json", ...corsHeaders(env, request) }
+  });
+}
+var SLOW_MS = 2500;
+var PROBE_SLOW_MS = 1500;
+var RETAIN_DAYS = 30;
+var TABLE_READY = false;
+async function ensureTable3(env) {
+  if (TABLE_READY) return;
+  try {
+    await env.DB.prepare(
+      `CREATE TABLE IF NOT EXISTS health_events (
+         id INTEGER PRIMARY KEY AUTOINCREMENT,
+         tenant_id INTEGER,
+         kind TEXT,            -- 'error' | 'slow' | 'probe'
+         endpoint TEXT,
+         message TEXT,
+         status INTEGER,
+         ms INTEGER,
+         at TEXT
+       )`
+    ).run();
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_health_at ON health_events (tenant_id, at)").run();
+    TABLE_READY = true;
+  } catch (e) {
+    console.error("health ensureTable:", e && e.message);
+  }
+}
+async function recordEvent(env, tenantId, { kind, endpoint, message, status, ms }) {
+  try {
+    await ensureTable3(env);
+    const res = await env.DB.prepare(
+      "INSERT INTO health_events (tenant_id, kind, endpoint, message, status, ms, at) VALUES (?,?,?,?,?,?,?)"
+    ).bind(
+      tenantId || 1,
+      kind || "error",
+      String(endpoint || "").slice(0, 200),
+      String(message || "").slice(0, 500),
+      status || 0,
+      ms || 0,
+      (/* @__PURE__ */ new Date()).toISOString()
+    ).run();
+    const rowId = res.meta ? res.meta.last_row_id : 0;
+    if (rowId && rowId % 200 === 0) {
+      const cutoff = new Date(Date.now() - RETAIN_DAYS * 864e5).toISOString();
+      await env.DB.prepare("DELETE FROM health_events WHERE at < ?").bind(cutoff).run();
+    }
+  } catch (e) {
+  }
+}
+function probeList(env) {
+  const probes = [
+    ["d1", "Main database (D1)", async () => {
+      const r = await env.DB.prepare("SELECT 1 AS ok").first();
+      if (!r || r.ok !== 1) throw new Error("SELECT 1 returned nothing");
+      return "reachable";
+    }],
+    ["d1_core", "Core tables readable", async () => {
+      const out = [];
+      for (const t of ["users", "sla_jobs", "sites", "vehicles", "app_config"]) {
+        await env.DB.prepare(`SELECT 1 FROM ${t} WHERE tenant_id = 1 LIMIT 1`).first();
+        out.push(t);
+      }
+      return "readable: " + out.join(", ");
+    }],
+    ["r2_jobfiles", "Job files bucket (R2)", async () => {
+      if (!env.JOB_FILES) return "not bound (skipped)";
+      await env.JOB_FILES.list({ limit: 1 });
+      return "reachable";
+    }],
+    ["r2_assets", "Asset images bucket (R2)", async () => {
+      if (!env.ASSET_BUCKET) return "not bound (skipped)";
+      await env.ASSET_BUCKET.list({ limit: 1 });
+      return "reachable";
+    }]
+  ];
+  if (env.PO_DB) probes.push(["po_db", "Purchase-order database", async () => {
+    await env.PO_DB.prepare("SELECT 1 AS ok").first();
+    return "reachable";
+  }]);
+  if (env.SITELOG_DB) probes.push(["sitelog_db", "SiteLog database", async () => {
+    await env.SITELOG_DB.prepare("SELECT 1 AS ok").first();
+    return "reachable";
+  }]);
+  return probes;
+}
+async function runHealthChecks(env, tenantId) {
+  const tid = tenantId || 1;
+  await ensureTable3(env);
+  const checks = [];
+  for (const [name, desc, fn] of probeList(env)) {
+    const t0 = Date.now();
+    let detail, err = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        detail = await fn();
+        err = null;
+        break;
+      } catch (e) {
+        err = e;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+    const ms = Date.now() - t0;
+    if (err) checks.push({ name, desc, ok: false, ms, slow: false, detail: String(err && err.message || err).slice(0, 300) });
+    else checks.push({ name, desc, ok: true, ms, slow: ms > PROBE_SLOW_MS, detail: String(detail || "") });
+  }
+  const failed = checks.filter((c) => !c.ok);
+  const snapshot2 = {
+    at: (/* @__PURE__ */ new Date()).toISOString(),
+    ok: failed.length === 0,
+    checks,
+    failed: failed.length,
+    slowest: checks.slice().sort((a, b) => b.ms - a.ms)[0] || null
+  };
+  try {
+    await env.DB.prepare(
+      "INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    ).bind(tid, "health:lastrun:" + tid, JSON.stringify(snapshot2)).run();
+  } catch (e) {
+    console.error("health snapshot save:", e && e.message);
+  }
+  for (const c of failed) {
+    await recordEvent(env, tid, { kind: "probe", endpoint: c.name, message: c.desc + ": " + c.detail, status: 0, ms: c.ms });
+  }
+  await maybeAlert(env, tid, snapshot2);
+  return snapshot2;
+}
+var INTEGRITY_CHECKS = [
+  // ── Fleet ──────────────────────────────────────────────────────────────────
+  {
+    id: "assign_user",
+    area: "Fleet",
+    label: "Van assignments point at a real user",
+    sql: "SELECT COUNT(*) n FROM vehicle_assignments va WHERE va.tenant_id=? AND va.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=va.tenant_id AND lower(u.username)=lower(va.username))"
+  },
+  {
+    id: "assign_veh",
+    area: "Fleet",
+    label: "Open van assignments point at a real vehicle",
+    sql: "SELECT COUNT(*) n FROM vehicle_assignments va WHERE va.tenant_id=? AND va.end_date IS NULL AND va.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=va.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(va.reg,' ','')))"
+  },
+  {
+    id: "maint_veh",
+    area: "Fleet",
+    label: "Maintenance records point at a real vehicle",
+    sql: "SELECT COUNT(*) n FROM vehicle_maintenance m WHERE m.tenant_id=? AND m.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=m.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(m.reg,' ','')))"
+  },
+  {
+    id: "odo_veh",
+    area: "Fleet",
+    label: "Odometer readings point at a real vehicle",
+    sql: "SELECT COUNT(*) n FROM odometer_readings o WHERE o.tenant_id=? AND o.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=o.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(o.reg,' ','')))"
+  },
+  {
+    id: "fuel_veh",
+    area: "Fleet",
+    label: "Reg-tagged fuel entries point at a real vehicle",
+    sql: "SELECT COUNT(*) n FROM fuel_entries f WHERE f.tenant_id=? AND f.reg IS NOT NULL AND f.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=f.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(f.reg,' ','')))"
+  },
+  {
+    id: "user_veh",
+    area: "Fleet",
+    label: "Each user's assigned van is a real vehicle",
+    sql: "SELECT COUNT(*) n FROM users u WHERE u.tenant_id=? AND u.vehicle_assigned IS NOT NULL AND u.vehicle_assigned<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=u.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(u.vehicle_assigned,' ','')))"
+  },
+  // ── SLA / jobs ───────────────────────────────────────────────────────────────
+  {
+    id: "seg_job",
+    area: "SLA",
+    label: "Time segments point at a real job",
+    sql: "SELECT COUNT(*) n FROM job_time_segments s WHERE s.tenant_id=? AND s.job_id<>'' AND NOT EXISTS(SELECT 1 FROM sla_jobs j WHERE j.tenant_id=s.tenant_id AND j.id=s.job_id)"
+  },
+  {
+    id: "seg_user",
+    area: "SLA",
+    label: "Time segments point at a real user",
+    sql: "SELECT COUNT(*) n FROM job_time_segments s WHERE s.tenant_id=? AND s.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=s.tenant_id AND lower(u.username)=lower(s.username))"
+  },
+  {
+    id: "job_status",
+    area: "SLA",
+    label: "Every job has a status",
+    sql: "SELECT COUNT(*) n FROM sla_jobs WHERE tenant_id=? AND (status IS NULL OR status='')"
+  },
+  {
+    id: "job_site",
+    area: "SLA",
+    label: "Jobs with a store number match a real site",
+    sql: "SELECT COUNT(*) n FROM sla_jobs j WHERE j.tenant_id=? AND j.site_code GLOB '[0-9]*' AND NOT j.site_code GLOB '*[^0-9]*' AND NOT EXISTS(SELECT 1 FROM sites s WHERE s.tenant_id=j.tenant_id AND CAST(s.site_number AS INTEGER)=CAST(j.site_code AS INTEGER))"
+  },
+  {
+    id: "seg_open",
+    area: "SLA",
+    label: "No time segment left open for days (runaway clock)",
+    sql: "SELECT COUNT(*) n FROM job_time_segments WHERE tenant_id=? AND ended_at IS NULL AND started_at < datetime('now','-2 day')"
+  },
+  // ── People ───────────────────────────────────────────────────────────────────
+  {
+    id: "push_user",
+    area: "People",
+    label: "Push subscriptions point at a real user",
+    sql: "SELECT COUNT(*) n FROM push_subscriptions p WHERE p.tenant_id=? AND p.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=p.tenant_id AND lower(u.username)=lower(p.username))"
+  },
+  {
+    id: "device_user",
+    area: "People",
+    label: "Registered devices point at a real user",
+    sql: "SELECT COUNT(*) n FROM devices d WHERE d.tenant_id=? AND d.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=d.tenant_id AND lower(u.username)=lower(d.username))"
+  },
+  {
+    id: "ts_user",
+    area: "People",
+    label: "Engineer timesheets point at a real user",
+    sql: "SELECT COUNT(*) n FROM eng_timesheets t WHERE t.tenant_id=? AND t.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=t.tenant_id AND lower(u.username)=lower(t.username))"
+  },
+  {
+    id: "active_login",
+    area: "People",
+    label: "Active users can actually log in (have a password)",
+    sql: "SELECT COUNT(*) n FROM users WHERE tenant_id=? AND (status IS NULL OR status='' OR status='Active') AND (password_hash IS NULL OR password_hash='')"
+  },
+  // ── Holidays ─────────────────────────────────────────────────────────────────
+  {
+    id: "hol_user",
+    area: "Holidays",
+    label: "Current/future holiday bookings point at a real user",
+    // Only CURRENT/FUTURE bookings — a past booking for a departed employee is
+    // just history (kept on purpose), not a broken link, so it shouldn't flag.
+    sql: "SELECT COUNT(*) n FROM holidays h WHERE h.tenant_id=? AND h.username<>'' AND h.end_date >= date('now') AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=h.tenant_id AND lower(u.username)=lower(h.username))"
+  },
+  {
+    id: "hol_range",
+    area: "Holidays",
+    label: "No holiday ends before it starts",
+    sql: "SELECT COUNT(*) n FROM holidays WHERE tenant_id=? AND end_date < start_date"
+  },
+  // ── Compliance ───────────────────────────────────────────────────────────────
+  {
+    id: "comp_site",
+    area: "Compliance",
+    label: "Linked compliance stores resolve to a real site",
+    sql: "SELECT COUNT(*) n FROM compliance_stores c WHERE c.tenant_id=? AND c.site_number IS NOT NULL AND c.site_number<>'' AND NOT EXISTS(SELECT 1 FROM sites s WHERE s.tenant_id=c.tenant_id AND s.site_number=c.site_number)"
+  },
+  {
+    id: "comp_coop_link",
+    area: "Compliance",
+    label: "Every Co-op store is linked to its portal site",
+    sql: "SELECT COUNT(*) n FROM compliance_stores WHERE tenant_id=? AND scheme='coop' AND (site_number IS NULL OR site_number='')"
+  }
+];
+async function runIntegrityChecks(env, tenantId) {
+  const tid = tenantId || 1;
+  const checks = [];
+  for (const c of INTEGRITY_CHECKS) {
+    try {
+      const row = await env.DB.prepare(c.sql).bind(tid).first();
+      const n = row && row.n || 0;
+      checks.push({ id: c.id, area: c.area, label: c.label, n, ok: n === 0 });
+    } catch (e) {
+      checks.push({ id: c.id, area: c.area, label: c.label, n: 0, ok: null, error: String(e && e.message || e).slice(0, 140) });
+    }
+  }
+  const failed = checks.filter((c) => c.ok === false);
+  const na = checks.filter((c) => c.ok === null);
+  const snapshot2 = { at: (/* @__PURE__ */ new Date()).toISOString(), total: checks.length, passed: checks.filter((c) => c.ok === true).length, failed: failed.length, na: na.length, checks };
+  try {
+    await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, "health:integrity:" + tid, JSON.stringify(snapshot2)).run();
+  } catch (e) {
+    console.error("integrity snapshot save:", e && e.message);
+  }
+  return snapshot2;
+}
+async function maybeAlert(env, tid, snapshot2) {
+  try {
+    const since = new Date(Date.now() - 15 * 6e4).toISOString();
+    const spike = await env.DB.prepare(
+      "SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?"
+    ).bind(tid, since).first();
+    const errCount = spike && spike.n || 0;
+    const ERR_SPIKE = 8;
+    const problems = [];
+    if (!snapshot2.ok) problems.push(...snapshot2.checks.filter((c) => !c.ok).map((c) => c.name));
+    if (errCount >= ERR_SPIKE) problems.push("errspike");
+    if (!problems.length) return;
+    const sig = problems.sort().join(",");
+    const key = "health:alerted:" + tid;
+    let last = null;
+    try {
+      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, key).first();
+      last = row && JSON.parse(row.value);
+    } catch {
+    }
+    if (last && last.sig === sig && Date.now() - (last.at || 0) < 36e5) return;
+    await env.DB.prepare(
+      "INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+    ).bind(tid, key, JSON.stringify({ sig, at: Date.now() })).run();
+    const bits = [];
+    if (!snapshot2.ok) bits.push(snapshot2.checks.filter((c) => !c.ok).map((c) => c.desc).join(", ") + " failing");
+    if (errCount >= ERR_SPIKE) bits.push(errCount + " server errors in 15 min");
+    const owner = env.OWNER_USERNAME || "Jamie Line";
+    await sendToUser(env, tid, owner, {
+      title: "\u26A0\uFE0F Portal health",
+      body: bits.join(" \xB7 ") || "A health check failed.",
+      url: "/health.html",
+      tag: "health-alert"
+    });
+  } catch (e) {
+    console.error("health alert:", e && e.message);
+  }
+}
+async function handle24(request, env, ctx, url, sess) {
+  if (url.pathname === "/health/notify" && request.method.toUpperCase() === "POST") {
+    const secret = (env.JOBS_INBOUND_TOKEN || "").trim().replace(/^Bearer\s+/i, "").trim();
+    if (!secret) return json2({ ok: false, error: "not configured" }, 503, env, request);
+    const tok = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+    let diff = tok.length === secret.length ? 0 : 1;
+    for (let i = 0; i < Math.min(tok.length, secret.length); i++) diff |= tok.charCodeAt(i) ^ secret.charCodeAt(i);
+    if (diff !== 0) return json2({ ok: false, error: "bad token" }, 401, env, request);
+    const b = await request.json().catch(() => ({}));
+    const owner = env.OWNER_USERNAME || "Jamie Line";
+    await sendToUser(env, 1, owner, {
+      title: String(b.title || "Portal").slice(0, 80),
+      body: String(b.body || "").slice(0, 200),
+      url: String(b.url || "/health.html").slice(0, 200),
+      tag: "autofix"
+    });
+    return json2({ ok: true }, 200, env, request);
+  }
+  if (!sess) return json2({ error: "Not authenticated" }, 401, env, request);
+  const db = tenantDB(env, sess.tenantId);
+  const permRows = await db.prepare(
+    "SELECT permission FROM user_permissions WHERE tenant_id = ? AND username = ? AND value = 1"
+  ).bind(db.tenantId, sess.user.username).all();
+  const perms = new Set((permRows.results || []).map((r) => r.permission));
+  if (!perms.has("FullAccess")) return json2({ error: "Full access only" }, 403, env, request);
+  const tid = sess.tenantId;
+  await ensureTable3(env);
+  const method = request.method.toUpperCase();
+  if (url.pathname === "/health/run" && method === "POST") {
+    const [snap, integrity] = await Promise.all([runHealthChecks(env, tid), runIntegrityChecks(env, tid)]);
+    return json2({ ok: true, snapshot: snap, integrity }, 200, env, request);
+  }
+  if (url.pathname === "/health/events" && method === "GET") {
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+    const { results } = await env.DB.prepare(
+      "SELECT id, kind, endpoint, message, status, ms, at FROM health_events WHERE tenant_id=? ORDER BY id DESC LIMIT ?"
+    ).bind(tid, limit).all();
+    return json2({ ok: true, events: results || [] }, 200, env, request);
+  }
+  if (url.pathname === "/health/status" && method === "GET") {
+    const now2 = Date.now();
+    const iso24 = new Date(now2 - 24 * 36e5).toISOString();
+    const iso7 = new Date(now2 - 7 * 864e5).toISOString();
+    let lastRun = null, integrity = null;
+    try {
+      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "health:lastrun:" + tid).first();
+      if (row) lastRun = JSON.parse(row.value);
+    } catch {
+    }
+    try {
+      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "health:integrity:" + tid).first();
+      if (row) integrity = JSON.parse(row.value);
+    } catch {
+    }
+    const first = (sql, ...b) => env.DB.prepare(sql).bind(...b).first();
+    const all = (sql, ...b) => env.DB.prepare(sql).bind(...b).all().then((r) => r.results || []);
+    const [err24, err7, slow24, topErr, topSlow, recent] = await Promise.all([
+      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?", tid, iso24),
+      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?", tid, iso7),
+      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='slow' AND at>=?", tid, iso24),
+      all("SELECT endpoint, COUNT(*) n, MAX(at) last FROM health_events WHERE tenant_id=? AND kind='error' AND at>=? GROUP BY endpoint ORDER BY n DESC LIMIT 8", tid, iso7),
+      all("SELECT endpoint, COUNT(*) n, MAX(ms) worst, ROUND(AVG(ms)) avg FROM health_events WHERE tenant_id=? AND kind='slow' AND at>=? GROUP BY endpoint ORDER BY worst DESC LIMIT 8", tid, iso7),
+      all("SELECT id, kind, endpoint, message, status, ms, at FROM health_events WHERE tenant_id=? ORDER BY id DESC LIMIT 40", tid)
+    ]);
+    return json2({
+      ok: true,
+      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+      lastRun,
+      integrity,
+      slowMs: SLOW_MS,
+      totals: { errors24h: err24 && err24.n || 0, errors7d: err7 && err7.n || 0, slow24h: slow24 && slow24.n || 0 },
+      topErrors: topErr,
+      topSlow,
+      recent
+    }, 200, env, request);
+  }
+  return json2({ error: "Not found" }, 404, env, request);
+}
+
+// src/routes/vancheck.js
 init_once();
 var SETTINGS_KEY2 = "vancheck:settings";
 var OPTOUT_KEY = "vancheck:optout";
@@ -39120,7 +39519,7 @@ function shapeCheck(r) {
     override: items.override ? { status: items.status || "skipped", label: items.label || "", tone: items.tone || "excused", colour: items.colour || "", by: items.by || items.skippedBy || "", at: items.at || items.skippedAt || "" } : null
   };
 }
-async function handle24(request, env, ctx, url, sess) {
+async function handle25(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tenantId = sess.tenantId;
   const db = tenantDB(env, tenantId);
@@ -39135,6 +39534,18 @@ async function handle24(request, env, ctx, url, sess) {
     const p = await permissionsFor(env, tenantId, me);
     return p.FullAccess === "Yes" || p.Vehicles === "Yes";
   };
+  if (path === "/vancheck/clientlog" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    ctx?.waitUntil?.(recordEvent(env, tenantId, {
+      kind: "vcclient",
+      endpoint: ("vc:" + String(b.ev || "")).slice(0, 200),
+      message: (me + " \xB7 " + String(b.detail || "")).slice(0, 500),
+      status: 0,
+      ms: 0
+    }).catch(() => {
+    }));
+    return json({ ok: true }, {}, env, request);
+  }
   if (path === "/vancheck/settings" && method === "GET") {
     return json({ ok: true, settings: await getSettings(db) }, {}, env, request);
   }
@@ -39851,22 +40262,22 @@ async function sendWeeklyReminders(env, now2 = /* @__PURE__ */ new Date()) {
 // src/routes/stats.js
 init_http();
 init_tenantdb();
-function json2(data, status, env, request) {
+function json3(data, status, env, request) {
   return new Response(JSON.stringify(data), {
     status: status || 200,
     headers: { "Content-Type": "application/json", ...corsHeaders(env, request) }
   });
 }
-async function handle25(request, env, ctx, url, sess) {
-  if (url.pathname !== "/stats") return json2({ error: "Not found" }, 404, env, request);
-  if (!sess) return json2({ error: "Not authenticated" }, 401, env, request);
+async function handle26(request, env, ctx, url, sess) {
+  if (url.pathname !== "/stats") return json3({ error: "Not found" }, 404, env, request);
+  if (!sess) return json3({ error: "Not authenticated" }, 401, env, request);
   const tenantId = sess.tenantId;
   const db = tenantDB(env, tenantId);
   const permRows = await db.prepare(
     "SELECT permission FROM user_permissions WHERE tenant_id = ? AND username = ? AND value = 1"
   ).bind(db.tenantId, sess.user.username).all();
   const perms = new Set((permRows.results || []).map((r) => r.permission));
-  if (!perms.has("FullAccess")) return json2({ error: "Full access only" }, 403, env, request);
+  if (!perms.has("FullAccess")) return json3({ error: "Full access only" }, 403, env, request);
   const now2 = Date.now();
   const isoMonthStart = new Date((/* @__PURE__ */ new Date()).getFullYear(), (/* @__PURE__ */ new Date()).getMonth(), 1).toISOString();
   const iso7 = new Date(now2 - 7 * 864e5).toISOString();
@@ -39941,7 +40352,7 @@ async function handle25(request, env, ctx, url, sess) {
   }
   const totalBytes = jobFiles.bytes + assetBucket.bytes;
   const totalFiles = jobFiles.files + assetBucket.files;
-  return json2({
+  return json3({
     generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
     storage: {
       totalBytes,
@@ -40112,7 +40523,7 @@ async function signGroups(env, origin, groups) {
   }
   return groups;
 }
-async function handle26(request, env, ctx, url, sess) {
+async function handle27(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   const method = request.method.toUpperCase();
   const tenantId = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -40258,7 +40669,7 @@ async function ensureTable__raw3(db) {
   } catch {
   }
 }
-var ensureTable3 = onceMigration(ensureTable__raw3);
+var ensureTable4 = onceMigration(ensureTable__raw3);
 async function ensureSubTable__raw(db) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS staff_subcontractors (
     tenant_id INTEGER, name_key TEXT, name TEXT, trade TEXT, contact TEXT, phone TEXT, email TEXT,
@@ -40530,7 +40941,7 @@ async function computeDriverChecks(db) {
     };
   }).sort((a, b) => a.status === b.status ? a.name.localeCompare(b.name) : a.status === "due" ? -1 : 1);
 }
-async function handle27(request, env, ctx, url, sess) {
+async function handle28(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const q = url.searchParams;
@@ -40552,7 +40963,7 @@ async function handle27(request, env, ctx, url, sess) {
   const perms = await permissionsFor(env, sess.tenantId, sess.user.username);
   const isAdmin = perms.FullAccess === "Yes" || perms.StaffRecords === "Yes";
   const db = tenantDB(env, sess.tenantId);
-  await ensureTable3(db);
+  await ensureTable4(db);
   const me = sess.user.username;
   if (path === "/hr/records" && method === "GET") {
     let user = q.get("user") || me;
@@ -40960,7 +41371,7 @@ async function sweepStaffRecordReminders(env) {
   } catch {
   }
   try {
-    await ensureTable3(db);
+    await ensureTable4(db);
   } catch {
     return;
   }
@@ -41103,7 +41514,7 @@ async function sitelogSections(env, who) {
   }
   return out;
 }
-async function handle28(request, env, ctx, url, sess) {
+async function handle29(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tenantId = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const perms = await permissionsFor(env, tenantId, sess.user.username);
@@ -41217,7 +41628,7 @@ var UNALLOC_MIN = 15;
 var CLAIM_GAP_MIN = 30;
 var MAX_SEG_HOURS = 14;
 var MAX_SEG_MS2 = MAX_SEG_HOURS * 36e5;
-async function handle29(request, env, ctx, url, sess) {
+async function handle30(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -43517,7 +43928,7 @@ function galleryPhotoUrl(env, origin, key) {
   if (String(key).startsWith("vancheck/")) return origin + "/asset-image?key=" + encodeURIComponent(key);
   return signedFileUrl(env, origin, "/fleet/vehicle-photo", key);
 }
-async function handle30(request, env, ctx, url, sess) {
+async function handle31(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -46193,7 +46604,7 @@ async function groupThreads(env, tid, me) {
   }
   return out;
 }
-async function handle31(request, env, ctx, url, sess) {
+async function handle32(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr5({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
@@ -46587,7 +46998,7 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   doc.text(L2, y, "Signed electronically via the Mostlane Portal.", { size: 8.5, grey: true });
   return doc.bytes();
 }
-async function handle32(request, env, ctx, url, sess) {
+async function handle33(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr6({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
@@ -47177,7 +47588,7 @@ function jpegOrNull(bytes, key) {
   if (!bytes) return null;
   return key && /\.jpg$/i.test(key) ? bytes : bytes[0] === 255 && bytes[1] === 216 ? bytes : null;
 }
-async function handle33(request, env, ctx, url, sess) {
+async function handle34(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr7({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
@@ -47458,7 +47869,7 @@ function tenantOut(r) {
     current: r.is_current ? 1 : 0
   };
 }
-async function handle34(request, env, ctx, url, sess) {
+async function handle35(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -47778,7 +48189,7 @@ function normIso(s) {
   const m = String(s || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
   return m ? `${m[1]}-${String(m[2]).padStart(2, "0")}-${String(m[3]).padStart(2, "0")}` : null;
 }
-async function handle35(request, env, ctx, url, sess) {
+async function handle36(request, env, ctx, url, sess) {
   const db = env.PO_DB;
   if (!db) return error("Accounts database not bound (PO_DB)", 500, env, request);
   const path = url.pathname.replace(/^\/accounts/, "") || "/";
@@ -49008,7 +49419,7 @@ async function toolFindVehicle(env, tid, caps2, query) {
     return { error: "vehicle lookup failed" };
   }
 }
-async function handle36(request, env, ctx, url, sess) {
+async function handle37(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/ai(?=\/|$)/, "") || "/";
   const headers = corsHeaders(env, request);
@@ -49439,7 +49850,7 @@ function publicSite(s) {
     cameras: (s.cameras || []).map((c) => ({ id: c.id, name: c.name, ch: c.ch }))
   };
 }
-async function handle37(request, env, ctx, url, sess) {
+async function handle38(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -50101,7 +50512,7 @@ async function upsertInboundTask(env, ctx, tid, b) {
   }))));
   return { ok: true, id, created, assignees, dueDate };
 }
-async function handle38(request, env, ctx, url, sess) {
+async function handle39(request, env, ctx, url, sess) {
   const methodTop = request.method.toUpperCase();
   const subTop = url.pathname.replace(/^\/tasks(?=\/|$)/, "") || "/";
   if (subTop === "/inbound") {
@@ -50626,7 +51037,7 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
     return { ran: false, reason: "error", error: msg };
   }
 }
-async function handle39(request, env, ctx, url, sess) {
+async function handle40(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId;
   const method = request.method.toUpperCase();
@@ -51330,7 +51741,7 @@ function elecDescription(label2) {
 - Export complete certificate to EasyCert Cloud
 - Set job as complete`;
 }
-async function handle40(request, env, ctx, url, sess) {
+async function handle41(request, env, ctx, url, sess) {
   if (!sess) return error("Unauthorised", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
@@ -52106,7 +52517,7 @@ async function seedIfEmpty(env, tid) {
     "sample"
   ).run();
 }
-async function handle41(request, env, ctx, url, sess) {
+async function handle42(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
@@ -52630,7 +53041,7 @@ function safeParse(s) {
     return null;
   }
 }
-async function handle42(request, env, ctx, url, sess) {
+async function handle43(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -53448,7 +53859,7 @@ async function anthropicStructured(env, { system, userContent, schema, toolName,
   if (!block?.input) return { ok: false, code: 422, error: "The AI didn't return a usable result." };
   return { ok: true, input: block.input };
 }
-async function handle43(request, env, ctx, url) {
+async function handle44(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -54471,7 +54882,7 @@ function computeValuation(data) {
     perCol
   };
 }
-async function handle44(request, env, ctx, url) {
+async function handle45(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -54949,7 +55360,7 @@ function sanitiseVisible(v) {
   }
   return out;
 }
-async function handle45(request, env, ctx, url, sess) {
+async function handle46(request, env, ctx, url, sess) {
   const tenantId = sess ? sess.tenantId : await resolveTenantId(env, request);
   const db = tenantDB(env, tenantId);
   const path = url.pathname;
@@ -55811,403 +56222,6 @@ async function handle45(request, env, ctx, url, sess) {
     return json({ ok: true, cascaded: { po: true, sitelog: true, projFin: true, pxxxSite: true } }, {}, env, request);
   }
   return error("Unknown projects route", 404, env, request);
-}
-
-// src/routes/health.js
-init_http();
-init_tenantdb();
-init_push();
-function json3(data, status, env, request) {
-  return new Response(JSON.stringify(data), {
-    status: status || 200,
-    headers: { "Content-Type": "application/json", ...corsHeaders(env, request) }
-  });
-}
-var SLOW_MS = 2500;
-var PROBE_SLOW_MS = 1500;
-var RETAIN_DAYS = 30;
-var TABLE_READY = false;
-async function ensureTable4(env) {
-  if (TABLE_READY) return;
-  try {
-    await env.DB.prepare(
-      `CREATE TABLE IF NOT EXISTS health_events (
-         id INTEGER PRIMARY KEY AUTOINCREMENT,
-         tenant_id INTEGER,
-         kind TEXT,            -- 'error' | 'slow' | 'probe'
-         endpoint TEXT,
-         message TEXT,
-         status INTEGER,
-         ms INTEGER,
-         at TEXT
-       )`
-    ).run();
-    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_health_at ON health_events (tenant_id, at)").run();
-    TABLE_READY = true;
-  } catch (e) {
-    console.error("health ensureTable:", e && e.message);
-  }
-}
-async function recordEvent(env, tenantId, { kind, endpoint, message, status, ms }) {
-  try {
-    await ensureTable4(env);
-    const res = await env.DB.prepare(
-      "INSERT INTO health_events (tenant_id, kind, endpoint, message, status, ms, at) VALUES (?,?,?,?,?,?,?)"
-    ).bind(
-      tenantId || 1,
-      kind || "error",
-      String(endpoint || "").slice(0, 200),
-      String(message || "").slice(0, 500),
-      status || 0,
-      ms || 0,
-      (/* @__PURE__ */ new Date()).toISOString()
-    ).run();
-    const rowId = res.meta ? res.meta.last_row_id : 0;
-    if (rowId && rowId % 200 === 0) {
-      const cutoff = new Date(Date.now() - RETAIN_DAYS * 864e5).toISOString();
-      await env.DB.prepare("DELETE FROM health_events WHERE at < ?").bind(cutoff).run();
-    }
-  } catch (e) {
-  }
-}
-function probeList(env) {
-  const probes = [
-    ["d1", "Main database (D1)", async () => {
-      const r = await env.DB.prepare("SELECT 1 AS ok").first();
-      if (!r || r.ok !== 1) throw new Error("SELECT 1 returned nothing");
-      return "reachable";
-    }],
-    ["d1_core", "Core tables readable", async () => {
-      const out = [];
-      for (const t of ["users", "sla_jobs", "sites", "vehicles", "app_config"]) {
-        await env.DB.prepare(`SELECT 1 FROM ${t} WHERE tenant_id = 1 LIMIT 1`).first();
-        out.push(t);
-      }
-      return "readable: " + out.join(", ");
-    }],
-    ["r2_jobfiles", "Job files bucket (R2)", async () => {
-      if (!env.JOB_FILES) return "not bound (skipped)";
-      await env.JOB_FILES.list({ limit: 1 });
-      return "reachable";
-    }],
-    ["r2_assets", "Asset images bucket (R2)", async () => {
-      if (!env.ASSET_BUCKET) return "not bound (skipped)";
-      await env.ASSET_BUCKET.list({ limit: 1 });
-      return "reachable";
-    }]
-  ];
-  if (env.PO_DB) probes.push(["po_db", "Purchase-order database", async () => {
-    await env.PO_DB.prepare("SELECT 1 AS ok").first();
-    return "reachable";
-  }]);
-  if (env.SITELOG_DB) probes.push(["sitelog_db", "SiteLog database", async () => {
-    await env.SITELOG_DB.prepare("SELECT 1 AS ok").first();
-    return "reachable";
-  }]);
-  return probes;
-}
-async function runHealthChecks(env, tenantId) {
-  const tid = tenantId || 1;
-  await ensureTable4(env);
-  const checks = [];
-  for (const [name, desc, fn] of probeList(env)) {
-    const t0 = Date.now();
-    let detail, err = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        detail = await fn();
-        err = null;
-        break;
-      } catch (e) {
-        err = e;
-        if (attempt === 0) await new Promise((r) => setTimeout(r, 400));
-      }
-    }
-    const ms = Date.now() - t0;
-    if (err) checks.push({ name, desc, ok: false, ms, slow: false, detail: String(err && err.message || err).slice(0, 300) });
-    else checks.push({ name, desc, ok: true, ms, slow: ms > PROBE_SLOW_MS, detail: String(detail || "") });
-  }
-  const failed = checks.filter((c) => !c.ok);
-  const snapshot2 = {
-    at: (/* @__PURE__ */ new Date()).toISOString(),
-    ok: failed.length === 0,
-    checks,
-    failed: failed.length,
-    slowest: checks.slice().sort((a, b) => b.ms - a.ms)[0] || null
-  };
-  try {
-    await env.DB.prepare(
-      "INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-    ).bind(tid, "health:lastrun:" + tid, JSON.stringify(snapshot2)).run();
-  } catch (e) {
-    console.error("health snapshot save:", e && e.message);
-  }
-  for (const c of failed) {
-    await recordEvent(env, tid, { kind: "probe", endpoint: c.name, message: c.desc + ": " + c.detail, status: 0, ms: c.ms });
-  }
-  await maybeAlert(env, tid, snapshot2);
-  return snapshot2;
-}
-var INTEGRITY_CHECKS = [
-  // ── Fleet ──────────────────────────────────────────────────────────────────
-  {
-    id: "assign_user",
-    area: "Fleet",
-    label: "Van assignments point at a real user",
-    sql: "SELECT COUNT(*) n FROM vehicle_assignments va WHERE va.tenant_id=? AND va.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=va.tenant_id AND lower(u.username)=lower(va.username))"
-  },
-  {
-    id: "assign_veh",
-    area: "Fleet",
-    label: "Open van assignments point at a real vehicle",
-    sql: "SELECT COUNT(*) n FROM vehicle_assignments va WHERE va.tenant_id=? AND va.end_date IS NULL AND va.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=va.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(va.reg,' ','')))"
-  },
-  {
-    id: "maint_veh",
-    area: "Fleet",
-    label: "Maintenance records point at a real vehicle",
-    sql: "SELECT COUNT(*) n FROM vehicle_maintenance m WHERE m.tenant_id=? AND m.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=m.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(m.reg,' ','')))"
-  },
-  {
-    id: "odo_veh",
-    area: "Fleet",
-    label: "Odometer readings point at a real vehicle",
-    sql: "SELECT COUNT(*) n FROM odometer_readings o WHERE o.tenant_id=? AND o.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=o.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(o.reg,' ','')))"
-  },
-  {
-    id: "fuel_veh",
-    area: "Fleet",
-    label: "Reg-tagged fuel entries point at a real vehicle",
-    sql: "SELECT COUNT(*) n FROM fuel_entries f WHERE f.tenant_id=? AND f.reg IS NOT NULL AND f.reg<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=f.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(f.reg,' ','')))"
-  },
-  {
-    id: "user_veh",
-    area: "Fleet",
-    label: "Each user's assigned van is a real vehicle",
-    sql: "SELECT COUNT(*) n FROM users u WHERE u.tenant_id=? AND u.vehicle_assigned IS NOT NULL AND u.vehicle_assigned<>'' AND NOT EXISTS(SELECT 1 FROM vehicles v WHERE v.tenant_id=u.tenant_id AND upper(replace(v.reg,' ',''))=upper(replace(u.vehicle_assigned,' ','')))"
-  },
-  // ── SLA / jobs ───────────────────────────────────────────────────────────────
-  {
-    id: "seg_job",
-    area: "SLA",
-    label: "Time segments point at a real job",
-    sql: "SELECT COUNT(*) n FROM job_time_segments s WHERE s.tenant_id=? AND s.job_id<>'' AND NOT EXISTS(SELECT 1 FROM sla_jobs j WHERE j.tenant_id=s.tenant_id AND j.id=s.job_id)"
-  },
-  {
-    id: "seg_user",
-    area: "SLA",
-    label: "Time segments point at a real user",
-    sql: "SELECT COUNT(*) n FROM job_time_segments s WHERE s.tenant_id=? AND s.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=s.tenant_id AND lower(u.username)=lower(s.username))"
-  },
-  {
-    id: "job_status",
-    area: "SLA",
-    label: "Every job has a status",
-    sql: "SELECT COUNT(*) n FROM sla_jobs WHERE tenant_id=? AND (status IS NULL OR status='')"
-  },
-  {
-    id: "job_site",
-    area: "SLA",
-    label: "Jobs with a store number match a real site",
-    sql: "SELECT COUNT(*) n FROM sla_jobs j WHERE j.tenant_id=? AND j.site_code GLOB '[0-9]*' AND NOT j.site_code GLOB '*[^0-9]*' AND NOT EXISTS(SELECT 1 FROM sites s WHERE s.tenant_id=j.tenant_id AND CAST(s.site_number AS INTEGER)=CAST(j.site_code AS INTEGER))"
-  },
-  {
-    id: "seg_open",
-    area: "SLA",
-    label: "No time segment left open for days (runaway clock)",
-    sql: "SELECT COUNT(*) n FROM job_time_segments WHERE tenant_id=? AND ended_at IS NULL AND started_at < datetime('now','-2 day')"
-  },
-  // ── People ───────────────────────────────────────────────────────────────────
-  {
-    id: "push_user",
-    area: "People",
-    label: "Push subscriptions point at a real user",
-    sql: "SELECT COUNT(*) n FROM push_subscriptions p WHERE p.tenant_id=? AND p.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=p.tenant_id AND lower(u.username)=lower(p.username))"
-  },
-  {
-    id: "device_user",
-    area: "People",
-    label: "Registered devices point at a real user",
-    sql: "SELECT COUNT(*) n FROM devices d WHERE d.tenant_id=? AND d.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=d.tenant_id AND lower(u.username)=lower(d.username))"
-  },
-  {
-    id: "ts_user",
-    area: "People",
-    label: "Engineer timesheets point at a real user",
-    sql: "SELECT COUNT(*) n FROM eng_timesheets t WHERE t.tenant_id=? AND t.username<>'' AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=t.tenant_id AND lower(u.username)=lower(t.username))"
-  },
-  {
-    id: "active_login",
-    area: "People",
-    label: "Active users can actually log in (have a password)",
-    sql: "SELECT COUNT(*) n FROM users WHERE tenant_id=? AND (status IS NULL OR status='' OR status='Active') AND (password_hash IS NULL OR password_hash='')"
-  },
-  // ── Holidays ─────────────────────────────────────────────────────────────────
-  {
-    id: "hol_user",
-    area: "Holidays",
-    label: "Current/future holiday bookings point at a real user",
-    // Only CURRENT/FUTURE bookings — a past booking for a departed employee is
-    // just history (kept on purpose), not a broken link, so it shouldn't flag.
-    sql: "SELECT COUNT(*) n FROM holidays h WHERE h.tenant_id=? AND h.username<>'' AND h.end_date >= date('now') AND NOT EXISTS(SELECT 1 FROM users u WHERE u.tenant_id=h.tenant_id AND lower(u.username)=lower(h.username))"
-  },
-  {
-    id: "hol_range",
-    area: "Holidays",
-    label: "No holiday ends before it starts",
-    sql: "SELECT COUNT(*) n FROM holidays WHERE tenant_id=? AND end_date < start_date"
-  },
-  // ── Compliance ───────────────────────────────────────────────────────────────
-  {
-    id: "comp_site",
-    area: "Compliance",
-    label: "Linked compliance stores resolve to a real site",
-    sql: "SELECT COUNT(*) n FROM compliance_stores c WHERE c.tenant_id=? AND c.site_number IS NOT NULL AND c.site_number<>'' AND NOT EXISTS(SELECT 1 FROM sites s WHERE s.tenant_id=c.tenant_id AND s.site_number=c.site_number)"
-  },
-  {
-    id: "comp_coop_link",
-    area: "Compliance",
-    label: "Every Co-op store is linked to its portal site",
-    sql: "SELECT COUNT(*) n FROM compliance_stores WHERE tenant_id=? AND scheme='coop' AND (site_number IS NULL OR site_number='')"
-  }
-];
-async function runIntegrityChecks(env, tenantId) {
-  const tid = tenantId || 1;
-  const checks = [];
-  for (const c of INTEGRITY_CHECKS) {
-    try {
-      const row = await env.DB.prepare(c.sql).bind(tid).first();
-      const n = row && row.n || 0;
-      checks.push({ id: c.id, area: c.area, label: c.label, n, ok: n === 0 });
-    } catch (e) {
-      checks.push({ id: c.id, area: c.area, label: c.label, n: 0, ok: null, error: String(e && e.message || e).slice(0, 140) });
-    }
-  }
-  const failed = checks.filter((c) => c.ok === false);
-  const na = checks.filter((c) => c.ok === null);
-  const snapshot2 = { at: (/* @__PURE__ */ new Date()).toISOString(), total: checks.length, passed: checks.filter((c) => c.ok === true).length, failed: failed.length, na: na.length, checks };
-  try {
-    await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, "health:integrity:" + tid, JSON.stringify(snapshot2)).run();
-  } catch (e) {
-    console.error("integrity snapshot save:", e && e.message);
-  }
-  return snapshot2;
-}
-async function maybeAlert(env, tid, snapshot2) {
-  try {
-    const since = new Date(Date.now() - 15 * 6e4).toISOString();
-    const spike = await env.DB.prepare(
-      "SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?"
-    ).bind(tid, since).first();
-    const errCount = spike && spike.n || 0;
-    const ERR_SPIKE = 8;
-    const problems = [];
-    if (!snapshot2.ok) problems.push(...snapshot2.checks.filter((c) => !c.ok).map((c) => c.name));
-    if (errCount >= ERR_SPIKE) problems.push("errspike");
-    if (!problems.length) return;
-    const sig = problems.sort().join(",");
-    const key = "health:alerted:" + tid;
-    let last = null;
-    try {
-      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, key).first();
-      last = row && JSON.parse(row.value);
-    } catch {
-    }
-    if (last && last.sig === sig && Date.now() - (last.at || 0) < 36e5) return;
-    await env.DB.prepare(
-      "INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-    ).bind(tid, key, JSON.stringify({ sig, at: Date.now() })).run();
-    const bits = [];
-    if (!snapshot2.ok) bits.push(snapshot2.checks.filter((c) => !c.ok).map((c) => c.desc).join(", ") + " failing");
-    if (errCount >= ERR_SPIKE) bits.push(errCount + " server errors in 15 min");
-    const owner = env.OWNER_USERNAME || "Jamie Line";
-    await sendToUser(env, tid, owner, {
-      title: "\u26A0\uFE0F Portal health",
-      body: bits.join(" \xB7 ") || "A health check failed.",
-      url: "/health.html",
-      tag: "health-alert"
-    });
-  } catch (e) {
-    console.error("health alert:", e && e.message);
-  }
-}
-async function handle46(request, env, ctx, url, sess) {
-  if (url.pathname === "/health/notify" && request.method.toUpperCase() === "POST") {
-    const secret = (env.JOBS_INBOUND_TOKEN || "").trim().replace(/^Bearer\s+/i, "").trim();
-    if (!secret) return json3({ ok: false, error: "not configured" }, 503, env, request);
-    const tok = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-    let diff = tok.length === secret.length ? 0 : 1;
-    for (let i = 0; i < Math.min(tok.length, secret.length); i++) diff |= tok.charCodeAt(i) ^ secret.charCodeAt(i);
-    if (diff !== 0) return json3({ ok: false, error: "bad token" }, 401, env, request);
-    const b = await request.json().catch(() => ({}));
-    const owner = env.OWNER_USERNAME || "Jamie Line";
-    await sendToUser(env, 1, owner, {
-      title: String(b.title || "Portal").slice(0, 80),
-      body: String(b.body || "").slice(0, 200),
-      url: String(b.url || "/health.html").slice(0, 200),
-      tag: "autofix"
-    });
-    return json3({ ok: true }, 200, env, request);
-  }
-  if (!sess) return json3({ error: "Not authenticated" }, 401, env, request);
-  const db = tenantDB(env, sess.tenantId);
-  const permRows = await db.prepare(
-    "SELECT permission FROM user_permissions WHERE tenant_id = ? AND username = ? AND value = 1"
-  ).bind(db.tenantId, sess.user.username).all();
-  const perms = new Set((permRows.results || []).map((r) => r.permission));
-  if (!perms.has("FullAccess")) return json3({ error: "Full access only" }, 403, env, request);
-  const tid = sess.tenantId;
-  await ensureTable4(env);
-  const method = request.method.toUpperCase();
-  if (url.pathname === "/health/run" && method === "POST") {
-    const [snap, integrity] = await Promise.all([runHealthChecks(env, tid), runIntegrityChecks(env, tid)]);
-    return json3({ ok: true, snapshot: snap, integrity }, 200, env, request);
-  }
-  if (url.pathname === "/health/events" && method === "GET") {
-    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 100));
-    const { results } = await env.DB.prepare(
-      "SELECT id, kind, endpoint, message, status, ms, at FROM health_events WHERE tenant_id=? ORDER BY id DESC LIMIT ?"
-    ).bind(tid, limit).all();
-    return json3({ ok: true, events: results || [] }, 200, env, request);
-  }
-  if (url.pathname === "/health/status" && method === "GET") {
-    const now2 = Date.now();
-    const iso24 = new Date(now2 - 24 * 36e5).toISOString();
-    const iso7 = new Date(now2 - 7 * 864e5).toISOString();
-    let lastRun = null, integrity = null;
-    try {
-      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "health:lastrun:" + tid).first();
-      if (row) lastRun = JSON.parse(row.value);
-    } catch {
-    }
-    try {
-      const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "health:integrity:" + tid).first();
-      if (row) integrity = JSON.parse(row.value);
-    } catch {
-    }
-    const first = (sql, ...b) => env.DB.prepare(sql).bind(...b).first();
-    const all = (sql, ...b) => env.DB.prepare(sql).bind(...b).all().then((r) => r.results || []);
-    const [err24, err7, slow24, topErr, topSlow, recent] = await Promise.all([
-      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?", tid, iso24),
-      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='error' AND at>=?", tid, iso7),
-      first("SELECT COUNT(*) n FROM health_events WHERE tenant_id=? AND kind='slow' AND at>=?", tid, iso24),
-      all("SELECT endpoint, COUNT(*) n, MAX(at) last FROM health_events WHERE tenant_id=? AND kind='error' AND at>=? GROUP BY endpoint ORDER BY n DESC LIMIT 8", tid, iso7),
-      all("SELECT endpoint, COUNT(*) n, MAX(ms) worst, ROUND(AVG(ms)) avg FROM health_events WHERE tenant_id=? AND kind='slow' AND at>=? GROUP BY endpoint ORDER BY worst DESC LIMIT 8", tid, iso7),
-      all("SELECT id, kind, endpoint, message, status, ms, at FROM health_events WHERE tenant_id=? ORDER BY id DESC LIMIT 40", tid)
-    ]);
-    return json3({
-      ok: true,
-      generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
-      lastRun,
-      integrity,
-      slowMs: SLOW_MS,
-      totals: { errors24h: err24 && err24.n || 0, errors7d: err7 && err7.n || 0, slow24h: slow24 && slow24.n || 0 },
-      topErrors: topErr,
-      topSlow,
-      recent
-    }, 200, env, request);
-  }
-  return json3({ error: "Not found" }, 404, env, request);
 }
 
 // src/routes/tuya.js
@@ -57631,26 +57645,26 @@ var ROUTES = [
   ["*", "/sla/workever", handle50],
   // Workever sync (longest prefix wins over /sla)
   ["*", "/sla", handle12],
-  ["*", "/stats", handle25],
-  ["*", "/staff", handle26],
+  ["*", "/stats", handle26],
+  ["*", "/staff", handle27],
   // staff personal + company documents
-  ["*", "/hr/", handle27],
+  ["*", "/hr/", handle28],
   // employee records (qualifications, insurances, licences, licence checks)
-  ["*", "/privacy", handle28],
+  ["*", "/privacy", handle29],
   // GDPR data export + erasure
-  ["*", "/fleet", handle30],
+  ["*", "/fleet", handle31],
   // fleet reports + driver mapping
   ["*", "/push", handle],
   // web push subscriptions + test send
-  ["*", "/messages", handle31],
+  ["*", "/messages", handle32],
   // office ↔ engineer messages (Inbox)
-  ["*", "/memos", handle32],
+  ["*", "/memos", handle33],
   // company memos (draft/send/sign)
-  ["*", "/documents", handle33],
+  ["*", "/documents", handle34],
   // signable documents (library → send → sign → filed to My Documents)
   ["*", "/ts", handle3],
   // engineer timesheets + invoices + mileage
-  ["*", "/ai", handle36],
+  ["*", "/ai", handle37],
   // AI job assistant (draft → preview → create)
   ["*", "/get-sites", handle7],
   ["*", "/add-site", handle7],
@@ -57662,17 +57676,17 @@ var ROUTES = [
   ["*", "/import-sites", handle7],
   ["*", "/sites", handle7],
   // /sites/street-images (bulk imagery)
-  ["*", "/sites/register", handle29],
+  ["*", "/sites/register", handle30],
   // master site register (longest prefix wins over /sites)
-  ["*", "/ledger", handle29],
+  ["*", "/ledger", handle30],
   // labour ledger (reconciled time)
-  ["*", "/costing", handle29],
+  ["*", "/costing", handle30],
   // per-site labour cost roll-up
-  ["*", "/exceptions", handle29],
+  ["*", "/exceptions", handle30],
   // needs-a-human-eye list
   ["*", "/compliance", handle8],
   // Southern Co-op compliance certs (R2 + D1)
-  ["*", "/chapplins", handle34],
+  ["*", "/chapplins", handle35],
   // Chapplins customer: site tenants (current/previous) + directory
   ["*", "/settings", handle17],
   ["*", "/oncall", handle17],
@@ -57695,23 +57709,23 @@ var ROUTES = [
   // per-user colour theme + background
   ["*", "/hs/", handle23],
   // H&S documents hub (inductions, permits, RAMS, incidents)
-  ["*", "/vancheck", handle24],
+  ["*", "/vancheck", handle25],
   // weekly van checks (form, grid, deadline badges)
   ["*", "/po", handle4],
   // Purchase Orders (in-portal; reads/writes PO_DB). NB /po-config above wins by longest-prefix.
-  ["*", "/accounts", handle35],
+  ["*", "/accounts", handle36],
   // standalone Accounts capture (documents/statements + supplier tick-off; reads PO_DB)
-  ["*", "/cctv", handle37],
+  ["*", "/cctv", handle38],
   // CCTV Wall: DVR site config + snapshot proxy
   ["*", "/email-intake", (req, env, ctx, url, sess) => handleApi(req, env, ctx, url, sess, worker.fetch)],
   // office view of the email→job intake (log, test box, re-run, allow-list)
-  ["*", "/tasks", handle38],
+  ["*", "/tasks", handle39],
   // recurring admin task list (deadlines, auto-complete, per-user stat)
-  ["*", "/email-tasks", handle39],
+  ["*", "/email-tasks", handle40],
   // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc", handle19],
   // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
-  ["*", "/eicr", handle40],
+  ["*", "/eicr", handle41],
   // EICR tracker
   ["*", "/concerto", handle9],
   // Concerto PPM list (import the client's export, reconcile against the compliance chart)
@@ -57723,19 +57737,19 @@ var ROUTES = [
   // SiteLog timesheet PDFs (FullAccess)
   ["*", "/sitelog-map", handleMap],
   // where a phone was for a sign-in/out (signed link, public)
-  ["*", "/cablecalc", handle42],
+  ["*", "/cablecalc", handle43],
   // Cable Calculator (BS 7671 single-circuit sizing / verification)
-  ["*", "/cpd", handle41],
+  ["*", "/cpd", handle42],
   // CPD training (electricians): read material + test → logged per user for the NICEIC audit
-  ["*", "/prog", handle43],
+  ["*", "/prog", handle44],
   // job programmes (builder, revisions, client share links)
-  ["*", "/val", handle44],
+  ["*", "/val", handle45],
   // valuation sheets (line-item applications for payment)
-  ["*", "/projects", handle45],
+  ["*", "/projects", handle46],
   // Projects: list (longest prefix wins over /project)
-  ["*", "/project", handle45],
+  ["*", "/project", handle46],
   // Projects: create/get/update/link/todo/docs
-  ["*", "/health/", handle46],
+  ["*", "/health/", handle24],
   // self-monitoring watchdog (/health/status, /health/events, /health/run). NB bare /health is the liveness check above.
   ["*", "/comms", handle51],
   // customer status-email config + reschedule inbox (admin)
