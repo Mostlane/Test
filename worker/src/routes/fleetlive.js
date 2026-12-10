@@ -87,10 +87,16 @@ function tokenScopeHint(token) {
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const json = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
     const claims = JSON.parse(json);
-    const ids = Object.entries(claims)
-      .filter(([k, v]) => /(cust|account|client|company|org|tenant|fleet|group)/i.test(k) && (typeof v === "string" || typeof v === "number"))
-      .map(([k, v]) => k + "=" + v);
-    return ids.length ? " Token is scoped to: " + ids.join(", ") + "." : "";
+    const fields = [];
+    for (const [k, v] of Object.entries(claims)) {
+      if (v == null || typeof v === "object") { if (Array.isArray(v)) fields.push(k + "=[" + v.slice(0, 6).join(",") + "]"); continue; }
+      if (/email|mail|name|phone|pass/i.test(k)) { fields.push(k + "=[hidden]"); continue; }
+      let s = String(v); if (s.length > 28) s = s.slice(0, 28) + "…";
+      fields.push(k + "=" + s);
+    }
+    let out = fields.join(", ");
+    if (out.length > 320) out = out.slice(0, 320) + "…";
+    return out ? " Token claims: " + out : "";
   } catch { return ""; }
 }
 
