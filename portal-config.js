@@ -1207,6 +1207,7 @@
         gauge: '<path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-3"/>',
         labour: '<path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/>',
         vehicles: '<path d="M3 6h11v9H3z"/><path d="M14 9h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>',
+        map: '<path d="M9 4L3 7v13l6-3 6 3 6-3V4l-6 3-6-3z"/><path d="M9 4v13M15 7v13"/>',
         users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="8" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 4.1A4 4 0 0 1 16 12"/>',
         devices: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
         forms: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
@@ -1247,6 +1248,7 @@
           { label: "Hours Dashboard", href: "hours-dashboard-simple-v2.html", icon: "gauge", perms: ["HoursDashboard"] },
           // Labour Planning unlinked on request (legacy, unused) — page file kept.
           { label: "Vehicles", href: "vehicles.html", icon: "vehicles", perms: ["Vehicles"], match: ["vehicles.html", "fleet-report.html", "van-checks.html", "van-timesheet.html"] },
+          { label: "Live Map", href: "fleet-map.html", icon: "map", officeOnly: true, match: ["fleet-map.html"] },
           { label: "CCTV Wall", href: "cctv.html", icon: "eye", perms: ["__fullOnly"], match: ["cctv.html"] }
           // Yard Gate removed from the desktop sidebar — desktop uses the
           // top status banner (gateBanner above); mobile keeps the menu tile.

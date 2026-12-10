@@ -86,3 +86,6 @@ PUSH_CONTACT = "mailto:no-reply@mostlane-portal.com"
 #   TUYA_ACCESS_ID         (yard gate — Tuya IoT project Access ID; MUST be a
 #                           SECRET, not a Text var, or a git deploy wipes it)
 #   TUYA_ACCESS_SECRET     (yard gate — Tuya IoT project Access Secret)
+#   KINESIS_REFRESH_TOKEN  (live van map — Kinesis/Radius API token)
+#   KINESIS_CUSTOMER_ID    (live van map — Kinesis customer ref, e.g. 21364; MUST
+#                           be a SECRET, not a Text var, or a git deploy wipes it)

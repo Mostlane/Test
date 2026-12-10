@@ -259,3 +259,7 @@
   Cache-Control: no-cache
 /labour-log.html
   Cache-Control: no-cache
+/fleet-map.html
+  Cache-Control: no-cache
+/fleet-nearest.js
+  Cache-Control: no-cache

@@ -437,6 +437,20 @@ export async function handle(request, env, ctx, url, sess) {
     if (!["Pending", "Approved"].includes(record.status))
       return text("Only pending or approved requests can be cancelled", 409);
     const wasApproved = record.status === "Approved";
+    // ANTI-CHEAT: an engineer may self-cancel an APPROVED holiday ONLY while it is
+    // still wholly in the future. Once it has started (or passed), self-cancelling
+    // would flip the whole booking to Cancelled and — because computeUsage counts
+    // only Approved days — silently credit the already-taken days back to their
+    // allowance (take the day, then cancel it for free). A started/past approved
+    // booking must go through an admin (cancel-approved / admin-edit), which is
+    // audited and can shorten rather than wipe it. Pending is unrestricted
+    // (pending days aren't counted, so there is nothing to claw back).
+    if (wasApproved) {
+      const todayISO = new Date().toISOString().slice(0, 10);
+      const startISO = String(record.start_date || "").slice(0, 10);
+      if (startISO && startISO <= todayISO)
+        return text("This holiday has already started — ask the office to change or cancel it.", 409);
+    }
     await db.prepare(
       "UPDATE holidays SET status='Cancelled', cancelled_by=?, decision_at=?, cancel_note=? WHERE tenant_id=? AND id=?"
     ).bind(user, new Date().toISOString(), wasApproved ? "Approved holiday cancelled by staff member" : null, db.tenantId, id).run();

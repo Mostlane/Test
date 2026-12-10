@@ -41,6 +41,7 @@ import * as hrdocs from "./routes/hrdocs.js";      // DONE  (staff personal + co
 import * as staffrecords from "./routes/staffrecords.js"; // DONE  (employee records: qualifications, insurances, licences)
 import * as privacy from "./routes/privacy.js";    // DONE  (UK GDPR export + erasure)
 import * as fleet from "./routes/fleet.js";        // DONE  (fleet reports: save/list/open + driver map)
+import * as fleetlive from "./routes/fleetlive.js"; // live van map + nearest-vans (Kinesis trackers)
 import * as push from "./routes/push.js";          // DONE  (web push subscriptions + sending)
 import * as timesheets from "./routes/timesheets.js"; // DONE (engineer timesheets + self-employed invoices)
 import * as messages from "./routes/messages.js";  // DONE  (office ↔ engineer messages — Inbox)
@@ -101,6 +102,7 @@ const ROUTES = [
   ["*", "/staff",      hrdocs.handle],   // staff personal + company documents
   ["*", "/hr/",        staffrecords.handle], // employee records (qualifications, insurances, licences, licence checks)
   ["*", "/privacy",    privacy.handle],  // GDPR data export + erasure
+  ["*", "/fleet-live", fleetlive.handle], // live van map + nearest-vans (longest prefix wins over /fleet)
   ["*", "/fleet",      fleet.handle],     // fleet reports + driver mapping
   ["*", "/push",       push.handle],      // web push subscriptions + test send
   ["*", "/messages",   messages.handle],  // office ↔ engineer messages (Inbox)

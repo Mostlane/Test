@@ -1972,6 +1972,12 @@ async function handle2(request, env, ctx, url, sess) {
     if (!["Pending", "Approved"].includes(record.status))
       return text("Only pending or approved requests can be cancelled", 409);
     const wasApproved = record.status === "Approved";
+    if (wasApproved) {
+      const todayISO2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const startISO = String(record.start_date || "").slice(0, 10);
+      if (startISO && startISO <= todayISO2)
+        return text("This holiday has already started \u2014 ask the office to change or cancel it.", 409);
+    }
     await db.prepare(
       "UPDATE holidays SET status='Cancelled', cancelled_by=?, decision_at=?, cancel_note=? WHERE tenant_id=? AND id=?"
     ).bind(user, (/* @__PURE__ */ new Date()).toISOString(), wasApproved ? "Approved holiday cancelled by staff member" : null, db.tenantId, id).run();
@@ -7995,7 +8001,7 @@ async function handle4(request, env, ctx, url, sess) {
   const office = perms.FullAccess === "Yes" || perms.PurchaseOrders === "Yes" && !field;
   if (!office && !field) return error("Not allowed", 403, env, request);
   const q = url.searchParams;
-  const jr8 = (d, status) => json(d, status ? { status } : {}, env, request);
+  const jr9 = (d, status) => json(d, status ? { status } : {}, env, request);
   const bodyOf = async () => {
     try {
       return await request.json();
@@ -8004,18 +8010,18 @@ async function handle4(request, env, ctx, url, sess) {
     }
   };
   try {
-    if (path === "/api/status" && method === "GET") return jr8(await getSystemStatus(db));
-    if (path === "/api/config" && method === "GET") return jr8(await getConfig(db));
-    if (path === "/api/suppliers" && method === "GET") return jr8(await getSuppliers(db));
-    if (path === "/api/subcontractors" && method === "GET") return jr8(await getSubcontractors(db));
-    if (path === "/api/trades" && method === "GET") return jr8(await getTrades(db));
-    if (path === "/api/sites" && method === "GET") return jr8(await getSites(db, env));
-    if (path === "/api/engineers" && method === "GET") return jr8(await getPortalEngineers(env, sess.tenantId));
-    if (path === "/api/office-users" && method === "GET") return jr8(await getOfficeUsers(db));
-    if (path === "/api/vehicles" && method === "GET") return jr8(await getVehicles(env));
-    if (path === "/api/raise-options" && method === "GET") return jr8(await getRaiseOptions(env, sess.user.username));
-    if (path === "/api/closures" && method === "GET") return jr8(await getClosures(db));
-    if (path === "/api/jobs/search" && method === "GET") return jr8(await searchJobs(db, q));
+    if (path === "/api/status" && method === "GET") return jr9(await getSystemStatus(db));
+    if (path === "/api/config" && method === "GET") return jr9(await getConfig(db));
+    if (path === "/api/suppliers" && method === "GET") return jr9(await getSuppliers(db));
+    if (path === "/api/subcontractors" && method === "GET") return jr9(await getSubcontractors(db));
+    if (path === "/api/trades" && method === "GET") return jr9(await getTrades(db));
+    if (path === "/api/sites" && method === "GET") return jr9(await getSites(db, env));
+    if (path === "/api/engineers" && method === "GET") return jr9(await getPortalEngineers(env, sess.tenantId));
+    if (path === "/api/office-users" && method === "GET") return jr9(await getOfficeUsers(db));
+    if (path === "/api/vehicles" && method === "GET") return jr9(await getVehicles(env));
+    if (path === "/api/raise-options" && method === "GET") return jr9(await getRaiseOptions(env, sess.user.username));
+    if (path === "/api/closures" && method === "GET") return jr9(await getClosures(db));
+    if (path === "/api/jobs/search" && method === "GET") return jr9(await searchJobs(db, q));
     if (path === "/api/pos" && method === "POST") {
       const b = await bodyOf();
       if (office) {
@@ -8029,34 +8035,34 @@ async function handle4(request, env, ctx, url, sess) {
         b.cost_category = "materials";
       }
       const res = await issuePO(db, b, env);
-      return jr8(res, res.error ? 400 : 200);
+      return jr9(res, res.error ? 400 : 200);
     }
     if (path === "/api/my-pos" && method === "GET") {
       const p = new URLSearchParams(q);
       p.set("engineer", userSlug(sess));
       p.set("hide_subcontractor", "1");
-      return jr8(await getPOs(db, p));
+      return jr9(await getPOs(db, p));
     }
     if (!office) return error("Not allowed", 403, env, request);
-    if (path === "/api/pos" && method === "GET") return jr8(await getPOs(db, q));
+    if (path === "/api/pos" && method === "GET") return jr9(await getPOs(db, q));
     if (path.startsWith("/api/pos/") && method === "PATCH") {
       const b = await bodyOf();
       b.edited_by_slug = userSlug(sess);
       b.edited_by_name = userName(sess);
-      return jr8(await updatePO(db, path.split("/").pop(), b));
+      return jr9(await updatePO(db, path.split("/").pop(), b));
     }
-    if (path.startsWith("/api/pos/") && method === "DELETE") return jr8(await deletePoRecord(db, path.split("/").pop()));
-    if (path === "/api/dashboard" && method === "GET") return jr8(await getDashboard(db));
-    if (path === "/api/stats" && method === "GET") return jr8(await getStats(db, q));
-    if (path === "/api/summary" && method === "GET") return jr8(await getSummary(db, q));
-    if (path === "/api/jobcost" && method === "GET") return jr8(await getJobCost(db, q));
-    if (path === "/api/accounts" && method === "GET") return jr8(await getAccounts(db));
+    if (path.startsWith("/api/pos/") && method === "DELETE") return jr9(await deletePoRecord(db, path.split("/").pop()));
+    if (path === "/api/dashboard" && method === "GET") return jr9(await getDashboard(db));
+    if (path === "/api/stats" && method === "GET") return jr9(await getStats(db, q));
+    if (path === "/api/summary" && method === "GET") return jr9(await getSummary(db, q));
+    if (path === "/api/jobcost" && method === "GET") return jr9(await getJobCost(db, q));
+    if (path === "/api/accounts" && method === "GET") return jr9(await getAccounts(db));
     if (path === "/api/invoice/parse" && method === "POST") {
       const form = await request.formData().catch(() => null);
       const file = form && form.get("file");
-      if (!file || typeof file.arrayBuffer !== "function") return jr8({ error: "No file uploaded" }, 400);
+      if (!file || typeof file.arrayBuffer !== "function") return jr9({ error: "No file uploaded" }, 400);
       const buf = new Uint8Array(await file.arrayBuffer());
-      if (buf.length > 15 * 1024 * 1024) return jr8({ error: "That PDF is too big (max 15 MB)" }, 400);
+      if (buf.length > 15 * 1024 * 1024) return jr9({ error: "That PDF is too big (max 15 MB)" }, 400);
       const known = (await getSuppliers(db)).map((s) => s.name);
       const subNames = (await getSubcontractors(db)).map((s) => s.name);
       const res = await parseInvoice(env, buf, file.name || "invoice.pdf", known);
@@ -8065,7 +8071,7 @@ async function handle4(request, env, ctx, url, sess) {
       if (f.poNumber) po = await poBrief(db, f.poNumber);
       if (!po) candidates = matchInvoiceCandidates(db, f, await uncostedPoRows(db));
       const cls = classifyProposal(f, po, known, subNames);
-      return jr8({
+      return jr9({
         ok: true,
         tier: res.tier,
         aiUsed: res.aiUsed,
@@ -8083,18 +8089,18 @@ async function handle4(request, env, ctx, url, sess) {
     }
     if (path === "/api/invoice/apply" && method === "POST") {
       const form = await request.formData().catch(() => null);
-      if (!form) return jr8({ error: "Bad request" }, 400);
+      if (!form) return jr9({ error: "Bad request" }, 400);
       const poNumber = Number(form.get("po_number"));
       const cost = Number(form.get("cost_ex_vat"));
-      if (!poNumber) return jr8({ error: "Pick a PO to attach this invoice to" }, 400);
-      if (!Number.isFinite(cost) || cost < 0) return jr8({ error: "Enter the net (ex-VAT) cost" }, 400);
+      if (!poNumber) return jr9({ error: "Pick a PO to attach this invoice to" }, 400);
+      if (!Number.isFinite(cost) || cost < 0) return jr9({ error: "Enter the net (ex-VAT) cost" }, 400);
       const target = await db.prepare(`SELECT po_number, invoice_key FROM po_log WHERE po_number = ? AND deleted = 0`).bind(poNumber).first();
-      if (!target) return jr8({ error: "That PO was not found" }, 400);
+      if (!target) return jr9({ error: "That PO was not found" }, 400);
       const file = form.get("file");
       let bytes = null, filename = null, contentType = null;
       if (file && typeof file.arrayBuffer === "function") {
         const ab = await file.arrayBuffer();
-        if (ab.byteLength > 15 * 1024 * 1024) return jr8({ error: "That PDF is too big (max 15 MB)" }, 400);
+        if (ab.byteLength > 15 * 1024 * 1024) return jr9({ error: "That PDF is too big (max 15 MB)" }, 400);
         bytes = ab;
         filename = file.name;
         contentType = file.type;
@@ -8112,11 +8118,11 @@ async function handle4(request, env, ctx, url, sess) {
         filename,
         contentType
       });
-      return jr8({ ok: true, po_number: poNumber, invoiceUrl });
+      return jr9({ ok: true, po_number: poNumber, invoiceUrl });
     }
     if (path === "/api/invoice/sweep-config" && method === "GET") {
       const cfg = await getConfigMap(db);
-      return jr8({
+      return jr9({
         ok: true,
         configured: graphConfigured(env),
         mailbox: cfg.invoice_sweep_mailbox || DEFAULT_SWEEP_MAILBOX,
@@ -8124,7 +8130,7 @@ async function handle4(request, env, ctx, url, sess) {
       });
     }
     if (path === "/api/invoice/sweep" && method === "POST") {
-      if (!graphConfigured(env)) return jr8({ error: "The mailbox connection isn\u2019t set up yet (GRAPH_* secrets missing on the worker)." }, 400);
+      if (!graphConfigured(env)) return jr9({ error: "The mailbox connection isn\u2019t set up yet (GRAPH_* secrets missing on the worker)." }, 400);
       const b = await bodyOf();
       const mailbox = String(b.mailbox || "").trim() || (await getConfigMap(db)).invoice_sweep_mailbox || DEFAULT_SWEEP_MAILBOX;
       const days = Math.max(1, Math.min(365, Number(b.days) || 180));
@@ -8134,39 +8140,39 @@ async function handle4(request, env, ctx, url, sess) {
       const mode = String(b.mode || "").trim() === "full" ? "full" : "incremental";
       await updateConfig(db, { invoice_sweep_mailbox: mailbox, invoice_sweep_days: String(days) });
       const chk = await graphMailboxCheck(env, mailbox);
-      if (!chk.ok) return jr8({ error: "Couldn\u2019t open " + mailbox + ": " + chk.error }, 400);
+      if (!chk.ok) return jr9({ error: "Couldn\u2019t open " + mailbox + ": " + chk.error }, 400);
       const out = await runInvoiceSweep(env, db, { mailbox, days, from, to, clue, mode });
-      return jr8({ ok: true, mailbox, days, from, to, clue, mode, ...out });
+      return jr9({ ok: true, mailbox, days, from, to, clue, mode, ...out });
     }
     if (path === "/api/invoice/sweep-view" && method === "GET") {
-      if (!graphConfigured(env)) return jr8({ error: "Mailbox connection not set up" }, 400);
+      if (!graphConfigured(env)) return jr9({ error: "Mailbox connection not set up" }, 400);
       const mailbox = String(q.get("mailbox") || "").trim() || DEFAULT_SWEEP_MAILBOX;
       const mid = q.get("message_id"), aid = q.get("attachment_id");
-      if (!mid || !aid) return jr8({ error: "Missing the mailbox message reference" }, 400);
+      if (!mid || !aid) return jr9({ error: "Missing the mailbox message reference" }, 400);
       let bytes;
       try {
         bytes = await downloadAttachment(env, mailbox, mid, aid);
       } catch (e) {
-        return jr8({ error: String(e && e.message || e) }, 400);
+        return jr9({ error: String(e && e.message || e) }, 400);
       }
       return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Content-Disposition": "inline", "Cache-Control": "private, max-age=30", ...corsHeaders(env, request) } });
     }
     if (path === "/api/invoice/sweep-apply" && method === "POST") {
-      if (!graphConfigured(env)) return jr8({ error: "Mailbox connection not set up" }, 400);
+      if (!graphConfigured(env)) return jr9({ error: "Mailbox connection not set up" }, 400);
       const b = await bodyOf();
       const poNumber = Number(b.po_number);
       const cost = Number(b.cost_ex_vat);
-      if (!poNumber) return jr8({ error: "Pick a PO" }, 400);
-      if (!Number.isFinite(cost) || cost < 0) return jr8({ error: "Enter the net (ex-VAT) cost" }, 400);
+      if (!poNumber) return jr9({ error: "Pick a PO" }, 400);
+      if (!Number.isFinite(cost) || cost < 0) return jr9({ error: "Enter the net (ex-VAT) cost" }, 400);
       const mailbox = String(b.mailbox || "").trim() || DEFAULT_SWEEP_MAILBOX;
-      if (!b.message_id || !b.attachment_id) return jr8({ error: "Missing the mailbox message reference" }, 400);
+      if (!b.message_id || !b.attachment_id) return jr9({ error: "Missing the mailbox message reference" }, 400);
       const target = await db.prepare(`SELECT po_number, invoice_key FROM po_log WHERE po_number = ? AND deleted = 0`).bind(poNumber).first();
-      if (!target) return jr8({ error: "That PO was not found" }, 400);
+      if (!target) return jr9({ error: "That PO was not found" }, 400);
       let bytes;
       try {
         bytes = await downloadAttachment(env, mailbox, b.message_id, b.attachment_id);
       } catch (e) {
-        return jr8({ error: "Couldn\u2019t fetch that invoice from the mailbox: " + String(e && e.message || e) }, 400);
+        return jr9({ error: "Couldn\u2019t fetch that invoice from the mailbox: " + String(e && e.message || e) }, 400);
       }
       const invoiceUrl = await writeInvoiceToPo(env, db, sess, url.origin, {
         poNumber,
@@ -8183,75 +8189,75 @@ async function handle4(request, env, ctx, url, sess) {
         graph: { mailbox, messageId: b.message_id, attachmentId: b.attachment_id }
       });
       await recordSeen(db, sess.tenantId, mailbox, b.message_id, b.attachment_id, "attached", poNumber);
-      return jr8({ ok: true, po_number: poNumber, invoiceUrl });
+      return jr9({ ok: true, po_number: poNumber, invoiceUrl });
     }
     if (path === "/api/invoice/sweep-dismiss" && method === "POST") {
       const b = await bodyOf();
       const mailbox = String(b.mailbox || "").trim() || DEFAULT_SWEEP_MAILBOX;
-      if (!b.message_id || !b.attachment_id) return jr8({ error: "Missing the mailbox message reference" }, 400);
+      if (!b.message_id || !b.attachment_id) return jr9({ error: "Missing the mailbox message reference" }, 400);
       await recordSeen(db, sess.tenantId, mailbox, b.message_id, b.attachment_id, "ignored", null);
-      return jr8({ ok: true });
+      return jr9({ ok: true });
     }
     if (path === "/api/invoice/url" && method === "GET") {
       const n = Number(q.get("po"));
       const r = await db.prepare(`SELECT invoice_key FROM po_log WHERE po_number = ? AND deleted = 0`).bind(n).first();
-      if (!r || !r.invoice_key) return jr8({ error: "No invoice attached" }, 404);
-      return jr8({ ok: true, url: await signedFileUrl(env, url.origin, "/po/invoice-file", r.invoice_key) });
+      if (!r || !r.invoice_key) return jr9({ error: "No invoice attached" }, 404);
+      return jr9({ ok: true, url: await signedFileUrl(env, url.origin, "/po/invoice-file", r.invoice_key) });
     }
     if (path === "/api/jobs/sla-search" && method === "GET") {
-      return jr8(await searchSlaJobs(env, sess.tenantId, q.get("q") || ""));
+      return jr9(await searchSlaJobs(env, sess.tenantId, q.get("q") || ""));
     }
     if (path === "/api/invoice/flag" && method === "POST") {
-      return jr8(await addInvoiceFlag(env, db, sess, request));
+      return jr9(await addInvoiceFlag(env, db, sess, request));
     }
     if (path === "/api/invoice/flags" && method === "GET") {
-      return jr8(await listInvoiceFlags(env, db, sess, url.origin, q));
+      return jr9(await listInvoiceFlags(env, db, sess, url.origin, q));
     }
     if (path === "/api/invoice/flag-update" && method === "POST") {
-      return jr8(await updateInvoiceFlag(db, sess, await bodyOf()));
+      return jr9(await updateInvoiceFlag(db, sess, await bodyOf()));
     }
     if (path === "/api/invoice/flag-delete" && method === "POST") {
       const b = await bodyOf();
       await db.prepare(`DELETE FROM invoice_flags WHERE id = ?`).bind(Number(b.id)).run();
-      return jr8({ ok: true });
+      return jr9({ ok: true });
     }
     if (path === "/api/vat/run" && method === "POST") {
-      if (!graphConfigured(env)) return jr8({ error: "The mailbox connection isn\u2019t set up yet (GRAPH_* secrets)." }, 400);
+      if (!graphConfigured(env)) return jr9({ error: "The mailbox connection isn\u2019t set up yet (GRAPH_* secrets)." }, 400);
       const b = await bodyOf();
       const mailbox = String(b.mailbox || "").trim() || (await getConfigMap(db)).invoice_sweep_mailbox || DEFAULT_SWEEP_MAILBOX;
       const days = Math.max(1, Math.min(400, Number(b.days) || 90));
       const chk = await graphMailboxCheck(env, mailbox);
-      if (!chk.ok) return jr8({ error: "Couldn\u2019t open " + mailbox + ": " + chk.error }, 400);
-      return jr8(await runVatCapture(env, db, sess, url.origin, { mailbox, days }));
+      if (!chk.ok) return jr9({ error: "Couldn\u2019t open " + mailbox + ": " + chk.error }, 400);
+      return jr9(await runVatCapture(env, db, sess, url.origin, { mailbox, days }));
     }
     if (path === "/api/vat/list" && method === "GET") {
-      return jr8(await listVatInvoices(env, db, sess, url.origin, q));
+      return jr9(await listVatInvoices(env, db, sess, url.origin, q));
     }
     if (path === "/api/vat/save" && method === "POST") {
-      return jr8(await saveVatInvoice(db, sess, await bodyOf()));
+      return jr9(await saveVatInvoice(db, sess, await bodyOf()));
     }
     if (path === "/api/vat/delete" && method === "POST") {
       const b = await bodyOf();
       await db.prepare(`DELETE FROM vat_invoices WHERE id = ?`).bind(Number(b.id)).run();
-      return jr8({ ok: true });
+      return jr9({ ok: true });
     }
     if (path === "/api/vat/upload" && method === "POST") {
-      return jr8(await uploadVatInvoice(env, db, sess, url.origin, request));
+      return jr9(await uploadVatInvoice(env, db, sess, url.origin, request));
     }
-    if (path === "/api/config" && method === "POST") return jr8(await updateConfig(db, await bodyOf()));
-    if (path === "/api/suppliers" && method === "POST") return jr8(await addSupplier(db, await bodyOf()));
-    if (path.startsWith("/api/suppliers/") && method === "PATCH") return jr8(await updateSupplier(db, path.split("/").pop(), await bodyOf()));
-    if (path.startsWith("/api/suppliers/") && method === "DELETE") return jr8(await deleteSupplier(db, path.split("/").pop()));
-    if (path === "/api/subcontractors" && method === "POST") return jr8(await addSubcontractor(db, await bodyOf()));
-    if (path.startsWith("/api/subcontractors/") && method === "DELETE") return jr8(await deleteSubcontractor(db, path.split("/").pop()));
-    if (path === "/api/trades" && method === "POST") return jr8(await addTrade(db, await bodyOf()));
-    if (path.startsWith("/api/trades/") && method === "DELETE") return jr8(await deleteTrade(db, path.split("/").pop()));
-    if (path === "/api/sites/usage" && method === "GET") return jr8(await siteUsage(db));
-    if (path === "/api/sites/merge" && method === "POST") return jr8(await mergeSites(db, await bodyOf()));
-    if (path === "/api/sites" && method === "POST") return jr8(await addSite(db, await bodyOf()));
-    if (path.startsWith("/api/sites/") && method === "DELETE") return jr8(await deleteSite(db, path.split("/").pop()));
-    if (path === "/api/closures" && method === "POST") return jr8(await addClosure(db, await bodyOf()));
-    if (path.startsWith("/api/closures/") && method === "DELETE") return jr8(await deleteClosure(db, decodeURIComponent(path.split("/").pop())));
+    if (path === "/api/config" && method === "POST") return jr9(await updateConfig(db, await bodyOf()));
+    if (path === "/api/suppliers" && method === "POST") return jr9(await addSupplier(db, await bodyOf()));
+    if (path.startsWith("/api/suppliers/") && method === "PATCH") return jr9(await updateSupplier(db, path.split("/").pop(), await bodyOf()));
+    if (path.startsWith("/api/suppliers/") && method === "DELETE") return jr9(await deleteSupplier(db, path.split("/").pop()));
+    if (path === "/api/subcontractors" && method === "POST") return jr9(await addSubcontractor(db, await bodyOf()));
+    if (path.startsWith("/api/subcontractors/") && method === "DELETE") return jr9(await deleteSubcontractor(db, path.split("/").pop()));
+    if (path === "/api/trades" && method === "POST") return jr9(await addTrade(db, await bodyOf()));
+    if (path.startsWith("/api/trades/") && method === "DELETE") return jr9(await deleteTrade(db, path.split("/").pop()));
+    if (path === "/api/sites/usage" && method === "GET") return jr9(await siteUsage(db));
+    if (path === "/api/sites/merge" && method === "POST") return jr9(await mergeSites(db, await bodyOf()));
+    if (path === "/api/sites" && method === "POST") return jr9(await addSite(db, await bodyOf()));
+    if (path.startsWith("/api/sites/") && method === "DELETE") return jr9(await deleteSite(db, path.split("/").pop()));
+    if (path === "/api/closures" && method === "POST") return jr9(await addClosure(db, await bodyOf()));
+    if (path.startsWith("/api/closures/") && method === "DELETE") return jr9(await deleteClosure(db, decodeURIComponent(path.split("/").pop())));
     return error("Not found: " + path, 404, env, request);
   } catch (e) {
     console.error("PO route error:", e && e.message);
@@ -22301,9 +22307,9 @@ PAT: Import certificate number ${num5}-${yr}`;
     let jobFixed = false;
     try {
       const jobId = ack.job_id || "emrem:" + certId;
-      const jr8 = await env.DB.prepare("SELECT data FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
-      if (jr8 && jr8.data) {
-        const job = JSON.parse(jr8.data);
+      const jr9 = await env.DB.prepare("SELECT data FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
+      if (jr9 && jr9.data) {
+        const job = JSON.parse(jr9.data);
         const no = f.r.no != null && f.r.no !== "" ? Number(f.r.no) || f.i + 1 : f.i + 1;
         const ref = String(f.r.comments || "").trim();
         const what = isB ? "Replace batteries" + (rem.batterySpec ? " \u2014 " + rem.batterySpec : "") + (rem.batteryQty ? " \xD7" + rem.batteryQty : "") : "Replace light fitting" + (rem.lightSpec ? " \u2014 " + rem.lightSpec : "");
@@ -22373,9 +22379,9 @@ PAT: Import certificate number ${num5}-${yr}`;
     try {
       const ack = await env.DB.prepare("SELECT job_id FROM em_remedial_acks WHERE tenant_id=? AND cert_id=?").bind(tid, certId).first();
       const jobId = ack && ack.job_id || "emrem:" + certId;
-      const jr8 = await env.DB.prepare("SELECT data FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
-      if (jr8 && jr8.data) {
-        const job = JSON.parse(jr8.data);
+      const jr9 = await env.DB.prepare("SELECT data FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
+      if (jr9 && jr9.data) {
+        const job = JSON.parse(jr9.data);
         const no = f.r.no != null && f.r.no !== "" ? Number(f.r.no) || f.i + 1 : f.i + 1;
         const item = (Array.isArray(job.auditItems) ? job.auditItems : []).find((it) => it && new RegExp("^Fitting " + no + "\\b").test(String(it.text || "")));
         if (item) {
@@ -46460,6 +46466,312 @@ async function seedAssignments(env, tid) {
   }
 }
 
+// src/routes/fleetlive.js
+init_http();
+init_auth();
+function jr5(o, h, s = 200) {
+  return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
+}
+async function canFleet2(env, tid, sess) {
+  if (!sess) return false;
+  return canSeeMoney(env, tid, sess.user.username);
+}
+var KINESIS_BASE = "https://www.velocityfleet.com";
+var TOKEN_KEY = "kinesis:token";
+var TOKEN_MAX_AGE_MS = 25 * 24 * 60 * 60 * 1e3;
+async function readStoredToken(env, tid) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, TOKEN_KEY).first();
+    if (row && row.value) {
+      const t = JSON.parse(row.value);
+      if (t && t.token) return t;
+    }
+  } catch {
+  }
+  return null;
+}
+async function storeToken(env, tid, token) {
+  try {
+    await env.DB.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, TOKEN_KEY, JSON.stringify({ token, at: Date.now() })).run();
+  } catch {
+  }
+}
+function kErr(code, message) {
+  const e = new Error(message);
+  e.code = code;
+  return e;
+}
+async function refreshAccessToken(env, tid) {
+  const refresh = env.KINESIS_REFRESH_TOKEN || "";
+  if (!refresh) throw kErr("no_refresh_token", "Kinesis is not set up \u2014 add KINESIS_REFRESH_TOKEN in Cloudflare.");
+  let res;
+  try {
+    const fd = new FormData();
+    fd.append("token", refresh);
+    res = await fetch(KINESIS_BASE + "/vapi/v1/accounts/users/oauth2/refresh/", { method: "POST", body: fd });
+  } catch {
+    throw kErr("kinesis_unreachable", "Couldn't reach Kinesis.");
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = (await res.text()).slice(0, 140).replace(/\s+/g, " ").trim();
+    } catch {
+    }
+    throw kErr("token_rejected", "Kinesis rejected the token (HTTP " + res.status + ")" + (detail ? " \u2014 " + detail : "") + ". Create a new token in Kinesis and update KINESIS_REFRESH_TOKEN.");
+  }
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+  }
+  const token = data && data.token;
+  if (!token) throw kErr("token_rejected", "Kinesis accepted the request but returned no access token \u2014 check the refresh token is a Kinesis API token (Account Settings \u2192 API Integrations).");
+  await storeToken(env, tid, token);
+  return token;
+}
+async function getAccessToken(env, tid, force) {
+  if (!force) {
+    const stored = await readStoredToken(env, tid);
+    if (stored && stored.token && Date.now() - Number(stored.at || 0) < TOKEN_MAX_AGE_MS) return stored.token;
+  }
+  return refreshAccessToken(env, tid);
+}
+function tokenScopeHint(token) {
+  try {
+    const parts = String(token).split(".");
+    if (parts.length < 2) return "";
+    const b642 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json4 = atob(b642 + "=".repeat((4 - b642.length % 4) % 4));
+    const claims = JSON.parse(json4);
+    const fields = [];
+    for (const [k, v] of Object.entries(claims)) {
+      if (v == null || typeof v === "object") {
+        if (Array.isArray(v)) fields.push(k + "=[" + v.slice(0, 6).join(",") + "]");
+        continue;
+      }
+      if (/email|mail|name|phone|pass/i.test(k)) {
+        fields.push(k + "=[hidden]");
+        continue;
+      }
+      let s = String(v);
+      if (s.length > 28) s = s.slice(0, 28) + "\u2026";
+      fields.push(k + "=" + s);
+    }
+    let out = fields.join(", ");
+    if (out.length > 320) out = out.slice(0, 320) + "\u2026";
+    return out ? " Token claims: " + out : "";
+  } catch {
+    return "";
+  }
+}
+function cleanDevice(d) {
+  const priv = d.private === true;
+  const ts = Number(d.timestamp);
+  const lastSeen = isFinite(ts) && ts > 0 ? new Date(ts * 1e3).toISOString() : null;
+  const lat = Number(d.lat), lon = Number(d.lon);
+  return {
+    id: d.id,
+    reg: String(d.vehicle_registration || "").trim(),
+    driver: String(d.driver_name || "").trim(),
+    private: priv,
+    lat: priv || !isFinite(lat) ? null : lat,
+    lon: priv || !isFinite(lon) ? null : lon,
+    ignition: String(d.ignition || "").toUpperCase() === "Y",
+    speed: Number(d.speed) || 0,
+    speedUnit: d.speed_measure_text || "MPH",
+    heading: isFinite(Number(d.direction)) ? Number(d.direction) : null,
+    street: d.street || "",
+    town: d.town || "",
+    postcode: d.post_code || "",
+    lastSeen
+  };
+}
+async function fetchLivePositions(env, tid, token) {
+  const customer = env.KINESIS_CUSTOMER_ID || "";
+  if (!customer) throw kErr("no_customer_id", "Kinesis is not set up \u2014 add KINESIS_CUSTOMER_ID in Cloudflare.");
+  const url = KINESIS_BASE + "/api/mobile/kinesis/device-live-positions/?customer=" + encodeURIComponent(customer) + "&useUTC";
+  let res;
+  try {
+    res = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token } });
+  } catch {
+    throw kErr("kinesis_unreachable", "Couldn't reach Kinesis.");
+  }
+  if (res.status === 401) {
+    const e = kErr("unauthorized", "Kinesis rejected the access token.");
+    e.retryable = true;
+    throw e;
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = (await res.text()).slice(0, 160).replace(/\s+/g, " ").trim();
+    } catch {
+    }
+    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " \u2014 " + detail : "") + ". KINESIS_CUSTOMER_ID is set to " + customer + "." + tokenScopeHint(token));
+  }
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+  }
+  const devices = Array.isArray(data.devices) ? data.devices : [];
+  return devices.map(cleanDevice);
+}
+var POS_CACHE = { at: 0, vans: null };
+var POS_TTL_MS = 30 * 1e3;
+async function getVanPositions(env, tid) {
+  if (POS_CACHE.vans && Date.now() - POS_CACHE.at < POS_TTL_MS) {
+    return { vans: POS_CACHE.vans, fetchedAt: new Date(POS_CACHE.at).toISOString(), stale: false };
+  }
+  try {
+    let token = await getAccessToken(env, tid, false);
+    let vans;
+    try {
+      vans = await fetchLivePositions(env, tid, token);
+    } catch (e) {
+      if (e && e.retryable) {
+        token = await getAccessToken(env, tid, true);
+        vans = await fetchLivePositions(env, tid, token);
+      } else throw e;
+    }
+    POS_CACHE = { at: Date.now(), vans };
+    return { vans, fetchedAt: new Date(POS_CACHE.at).toISOString(), stale: false };
+  } catch (e) {
+    if (POS_CACHE.vans) return { vans: POS_CACHE.vans, fetchedAt: new Date(POS_CACHE.at).toISOString(), stale: true, error: e.message || "Live feed unavailable", code: e.code };
+    return { vans: [], fetchedAt: null, stale: true, error: e.message || "Live feed unavailable", code: e.code };
+  }
+}
+async function geocodePostcode2(pc) {
+  const clean = String(pc || "").toUpperCase().replace(/\s+/g, "").trim();
+  if (!clean) return { error: "no_postcode" };
+  let res;
+  try {
+    res = await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(clean), { cf: { cacheTtl: 2592e3, cacheEverything: true } });
+  } catch {
+    return { error: "lookup_failed" };
+  }
+  if (res.status === 404) return { error: "not_found" };
+  if (!res.ok) return { error: "lookup_failed" };
+  try {
+    const d = await res.json();
+    const r = d && d.result;
+    if (r && isFinite(r.latitude)) return { lat: Number(r.latitude), lon: Number(r.longitude) };
+  } catch {
+  }
+  return { error: "lookup_failed" };
+}
+function haversineMi2(a, b) {
+  const R2 = 3958.8, toR = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * toR, dLon = (b[1] - a[1]) * toR;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R2 * Math.asin(Math.sqrt(h));
+}
+async function driveToJob(env, origins, dest) {
+  const n = origins.length;
+  const out = new Array(n).fill(null);
+  const straight = () => {
+    for (let i = 0; i < n; i++) {
+      const mi = haversineMi2(origins[i], dest) * 1.25;
+      out[i] = { miles: Math.round(mi * 10) / 10, mins: Math.max(1, Math.round(mi / 30 * 60)), estimate: true };
+    }
+    return { rows: out, source: "straight line" };
+  };
+  const key = env.GOOGLE_MAPS_KEY || "";
+  if (!key || !n) return straight();
+  const destStr = dest[0] + "," + dest[1];
+  let anyOk = false;
+  try {
+    for (let o = 0; o < n; o += 25) {
+      const idx = [];
+      for (let k = o; k < Math.min(o + 25, n); k++) idx.push(k);
+      const url = "https://maps.googleapis.com/maps/api/distancematrix/json?origins=" + encodeURIComponent(idx.map((i) => origins[i][0] + "," + origins[i][1]).join("|")) + "&destinations=" + encodeURIComponent(destStr) + "&mode=driving&units=imperial&departure_time=now&traffic_model=best_guess&key=" + encodeURIComponent(key);
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.status !== "OK") {
+        idx.forEach((i) => {
+          const mi = haversineMi2(origins[i], dest) * 1.25;
+          out[i] = { miles: Math.round(mi * 10) / 10, mins: Math.max(1, Math.round(mi / 30 * 60)), estimate: true };
+        });
+        continue;
+      }
+      (data.rows || []).forEach((row, ri) => {
+        const i = idx[ri];
+        const el = row && row.elements && row.elements[0];
+        if (el && el.status === "OK") {
+          const dur = el.duration_in_traffic || el.duration;
+          out[i] = { miles: Math.round(el.distance.value / 1609.344 * 10) / 10, mins: Math.max(1, Math.round(dur.value / 60)), estimate: false };
+          anyOk = true;
+        } else {
+          out[i] = { noRoute: true };
+        }
+      });
+    }
+    return { rows: out, source: anyOk ? "google" : "straight line" };
+  } catch {
+    return straight();
+  }
+}
+async function handle32(request, env, ctx, url, sess) {
+  const headers = corsHeaders(env, request);
+  const method = request.method.toUpperCase();
+  const tid = sess ? sess.tenantId : 1;
+  const sub = url.pathname.replace(/^\/fleet-live(?=\/|$)/, "") || "/";
+  if (!sess) return jr5({ error: "Not authenticated" }, headers, 401);
+  if (!await canFleet2(env, tid, sess)) return jr5({ error: "You don't have access to the live van map." }, headers, 403);
+  if (sub === "/config" && method === "GET") {
+    return jr5({ ok: true, configured: !!(env.KINESIS_REFRESH_TOKEN && env.KINESIS_CUSTOMER_ID), hasRefreshToken: !!env.KINESIS_REFRESH_TOKEN, hasCustomerId: !!env.KINESIS_CUSTOMER_ID, hasGoogleKey: !!env.GOOGLE_MAPS_KEY }, headers);
+  }
+  if (sub === "/positions" && method === "GET") {
+    const p = await getVanPositions(env, tid);
+    return jr5({ ok: !p.error || p.vans.length > 0, vans: p.vans, fetchedAt: p.fetchedAt, stale: !!p.stale, error: p.error || null, code: p.code || null }, headers);
+  }
+  if (sub === "/nearest" && method === "GET") {
+    const pc = url.searchParams.get("postcode") || "";
+    const geo = await geocodePostcode2(pc);
+    if (geo.error === "not_found") return jr5({ ok: false, error: "Postcode not found \u2014 check it and try again." }, headers, 200);
+    if (geo.error) return jr5({ ok: false, error: "Couldn't look up that postcode." }, headers, 200);
+    const p = await getVanPositions(env, tid);
+    if (p.error && !p.vans.length) return jr5({ ok: false, error: p.error }, headers, 200);
+    const dest = [geo.lat, geo.lon];
+    const routable = p.vans.filter((v) => !v.private && v.lat != null && v.lon != null);
+    const origins = routable.map((v) => [v.lat, v.lon]);
+    const matrix = await driveToJob(env, origins, dest);
+    const rows = routable.map((v, i) => {
+      const r = matrix.rows[i] || {};
+      return {
+        reg: v.reg,
+        driver: v.driver,
+        ignition: v.ignition,
+        lastSeen: v.lastSeen,
+        private: false,
+        miles: r.noRoute ? null : r.miles ?? null,
+        mins: r.noRoute ? null : r.mins ?? null,
+        estimate: !!r.estimate,
+        noRoute: !!r.noRoute
+      };
+    });
+    const bottom = p.vans.filter((v) => v.private || v.lat == null || v.lon == null).map((v) => ({ reg: v.reg, driver: v.driver, ignition: v.ignition, lastSeen: v.lastSeen, private: v.private, miles: null, mins: null, estimate: false, noRoute: true }));
+    rows.sort((a, b) => {
+      if (a.mins == null && b.mins == null) return 0;
+      if (a.mins == null) return 1;
+      if (b.mins == null) return -1;
+      return a.mins - b.mins;
+    });
+    return jr5({
+      ok: true,
+      postcode: pc,
+      jobLat: geo.lat,
+      jobLon: geo.lon,
+      fetchedAt: p.fetchedAt,
+      stale: !!p.stale,
+      source: matrix.source,
+      vans: rows.concat(bottom)
+    }, headers);
+  }
+  return jr5({ error: "Not found" }, headers, 404);
+}
+
 // src/index.js
 init_push();
 init_timesheets();
@@ -46524,7 +46836,7 @@ var ensure5 = onceMigration(ensure__raw2);
 function isOwner(env, me) {
   return lc(me) === lc(env.OWNER_USERNAME || "Jamie Line");
 }
-function jr5(o, h, s = 200) {
+function jr6(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
 async function readJson5(r) {
@@ -46608,9 +46920,9 @@ async function groupThreads(env, tid, me) {
   }
   return out;
 }
-async function handle32(request, env, ctx, url, sess) {
+async function handle33(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
-  if (!sess) return jr5({ error: "Not authenticated" }, headers, 401);
+  if (!sess) return jr6({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -46621,11 +46933,11 @@ async function handle32(request, env, ctx, url, sess) {
       "SELECT COUNT(*) AS n FROM messages WHERE tenant_id=? AND lower(to_user)=lower(?) AND seen=0 AND COALESCE(deleted,0)=0"
     ).bind(tid, me).first();
     const gUnread = await groupUnreadCount(env, tid, me);
-    return jr5({ ok: true, unread: (r && r.n || 0) + gUnread }, headers);
+    return jr6({ ok: true, unread: (r && r.n || 0) + gUnread }, headers);
   }
   if (sub === "/groups" && method === "GET") {
     const groups = await loadGroups(env, tid);
-    return jr5({ ok: true, groups: groups.map((g) => ({ id: g.id, name: g.name, members: g.members })) }, headers);
+    return jr6({ ok: true, groups: groups.map((g) => ({ id: g.id, name: g.name, members: g.members })) }, headers);
   }
   if ((sub === "/" || sub === "/threads") && method === "GET") {
     const { results } = await env.DB.prepare(
@@ -46640,17 +46952,17 @@ async function handle32(request, env, ctx, url, sess) {
     }
     const gThreads = await groupThreads(env, tid, me);
     const threads = Object.values(byOther).concat(gThreads).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return jr5({ ok: true, threads }, headers);
+    return jr6({ ok: true, threads }, headers);
   }
   if (sub === "/thread" && method === "GET" && url.searchParams.get("group")) {
     const groups = await loadGroups(env, tid);
     const g = groupById(groups, (url.searchParams.get("group") || "").trim());
-    if (!g) return jr5({ error: "unknown group" }, headers, 400);
+    if (!g) return jr6({ error: "unknown group" }, headers, 400);
     const member = isMember(g, me);
     let key = (url.searchParams.get("key") || "").trim();
     if (!member) key = me;
-    if (!key) return jr5({ error: "key required" }, headers, 400);
-    if (!member && lc(key) !== lc(me)) return jr5({ error: "forbidden" }, headers, 403);
+    if (!key) return jr6({ error: "key required" }, headers, 400);
+    if (!member && lc(key) !== lc(me)) return jr6({ error: "forbidden" }, headers, 403);
     const since = parseInt(url.searchParams.get("since") || "0", 10) || 0;
     const { results } = await env.DB.prepare(
       "SELECT id, from_user, body, at FROM messages WHERE tenant_id=? AND to_user=? AND lower(thread_key)=lower(?) AND COALESCE(deleted,0)=0" + (since ? " AND id>?" : "") + " ORDER BY id ASC LIMIT 500"
@@ -46660,11 +46972,11 @@ async function handle32(request, env, ctx, url, sess) {
       "INSERT INTO group_reads (tenant_id,user,group_id,thread_key,last_id) VALUES (?,?,?,?,?) ON CONFLICT(tenant_id,user,group_id,thread_key) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)"
     ).bind(tid, lc(me), g.id, lc(key), maxId).run());
     const messages = (results || []).map((m) => ({ id: m.id, mine: lc(m.from_user) === lc(me), from: m.from_user, body: m.body, at: m.at }));
-    return jr5({ ok: true, isGroup: true, group: g.id, key, name: g.name, members: g.members, messages }, headers);
+    return jr6({ ok: true, isGroup: true, group: g.id, key, name: g.name, members: g.members, messages }, headers);
   }
   if (sub === "/thread" && method === "GET") {
     const other = (url.searchParams.get("with") || "").trim();
-    if (!other) return jr5({ error: "with required" }, headers, 400);
+    if (!other) return jr6({ error: "with required" }, headers, 400);
     const since = parseInt(url.searchParams.get("since") || "0", 10) || 0;
     const pair = "((lower(from_user)=lower(?) AND lower(to_user)=lower(?)) OR (lower(from_user)=lower(?) AND lower(to_user)=lower(?)))";
     const { results } = await env.DB.prepare(
@@ -46678,31 +46990,31 @@ async function handle32(request, env, ctx, url, sess) {
     const typing = !!(tRow && Date.now() - Date.parse(tRow.at) < 6e3);
     const rRow = await env.DB.prepare("SELECT MAX(id) AS m FROM messages WHERE tenant_id=? AND lower(from_user)=lower(?) AND lower(to_user)=lower(?) AND seen=1").bind(tid, me, other).first();
     const readUpTo = rRow && rRow.m || 0;
-    return jr5({ ok: true, with: other, messages, typing, readUpTo }, headers);
+    return jr6({ ok: true, with: other, messages, typing, readUpTo }, headers);
   }
   if (sub === "/typing" && method === "POST") {
     const b = await readJson5(request);
     const to = lc(String(b.to || "").trim());
-    if (!to) return jr5({ error: "to required" }, headers, 400);
+    if (!to) return jr6({ error: "to required" }, headers, 400);
     await env.DB.prepare(
       "INSERT INTO message_typing (tenant_id, from_user, to_user, at) VALUES (?,?,?,?) ON CONFLICT(tenant_id, from_user, to_user) DO UPDATE SET at=excluded.at"
     ).bind(tid, lc(me), to, (/* @__PURE__ */ new Date()).toISOString()).run();
-    return jr5({ ok: true }, headers);
+    return jr6({ ok: true }, headers);
   }
   if (sub === "/send" && method === "POST") {
     const b = await readJson5(request);
     const body = String(b.body || "").trim().slice(0, 2e3);
     const groupId = String(b.group || "").trim();
     if (groupId) {
-      if (!body) return jr5({ error: "body required" }, headers, 400);
-      if (!await firstTime(env, tid, b.opId, "msg")) return jr5({ ok: true, duplicate: true }, headers);
+      if (!body) return jr6({ error: "body required" }, headers, 400);
+      if (!await firstTime(env, tid, b.opId, "msg")) return jr6({ ok: true, duplicate: true }, headers);
       const groups = await loadGroups(env, tid);
       const g = groupById(groups, groupId);
-      if (!g) return jr5({ error: "unknown group" }, headers, 400);
+      if (!g) return jr6({ error: "unknown group" }, headers, 400);
       const member = isMember(g, me);
       let key = String(b.key || "").trim();
       if (!member) key = me;
-      else if (!key) return jr5({ error: "key required" }, headers, 400);
+      else if (!key) return jr6({ error: "key required" }, headers, 400);
       const at2 = (/* @__PURE__ */ new Date()).toISOString();
       const res2 = await env.DB.prepare(
         "INSERT INTO messages (tenant_id, from_user, to_user, body, at, seen, thread_key) VALUES (?,?,?,?,?,0,?)"
@@ -46716,11 +47028,11 @@ async function handle32(request, env, ctx, url, sess) {
       recips.forEach((rcpt) => {
         if (lc(rcpt) !== lc(me)) ctx?.waitUntil(sendToUser(env, tid, rcpt, { title: g.name + " chat", body: (me + ": " + body).slice(0, 120), url: "/inbox.html", tag: "grp:" + g.id + ":" + lc(key) }));
       });
-      return jr5({ ok: true, id: newId5, at: at2, group: g.id, key }, headers, 201);
+      return jr6({ ok: true, id: newId5, at: at2, group: g.id, key }, headers, 201);
     }
     const to = String(b.to || "").trim();
-    if (!to || !body) return jr5({ error: "to and body required" }, headers, 400);
-    if (!await firstTime(env, tid, b.opId, "msg")) return jr5({ ok: true, duplicate: true }, headers);
+    if (!to || !body) return jr6({ error: "to and body required" }, headers, 400);
+    if (!await firstTime(env, tid, b.opId, "msg")) return jr6({ ok: true, duplicate: true }, headers);
     const row = await env.DB.prepare("SELECT username FROM users WHERE tenant_id=? AND lower(username)=lower(?)").bind(tid, to).first();
     const toUser = row ? row.username : to;
     const at = (/* @__PURE__ */ new Date()).toISOString();
@@ -46728,32 +47040,32 @@ async function handle32(request, env, ctx, url, sess) {
       "INSERT INTO messages (tenant_id, from_user, to_user, body, at, seen) VALUES (?,?,?,?,?,0)"
     ).bind(tid, me, toUser, body, at).run();
     ctx?.waitUntil(sendToUser(env, tid, toUser, { title: "Message from " + me, body: body.slice(0, 120), url: "/inbox.html", tag: "msg:" + lc(me) }));
-    return jr5({ ok: true, id: res.meta ? res.meta.last_row_id : null, at, to: toUser }, headers, 201);
+    return jr6({ ok: true, id: res.meta ? res.meta.last_row_id : null, at, to: toUser }, headers, 201);
   }
   if (sub === "/delete" && method === "POST") {
     const p = await permissionsFor(env, tid, me).catch(() => ({}));
-    if (p.FullAccess !== "Yes") return jr5({ error: "Admins only" }, headers, 403);
+    if (p.FullAccess !== "Yes") return jr6({ error: "Admins only" }, headers, 403);
     const b = await readJson5(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr5({ error: "id required" }, headers, 400);
+    if (!id) return jr6({ error: "id required" }, headers, 400);
     await env.DB.prepare("UPDATE messages SET deleted=1, deleted_by=?, deleted_at=? WHERE tenant_id=? AND id=? AND COALESCE(deleted,0)=0").bind(me, (/* @__PURE__ */ new Date()).toISOString(), tid, id).run();
-    return jr5({ ok: true }, headers);
+    return jr6({ ok: true }, headers);
   }
   if (sub === "/thread-delete" && method === "POST") {
     const p = await permissionsFor(env, tid, me).catch(() => ({}));
-    if (p.FullAccess !== "Yes") return jr5({ error: "Admins only" }, headers, 403);
+    if (p.FullAccess !== "Yes") return jr6({ error: "Admins only" }, headers, 403);
     const b = await readJson5(request);
     const other = String(b.with || "").trim();
-    if (!other) return jr5({ error: "with required" }, headers, 400);
+    if (!other) return jr6({ error: "with required" }, headers, 400);
     await env.DB.prepare(
       "UPDATE messages SET deleted=1, deleted_by=?, deleted_at=? WHERE tenant_id=? AND COALESCE(deleted,0)=0 AND ((lower(from_user)=lower(?) AND lower(to_user)=lower(?)) OR (lower(from_user)=lower(?) AND lower(to_user)=lower(?)))"
     ).bind(me, (/* @__PURE__ */ new Date()).toISOString(), tid, me, other, other, me).run();
-    return jr5({ ok: true }, headers);
+    return jr6({ ok: true }, headers);
   }
   if (sub === "/history" && method === "GET") {
-    if (!isOwner(env, me)) return jr5({ error: "Owner only" }, headers, 403);
+    if (!isOwner(env, me)) return jr6({ error: "Owner only" }, headers, 403);
     const u = String(url.searchParams.get("user") || "").trim();
-    if (!u) return jr5({ error: "user required" }, headers, 400);
+    if (!u) return jr6({ error: "user required" }, headers, 400);
     const groups = await loadGroups(env, tid);
     const grpName = {};
     groups.forEach((g) => {
@@ -46791,18 +47103,18 @@ async function handle32(request, env, ctx, url, sess) {
       convs[ck].at = m.at;
     }
     const conversations = Object.values(convs).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return jr5({ ok: true, user: u, conversations }, headers);
+    return jr6({ ok: true, user: u, conversations }, headers);
   }
   if (sub === "/read" && method === "POST") {
     const b = await readJson5(request);
     const other = String(b.with || "").trim();
-    if (!other) return jr5({ error: "with required" }, headers, 400);
+    if (!other) return jr6({ error: "with required" }, headers, 400);
     await env.DB.prepare(
       "UPDATE messages SET seen=1 WHERE tenant_id=? AND lower(to_user)=lower(?) AND lower(from_user)=lower(?) AND seen=0"
     ).bind(tid, me, other).run();
-    return jr5({ ok: true }, headers);
+    return jr6({ ok: true }, headers);
   }
-  return jr5({ error: "Not found: " + sub }, headers, 404);
+  return jr6({ error: "Not found: " + sub }, headers, 404);
 }
 
 // src/routes/memos.js
@@ -46845,7 +47157,7 @@ async function ensure__raw3(env) {
   READY4 = true;
 }
 var ensure6 = onceMigration(ensure__raw3);
-function jr6(o, h, s = 200) {
+function jr7(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
 async function readJson6(r) {
@@ -47002,9 +47314,9 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   doc.text(L2, y, "Signed electronically via the Mostlane Portal.", { size: 8.5, grey: true });
   return doc.bytes();
 }
-async function handle33(request, env, ctx, url, sess) {
+async function handle34(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
-  if (!sess) return jr6({ error: "Not authenticated" }, headers, 401);
+  if (!sess) return jr7({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -47012,7 +47324,7 @@ async function handle33(request, env, ctx, url, sess) {
   await ensure6(env);
   const needFull = async () => {
     if (!await isFull2(env, tid, me)) {
-      return jr6({ error: "Admins only" }, headers, 403);
+      return jr7({ error: "Admins only" }, headers, 403);
     }
     return null;
   };
@@ -47025,25 +47337,25 @@ async function handle33(request, env, ctx, url, sess) {
     const id = parseInt(b.id, 10) || 0;
     if (id) {
       const row = await env.DB.prepare("SELECT status FROM memos WHERE tenant_id=? AND id=?").bind(tid, id).first();
-      if (!row) return jr6({ error: "Not found" }, headers, 404);
-      if (row.status === "sent") return jr6({ error: "Already sent \u2014 can't edit" }, headers, 409);
+      if (!row) return jr7({ error: "Not found" }, headers, 404);
+      if (row.status === "sent") return jr7({ error: "Already sent \u2014 can't edit" }, headers, 409);
       await env.DB.prepare("UPDATE memos SET m_to=?, m_from=?, m_cc=?, m_date=?, m_re=?, body=?, recipients=? WHERE tenant_id=? AND id=?").bind(...fields, recips, tid, id).run();
-      return jr6({ ok: true, id }, headers);
+      return jr7({ ok: true, id }, headers);
     }
     const res = await env.DB.prepare(
       "INSERT INTO memos (tenant_id, status, m_to, m_from, m_cc, m_date, m_re, body, recipients, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
     ).bind(tid, "draft", ...fields, recips, me, (/* @__PURE__ */ new Date()).toISOString()).run();
-    return jr6({ ok: true, id: res.meta ? res.meta.last_row_id : null }, headers, 201);
+    return jr7({ ok: true, id: res.meta ? res.meta.last_row_id : null }, headers, 201);
   }
   if (sub === "/send" && method === "POST") {
     const bad = await needFull();
     if (bad) return bad;
     const b = await readJson6(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr6({ error: "id required" }, headers, 400);
+    if (!id) return jr7({ error: "id required" }, headers, 400);
     const memo = await env.DB.prepare("SELECT * FROM memos WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!memo) return jr6({ error: "Not found" }, headers, 404);
-    if (memo.status === "sent") return jr6({ error: "Already sent" }, headers, 409);
+    if (!memo) return jr7({ error: "Not found" }, headers, 404);
+    if (memo.status === "sent") return jr7({ error: "Already sent" }, headers, 409);
     const at = (/* @__PURE__ */ new Date()).toISOString();
     await env.DB.prepare("UPDATE memos SET status='sent', sent_at=? WHERE tenant_id=? AND id=?").bind(at, tid, id).run();
     const author = memo.created_by || me;
@@ -47060,14 +47372,14 @@ async function handle33(request, env, ctx, url, sess) {
         tag: "memo:" + id
       }));
     });
-    return jr6({ ok: true, id, recipients: users.length }, headers);
+    return jr7({ ok: true, id, recipients: users.length }, headers);
   }
   if (sub === "/delete" && method === "POST") {
     const bad = await needFull();
     if (bad) return bad;
     const b = await readJson6(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr6({ error: "id required" }, headers, 400);
+    if (!id) return jr7({ error: "id required" }, headers, 400);
     try {
       const acks = (await env.DB.prepare("SELECT doc_key, sig_key FROM memo_acks WHERE tenant_id=? AND memo_id=?").bind(tid, id).all()).results || [];
       for (const a of acks) {
@@ -47088,7 +47400,7 @@ async function handle33(request, env, ctx, url, sess) {
     }
     await env.DB.prepare("DELETE FROM memos WHERE tenant_id=? AND id=?").bind(tid, id).run();
     await env.DB.prepare("DELETE FROM memo_acks WHERE tenant_id=? AND memo_id=?").bind(tid, id).run();
-    return jr6({ ok: true }, headers);
+    return jr7({ ok: true }, headers);
   }
   if (sub === "/list" && method === "GET") {
     const bad = await needFull();
@@ -47106,15 +47418,15 @@ async function handle33(request, env, ctx, url, sess) {
       }
       memos.push({ id: m.id, status: m.status, to: m.m_to, from: m.m_from, cc: m.m_cc, date: m.m_date, re: m.m_re, body: m.body, recipients: recips, created_at: m.created_at, sent_at: m.sent_at, signed, total });
     }
-    return jr6({ ok: true, memos }, headers);
+    return jr7({ ok: true, memos }, headers);
   }
   if (sub === "/status" && method === "GET") {
     const bad = await needFull();
     if (bad) return bad;
     const id = parseInt(url.searchParams.get("id"), 10);
-    if (!id) return jr6({ error: "id required" }, headers, 400);
+    if (!id) return jr7({ error: "id required" }, headers, 400);
     const memo = await env.DB.prepare("SELECT * FROM memos WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!memo) return jr6({ error: "Not found" }, headers, 404);
+    if (!memo) return jr7({ error: "Not found" }, headers, 404);
     const acks = (await env.DB.prepare("SELECT username, signed_at, doc_key, ip FROM memo_acks WHERE tenant_id=? AND memo_id=?").bind(tid, id).all()).results || [];
     const ackMap = {}, docMap = {}, ipMap = {};
     acks.forEach((a) => {
@@ -47133,7 +47445,7 @@ async function handle33(request, env, ctx, url, sess) {
       if (s.docKey) s.doc = await signedFileUrl(env, url.origin, "/staff/doc", s.docKey);
       delete s.docKey;
     }
-    return jr6({ ok: true, memo: { id: memo.id, re: memo.m_re, from: memo.m_from, sent_at: memo.sent_at }, signed, unsigned }, headers);
+    return jr7({ ok: true, memo: { id: memo.id, re: memo.m_re, from: memo.m_from, sent_at: memo.sent_at }, signed, unsigned }, headers);
   }
   if (sub === "/pending" && method === "GET") {
     const { results } = await env.DB.prepare(
@@ -47144,26 +47456,26 @@ async function handle33(request, env, ctx, url, sess) {
       const r = parseRecips(m);
       return !r || r.includes(meLc);
     });
-    return jr6({ ok: true, memos: mine.map((m) => ({ id: m.id, re: m.m_re, from: m.m_from, at: m.sent_at })) }, headers);
+    return jr7({ ok: true, memos: mine.map((m) => ({ id: m.id, re: m.m_re, from: m.m_from, at: m.sent_at })) }, headers);
   }
   if (sub === "/one" && method === "GET") {
     const id = parseInt(url.searchParams.get("id"), 10);
-    if (!id) return jr6({ error: "id required" }, headers, 400);
+    if (!id) return jr7({ error: "id required" }, headers, 400);
     const m = await env.DB.prepare("SELECT * FROM memos WHERE tenant_id=? AND id=? AND status='sent'").bind(tid, id).first();
-    if (!m) return jr6({ error: "Not found" }, headers, 404);
+    if (!m) return jr7({ error: "Not found" }, headers, 404);
     const a = await env.DB.prepare("SELECT signed_at FROM memo_acks WHERE tenant_id=? AND memo_id=? AND lower(username)=lower(?)").bind(tid, id, me).first();
-    return jr6({ ok: true, memo: { id: m.id, to: m.m_to, from: m.m_from, cc: m.m_cc, date: m.m_date, re: m.m_re, body: m.body, sent_at: m.sent_at }, signed: !!(a && a.signed_at) }, headers);
+    return jr7({ ok: true, memo: { id: m.id, to: m.m_to, from: m.m_from, cc: m.m_cc, date: m.m_date, re: m.m_re, body: m.body, sent_at: m.sent_at }, signed: !!(a && a.signed_at) }, headers);
   }
   if (sub === "/ack" && method === "POST") {
     const b = await readJson6(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr6({ error: "id required" }, headers, 400);
+    if (!id) return jr7({ error: "id required" }, headers, 400);
     const memo = await env.DB.prepare("SELECT * FROM memos WHERE tenant_id=? AND id=? AND status='sent'").bind(tid, id).first();
-    if (!memo) return jr6({ error: "Memo not found" }, headers, 404);
+    if (!memo) return jr7({ error: "Memo not found" }, headers, 404);
     const rset = parseRecips(memo);
-    if (rset && !rset.includes(lc2(me))) return jr6({ error: "This memo wasn't sent to you" }, headers, 403);
+    if (rset && !rset.includes(lc2(me))) return jr7({ error: "This memo wasn't sent to you" }, headers, 403);
     const existing = await env.DB.prepare("SELECT signed_at FROM memo_acks WHERE tenant_id=? AND memo_id=? AND lower(username)=lower(?)").bind(tid, id, me).first();
-    if (existing && existing.signed_at) return jr6({ ok: true, already: true }, headers);
+    if (existing && existing.signed_at) return jr7({ ok: true, already: true }, headers);
     const urow = await env.DB.prepare("SELECT first_name, last_name FROM users WHERE tenant_id=? AND lower(username)=lower(?)").bind(tid, me).first();
     const signerName = urow ? ((urow.first_name || "") + " " + (urow.last_name || "")).trim() || me : me;
     const at = (/* @__PURE__ */ new Date()).toISOString();
@@ -47190,9 +47502,9 @@ async function handle33(request, env, ctx, url, sess) {
     await env.DB.prepare(
       "INSERT INTO memo_acks (tenant_id, memo_id, username, signed_at, doc_key, sig_key, ip) VALUES (?,?,?,?,?,?,?) ON CONFLICT(tenant_id, memo_id, username) DO UPDATE SET signed_at=excluded.signed_at, doc_key=excluded.doc_key, sig_key=excluded.sig_key, ip=excluded.ip"
     ).bind(tid, id, me, at, docKey, sigKey, ip || null).run();
-    return jr6({ ok: true, signed_at: at }, headers);
+    return jr7({ ok: true, signed_at: at }, headers);
   }
-  return jr6({ error: "Not found: " + sub }, headers, 404);
+  return jr7({ error: "Not found: " + sub }, headers, 404);
 }
 
 // src/routes/documents.js
@@ -47533,7 +47845,7 @@ async function ensure__raw4(env) {
   READY5 = true;
 }
 var ensure7 = onceMigration(ensure__raw4);
-function jr7(o, h, s = 200) {
+function jr8(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
 async function readJson7(r) {
@@ -47592,16 +47904,16 @@ function jpegOrNull(bytes, key) {
   if (!bytes) return null;
   return key && /\.jpg$/i.test(key) ? bytes : bytes[0] === 255 && bytes[1] === 216 ? bytes : null;
 }
-async function handle34(request, env, ctx, url, sess) {
+async function handle35(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
-  if (!sess) return jr7({ error: "Not authenticated" }, headers, 401);
+  if (!sess) return jr8({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/documents(?=\/|$)/, "") || "/";
   await ensure7(env);
   const needFull = async () => {
-    if (!await isFull3(env, tid, me)) return jr7({ error: "Admins only" }, headers, 403);
+    if (!await isFull3(env, tid, me)) return jr8({ error: "Admins only" }, headers, 403);
     return null;
   };
   if (sub === "/template" && method === "POST") {
@@ -47610,20 +47922,20 @@ async function handle34(request, env, ctx, url, sess) {
     const b = await readJson7(request);
     const title = String(b.title || "").trim();
     const body = String(b.body || "");
-    if (!title) return jr7({ error: "Title required" }, headers, 400);
+    if (!title) return jr8({ error: "Title required" }, headers, 400);
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const id = parseInt(b.id, 10) || 0;
     if (id) {
       const row = await env.DB.prepare("SELECT id FROM doc_templates WHERE tenant_id=? AND id=?").bind(tid, id).first();
-      if (!row) return jr7({ error: "Not found" }, headers, 404);
+      if (!row) return jr8({ error: "Not found" }, headers, 404);
       await env.DB.prepare("UPDATE doc_templates SET title=?, body=?, updated_at=? WHERE tenant_id=? AND id=?").bind(title, body, now2, tid, id).run();
-      return jr7({ ok: true, id }, headers);
+      return jr8({ ok: true, id }, headers);
     }
     const res = await env.DB.prepare("INSERT INTO doc_templates (tenant_id, title, body, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?)").bind(tid, title, body, me, now2, now2).run();
     const newId5 = res.meta ? res.meta.last_row_id : 0;
     const ref = "MOS-DOC-" + String(newId5).padStart(4, "0");
     await env.DB.prepare("UPDATE doc_templates SET ref=? WHERE tenant_id=? AND id=?").bind(ref, tid, newId5).run();
-    return jr7({ ok: true, id: newId5, ref }, headers, 201);
+    return jr8({ ok: true, id: newId5, ref }, headers, 201);
   }
   if (sub === "/templates" && method === "GET") {
     const bad = await needFull();
@@ -47635,39 +47947,39 @@ async function handle34(request, env, ctx, url, sess) {
       out.push({ id: t.id, ref: t.ref, title: t.title, body: t.body, updated_at: t.updated_at, sent: c && c.total || 0, signed: c && c.signed || 0 });
     }
     const hasSig = !!await issuerSigKey(env, tid, me);
-    return jr7({ ok: true, templates: out, hasIssuerSignature: hasSig }, headers);
+    return jr8({ ok: true, templates: out, hasIssuerSignature: hasSig }, headers);
   }
   if (sub === "/template-delete" && method === "POST") {
     const bad = await needFull();
     if (bad) return bad;
     const b = await readJson7(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr7({ error: "id required" }, headers, 400);
+    if (!id) return jr8({ error: "id required" }, headers, 400);
     await env.DB.prepare("DELETE FROM doc_templates WHERE tenant_id=? AND id=?").bind(tid, id).run();
-    return jr7({ ok: true }, headers);
+    return jr8({ ok: true }, headers);
   }
   if (sub === "/issuer-signature" && method === "POST") {
     const bad = await needFull();
     if (bad) return bad;
     const b = await readJson7(request);
     const p = parseDataUrl(b.signature);
-    if (!p) return jr7({ error: "A drawn signature is required" }, headers, 400);
+    if (!p) return jr8({ error: "A drawn signature is required" }, headers, 400);
     const key = `docsig/${tid}/issuer/${safeName6(me)}.${p.ext}`;
     await env.JOB_FILES.put(key, p.bytes, { httpMetadata: { contentType: "image/" + (p.isJpeg ? "jpeg" : "png") } });
     await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, issuerCfgKey(me), key).run();
-    return jr7({ ok: true }, headers);
+    return jr8({ ok: true }, headers);
   }
   if (sub === "/issuer-signature" && method === "GET") {
     const bad = await needFull();
     if (bad) return bad;
-    return jr7({ ok: true, has: !!await issuerSigKey(env, tid, me) }, headers);
+    return jr8({ ok: true, has: !!await issuerSigKey(env, tid, me) }, headers);
   }
   if (sub === "/preview" && method === "GET") {
     const bad = await needFull();
     if (bad) return bad;
     const id = parseInt(url.searchParams.get("id"), 10);
     const t = await env.DB.prepare("SELECT * FROM doc_templates WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!t) return jr7({ error: "Not found" }, headers, 404);
+    if (!t) return jr8({ error: "Not found" }, headers, 404);
     const sigKey = await issuerSigKey(env, tid, me);
     const sigBytes = jpegOrNull(await loadBytes(env, sigKey), sigKey);
     const pdf = buildSignDocPdf({ ref: t.ref, title: t.title, body: t.body }, {
@@ -47683,12 +47995,12 @@ async function handle34(request, env, ctx, url, sess) {
     const b = await readJson7(request);
     const id = parseInt(b.id, 10);
     const recips = (Array.isArray(b.recipients) ? b.recipients : []).map((x) => String(x || "").trim()).filter(Boolean);
-    if (!id) return jr7({ error: "Document id required" }, headers, 400);
-    if (!recips.length) return jr7({ error: "Pick at least one recipient" }, headers, 400);
+    if (!id) return jr8({ error: "Document id required" }, headers, 400);
+    if (!recips.length) return jr8({ error: "Pick at least one recipient" }, headers, 400);
     const t = await env.DB.prepare("SELECT * FROM doc_templates WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!t) return jr7({ error: "Document not found" }, headers, 404);
+    if (!t) return jr8({ error: "Document not found" }, headers, 404);
     const sigKey = await issuerSigKey(env, tid, me);
-    if (!sigKey) return jr7({ error: "Set your signature first (Documents \u2192 My signature), then send." }, headers, 400);
+    if (!sigKey) return jr8({ error: "Set your signature first (Documents \u2192 My signature), then send." }, headers, 400);
     const at = (/* @__PURE__ */ new Date()).toISOString();
     const issuerName = await displayName2(env, tid, me);
     let sent = 0;
@@ -47709,13 +48021,13 @@ async function handle34(request, env, ctx, url, sess) {
       }
       sent++;
     }
-    return jr7({ ok: true, sent }, headers);
+    return jr8({ ok: true, sent }, headers);
   }
   if (sub === "/status" && method === "GET") {
     const bad = await needFull();
     if (bad) return bad;
     const id = parseInt(url.searchParams.get("id"), 10);
-    if (!id) return jr7({ error: "id required" }, headers, 400);
+    if (!id) return jr8({ error: "id required" }, headers, 400);
     const { results } = await env.DB.prepare("SELECT * FROM doc_sends WHERE tenant_id=? AND template_id=? ORDER BY status, username").bind(tid, id).all();
     const signed = [], pending = [];
     for (const s of results || []) {
@@ -47729,21 +48041,21 @@ async function handle34(request, env, ctx, url, sess) {
       }
     }
     signed.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    return jr7({ ok: true, signed, pending }, headers);
+    return jr8({ ok: true, signed, pending }, headers);
   }
   if (sub === "/pending" && method === "GET") {
     const { results } = await env.DB.prepare(
       "SELECT id, template_id, ref, title_snapshot, issued_by, issuer_name, issued_at FROM doc_sends WHERE tenant_id=? AND status='pending' AND lower(username)=lower(?) ORDER BY issued_at ASC"
     ).bind(tid, me).all();
-    return jr7({ ok: true, documents: (results || []).map((s) => ({ id: s.id, ref: s.ref, title: s.title_snapshot, issuedBy: s.issuer_name || s.issued_by, at: s.issued_at })) }, headers);
+    return jr8({ ok: true, documents: (results || []).map((s) => ({ id: s.id, ref: s.ref, title: s.title_snapshot, issuedBy: s.issuer_name || s.issued_by, at: s.issued_at })) }, headers);
   }
   if (sub === "/one" && method === "GET") {
     const id = parseInt(url.searchParams.get("id"), 10);
-    if (!id) return jr7({ error: "id required" }, headers, 400);
+    if (!id) return jr8({ error: "id required" }, headers, 400);
     const s = await env.DB.prepare("SELECT * FROM doc_sends WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!s) return jr7({ error: "Not found" }, headers, 404);
-    if (lc3(s.username) !== lc3(me) && !await isFull3(env, tid, me)) return jr7({ error: "This document wasn't sent to you" }, headers, 403);
-    return jr7({ ok: true, doc: {
+    if (!s) return jr8({ error: "Not found" }, headers, 404);
+    if (lc3(s.username) !== lc3(me) && !await isFull3(env, tid, me)) return jr8({ error: "This document wasn't sent to you" }, headers, 403);
+    return jr8({ ok: true, doc: {
       id: s.id,
       ref: s.ref,
       title: s.title_snapshot,
@@ -47755,11 +48067,11 @@ async function handle34(request, env, ctx, url, sess) {
   if (sub === "/sign" && method === "POST") {
     const b = await readJson7(request);
     const id = parseInt(b.id, 10);
-    if (!id) return jr7({ error: "id required" }, headers, 400);
+    if (!id) return jr8({ error: "id required" }, headers, 400);
     const s = await env.DB.prepare("SELECT * FROM doc_sends WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    if (!s) return jr7({ error: "Document not found" }, headers, 404);
-    if (lc3(s.username) !== lc3(me)) return jr7({ error: "This document wasn't sent to you" }, headers, 403);
-    if (s.status === "signed") return jr7({ ok: true, already: true }, headers);
+    if (!s) return jr8({ error: "Document not found" }, headers, 404);
+    if (lc3(s.username) !== lc3(me)) return jr8({ error: "This document wasn't sent to you" }, headers, 403);
+    if (s.status === "signed") return jr8({ ok: true, already: true }, headers);
     const at = (/* @__PURE__ */ new Date()).toISOString();
     const ts = Date.now();
     const ip = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "").split(",")[0].trim() || "";
@@ -47803,9 +48115,9 @@ async function handle34(request, env, ctx, url, sess) {
         tag: "doc-signed:" + id
       }));
     }
-    return jr7({ ok: true, signed_at: at }, headers);
+    return jr8({ ok: true, signed_at: at }, headers);
   }
-  return jr7({ error: "Not found: " + sub }, headers, 404);
+  return jr8({ error: "Not found: " + sub }, headers, 404);
 }
 
 // src/index.js
@@ -47873,7 +48185,7 @@ function tenantOut(r) {
     current: r.is_current ? 1 : 0
   };
 }
-async function handle35(request, env, ctx, url, sess) {
+async function handle36(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -47947,10 +48259,10 @@ async function handle35(request, env, ctx, url, sess) {
     let jobs = [];
     try {
       const code = String(Number(num5));
-      const { results: jr8 } = await db.prepare(
+      const { results: jr9 } = await db.prepare(
         "SELECT id, ref, status, created_at, completed_at, data FROM sla_jobs_archive WHERE tenant_id=? AND site_code=? ORDER BY COALESCE(completed_at,created_at) DESC LIMIT 500"
       ).bind(tenantId, code).all();
-      jobs = (jr8 || []).map((r) => {
+      jobs = (jr9 || []).map((r) => {
         let d = {};
         try {
           d = JSON.parse(r.data || "{}") || {};
@@ -48193,7 +48505,7 @@ function normIso(s) {
   const m = String(s || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
   return m ? `${m[1]}-${String(m[2]).padStart(2, "0")}-${String(m[3]).padStart(2, "0")}` : null;
 }
-async function handle36(request, env, ctx, url, sess) {
+async function handle37(request, env, ctx, url, sess) {
   const db = env.PO_DB;
   if (!db) return error("Accounts database not bound (PO_DB)", 500, env, request);
   const path = url.pathname.replace(/^\/accounts/, "") || "/";
@@ -48207,7 +48519,7 @@ async function handle36(request, env, ctx, url, sess) {
   const office = perms.FullAccess === "Yes" || perms.PurchaseOrders === "Yes" && !field;
   if (!office) return error("Not allowed", 403, env, request);
   const q = url.searchParams;
-  const jr8 = (d, status) => json(d, status ? { status } : {}, env, request);
+  const jr9 = (d, status) => json(d, status ? { status } : {}, env, request);
   const bodyOf = async () => {
     try {
       return await request.json();
@@ -48216,16 +48528,16 @@ async function handle36(request, env, ctx, url, sess) {
     }
   };
   try {
-    if (path === "/upload" && method === "POST") return jr8(await uploadDoc(env, db, sess, url.origin, request));
-    if (path === "/docs" && method === "GET") return jr8(await listDocs(env, db, sess, url.origin, q));
-    if (path === "/doc" && method === "GET") return jr8(await getDoc(env, db, sess, url.origin, q));
-    if (path === "/doc-update" && method === "POST") return jr8(await updateDoc(db, sess, await bodyOf()));
-    if (path === "/doc-delete" && method === "POST") return jr8(await deleteDoc(env, db, sess, await bodyOf()));
-    if (path === "/doc-read" && method === "POST") return jr8(await rereadDoc(env, db, sess, await bodyOf()));
-    if (path === "/lines" && method === "GET") return jr8(await listLines(db, sess, q));
-    if (path === "/line-update" && method === "POST") return jr8(await updateLine(db, sess, await bodyOf()));
-    if (path === "/suppliers" && method === "GET") return jr8(await suppliersChecklist(db, sess, q));
-    if (path === "/supplier-check" && method === "POST") return jr8(await setSupplierCheck(db, sess, await bodyOf()));
+    if (path === "/upload" && method === "POST") return jr9(await uploadDoc(env, db, sess, url.origin, request));
+    if (path === "/docs" && method === "GET") return jr9(await listDocs(env, db, sess, url.origin, q));
+    if (path === "/doc" && method === "GET") return jr9(await getDoc(env, db, sess, url.origin, q));
+    if (path === "/doc-update" && method === "POST") return jr9(await updateDoc(db, sess, await bodyOf()));
+    if (path === "/doc-delete" && method === "POST") return jr9(await deleteDoc(env, db, sess, await bodyOf()));
+    if (path === "/doc-read" && method === "POST") return jr9(await rereadDoc(env, db, sess, await bodyOf()));
+    if (path === "/lines" && method === "GET") return jr9(await listLines(db, sess, q));
+    if (path === "/line-update" && method === "POST") return jr9(await updateLine(db, sess, await bodyOf()));
+    if (path === "/suppliers" && method === "GET") return jr9(await suppliersChecklist(db, sess, q));
+    if (path === "/supplier-check" && method === "POST") return jr9(await setSupplierCheck(db, sess, await bodyOf()));
     return error("Not found: " + path, 404, env, request);
   } catch (e) {
     console.error("Accounts route error:", e && e.message);
@@ -48765,7 +49077,7 @@ var JOB_TYPES = {
   firestop: "firestopping"
 };
 var HQ_COORD = { lat: 50.8607, lon: -1.261 };
-function haversineMi2(a, b) {
+function haversineMi3(a, b) {
   if (!a || !b) return null;
   const R2 = 3958.8, tr = Math.PI / 180;
   const dLat = (b.lat - a.lat) * tr, dLon = (b.lon - a.lon) * tr;
@@ -48773,7 +49085,7 @@ function haversineMi2(a, b) {
   return 2 * R2 * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 var travelMin = (a, b) => {
-  const mi = haversineMi2(a, b);
+  const mi = haversineMi3(a, b);
   return mi == null ? 30 : Math.max(10, Math.round(mi * 1.25 / 30 * 60 / 5) * 5);
 };
 var hmToMin = (s) => {
@@ -48785,7 +49097,7 @@ var minToHm = (t) => {
   return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
 };
 var _geoCache = /* @__PURE__ */ new Map();
-async function geocodePostcode2(pc) {
+async function geocodePostcode3(pc) {
   const key = String(pc || "").toUpperCase().replace(/\s+/g, "");
   if (!key) return null;
   if (_geoCache.has(key)) return _geoCache.get(key);
@@ -48828,7 +49140,7 @@ async function coordsForJob(env, tid, j) {
     } catch {
     }
   }
-  return pc ? await geocodePostcode2(pc) : null;
+  return pc ? await geocodePostcode3(pc) : null;
 }
 var DAY_KEYS = ["sundayHours", "mondayHours", "tuesdayHours", "wednesdayHours", "thursdayHours", "fridayHours", "saturdayHours"];
 function parseHours(s) {
@@ -49423,7 +49735,7 @@ async function toolFindVehicle(env, tid, caps2, query) {
     return { error: "vehicle lookup failed" };
   }
 }
-async function handle37(request, env, ctx, url, sess) {
+async function handle38(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/ai(?=\/|$)/, "") || "/";
   const headers = corsHeaders(env, request);
@@ -49854,7 +50166,7 @@ function publicSite(s) {
     cameras: (s.cameras || []).map((c) => ({ id: c.id, name: c.name, ch: c.ch }))
   };
 }
-async function handle38(request, env, ctx, url, sess) {
+async function handle39(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -50516,7 +50828,7 @@ async function upsertInboundTask(env, ctx, tid, b) {
   }))));
   return { ok: true, id, created, assignees, dueDate };
 }
-async function handle39(request, env, ctx, url, sess) {
+async function handle40(request, env, ctx, url, sess) {
   const methodTop = request.method.toUpperCase();
   const subTop = url.pathname.replace(/^\/tasks(?=\/|$)/, "") || "/";
   if (subTop === "/inbound") {
@@ -51041,7 +51353,7 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
     return { ran: false, reason: "error", error: msg };
   }
 }
-async function handle40(request, env, ctx, url, sess) {
+async function handle41(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId;
   const method = request.method.toUpperCase();
@@ -51745,7 +52057,7 @@ function elecDescription(label2) {
 - Export complete certificate to EasyCert Cloud
 - Set job as complete`;
 }
-async function handle41(request, env, ctx, url, sess) {
+async function handle42(request, env, ctx, url, sess) {
   if (!sess) return error("Unauthorised", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
@@ -52521,7 +52833,7 @@ async function seedIfEmpty(env, tid) {
     "sample"
   ).run();
 }
-async function handle42(request, env, ctx, url, sess) {
+async function handle43(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
@@ -53045,7 +53357,7 @@ function safeParse(s) {
     return null;
   }
 }
-async function handle43(request, env, ctx, url, sess) {
+async function handle44(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -53863,7 +54175,7 @@ async function anthropicStructured(env, { system, userContent, schema, toolName,
   if (!block?.input) return { ok: false, code: 422, error: "The AI didn't return a usable result." };
   return { ok: true, input: block.input };
 }
-async function handle44(request, env, ctx, url) {
+async function handle45(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -54886,7 +55198,7 @@ function computeValuation(data) {
     perCol
   };
 }
-async function handle45(request, env, ctx, url) {
+async function handle46(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -55364,7 +55676,7 @@ function sanitiseVisible(v) {
   }
   return out;
 }
-async function handle46(request, env, ctx, url, sess) {
+async function handle47(request, env, ctx, url, sess) {
   const tenantId = sess ? sess.tenantId : await resolveTenantId(env, request);
   const db = tenantDB(env, tenantId);
   const path = url.pathname;
@@ -56434,7 +56746,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg) {
     };
   });
 }
-async function handle47(request, env, ctx, url, sess) {
+async function handle48(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -56661,12 +56973,12 @@ async function getToken2(env, db, cfg) {
     method: "GET",
     headers: { client_id: accessId, sign, t, sign_method: "HMAC-SHA256", "Content-Type": "application/json" }
   });
-  const jr8 = await resp.json().catch(() => ({}));
-  if (!jr8.success || !jr8.result || !jr8.result.access_token) {
-    throw new Error("Tuya token failed: " + (jr8.msg || jr8.code || resp.status));
+  const jr9 = await resp.json().catch(() => ({}));
+  if (!jr9.success || !jr9.result || !jr9.result.access_token) {
+    throw new Error("Tuya token failed: " + (jr9.msg || jr9.code || resp.status));
   }
-  const token = jr8.result.access_token;
-  const expireSecs = Number(jr8.result.expire_time || 7200);
+  const token = jr9.result.access_token;
+  const expireSecs = Number(jr9.result.expire_time || 7200);
   await saveKV2(db, TOK_KEY, { access_token: token, expireAt: now2 + expireSecs * 1e3, region: cfg.region || "eu" });
   return token;
 }
@@ -56685,9 +56997,9 @@ async function api(env, db, cfg, method, path, body) {
   return resp.json().catch(() => ({ success: false, msg: "bad response " + resp.status }));
 }
 async function deviceStatus(env, db, cfg, deviceId) {
-  const jr8 = await api(env, db, cfg, "GET", `/v1.0/devices/${encodeURIComponent(deviceId)}/status`);
-  if (!jr8.success) throw new Error(jr8.msg || "device status failed");
-  return Array.isArray(jr8.result) ? jr8.result : [];
+  const jr9 = await api(env, db, cfg, "GET", `/v1.0/devices/${encodeURIComponent(deviceId)}/status`);
+  if (!jr9.success) throw new Error(jr9.msg || "device status failed");
+  return Array.isArray(jr9.result) ? jr9.result : [];
 }
 var STATE_KEY = "tuya:gatestate";
 async function getGateState(db) {
@@ -56700,8 +57012,8 @@ async function setGateState(db, open, by, device, at) {
 async function pulseGate(env, db, cfg) {
   const code = cfg.openCode || "switch_1";
   const value = cfg.openValue === void 0 ? true : cfg.openValue;
-  const jr8 = await api(env, db, cfg, "POST", `/v1.0/devices/${encodeURIComponent(cfg.gateDeviceId)}/commands`, { commands: [{ code, value }] });
-  return { jr: jr8, sent: { code, value } };
+  const jr9 = await api(env, db, cfg, "POST", `/v1.0/devices/${encodeURIComponent(cfg.gateDeviceId)}/commands`, { commands: [{ code, value }] });
+  return { jr: jr9, sent: { code, value } };
 }
 function friendlyGateError(msg) {
   const m = String(msg || "").toLowerCase();
@@ -56775,7 +57087,7 @@ function sanitiseWindows(arr) {
     to: toMin3(w.to) != null ? w.to : "23:59"
   })).slice(0, 14);
 }
-async function handle48(request, env, ctx, url, sess) {
+async function handle49(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -56867,8 +57179,8 @@ async function handle48(request, env, ctx, url, sess) {
       const status = await deviceStatus(env, db, cfg, deviceId);
       let info = null;
       try {
-        const jr8 = await api(env, db, cfg, "GET", `/v1.0/devices/${encodeURIComponent(deviceId)}`);
-        if (jr8.success && jr8.result) info = { name: jr8.result.name, online: jr8.result.online, category: jr8.result.category, product_name: jr8.result.product_name };
+        const jr9 = await api(env, db, cfg, "GET", `/v1.0/devices/${encodeURIComponent(deviceId)}`);
+        if (jr9.success && jr9.result) info = { name: jr9.result.name, online: jr9.result.online, category: jr9.result.category, product_name: jr9.result.product_name };
       } catch {
       }
       return json4({ ok: true, deviceId, info, status });
@@ -56880,9 +57192,9 @@ async function handle48(request, env, ctx, url, sess) {
     if (!isFull4) return json4({ ok: false, error: "Forbidden" }, 403);
     const cfg = await loadCfg(db);
     try {
-      const jr8 = await api(env, db, cfg, "GET", "/v1.0/users/devices");
-      const list = jr8.success && Array.isArray(jr8.result) ? jr8.result.map((d) => ({ id: d.id, name: d.name, online: d.online, category: d.category })) : [];
-      return json4({ ok: true, devices: list, raw: jr8.success ? void 0 : jr8.msg });
+      const jr9 = await api(env, db, cfg, "GET", "/v1.0/users/devices");
+      const list = jr9.success && Array.isArray(jr9.result) ? jr9.result.map((d) => ({ id: d.id, name: d.name, online: d.online, category: d.category })) : [];
+      return json4({ ok: true, devices: list, raw: jr9.success ? void 0 : jr9.msg });
     } catch (e) {
       return json4({ ok: false, error: String(e && e.message || e) }, 502);
     }
@@ -56910,16 +57222,16 @@ async function handle48(request, env, ctx, url, sess) {
       }
     }
     try {
-      const { jr: jr8, sent } = await pulseGate(env, db, cfg);
-      if (!jr8.success) {
+      const { jr: jr9, sent } = await pulseGate(env, db, cfg);
+      if (!jr9.success) {
         let offline = false;
         try {
           const info = await api(env, db, cfg, "GET", `/v1.0/devices/${encodeURIComponent(cfg.gateDeviceId)}`);
           if (info && info.success && info.result && info.result.online === false) offline = true;
         } catch (e) {
         }
-        const err = offline ? "The gate controller is offline \u2014 no internet or power right now, so it didn't get the command. Check its power and WiFi. The fob/keypad still work." : friendlyGateError(jr8.msg);
-        return json4({ ok: false, error: err, offline, raw: jr8.msg || "" }, 502);
+        const err = offline ? "The gate controller is offline \u2014 no internet or power right now, so it didn't get the command. Check its power and WiFi. The fob/keypad still work." : friendlyGateError(jr9.msg);
+        return json4({ ok: false, error: err, offline, raw: jr9.msg || "" }, 502);
       }
       const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
       await setGateState(db, wantOpen, user, cfg.gateDeviceId, nowIso2);
@@ -57131,7 +57443,7 @@ async function orgSites(env, tid, org) {
   sites.sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
   return sites;
 }
-async function handle49(request, env, ctx, url, sess) {
+async function handle50(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -57360,7 +57672,7 @@ async function loadMap(db) {
 async function saveMap(db, m) {
   await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, KEY3(db.tenantId), JSON.stringify(m)).run();
 }
-async function handle50(request, env, ctx, url, sess) {
+async function handle51(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -57549,7 +57861,7 @@ function mapStatus(map, name) {
   const done = /complete|closed|done|invoic|finish/i.test(name || "");
   return { portal: done ? "Complete" : "Pending", done };
 }
-async function handle51(request, env, ctx, url, sess) {
+async function handle52(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -57868,7 +58180,7 @@ async function requireCommsAdmin(env, request) {
     return { err: error("Forbidden", 403, env, request) };
   return { sess };
 }
-async function handle52(request, env, ctx, url, sess) {
+async function handle53(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -58008,7 +58320,7 @@ var ROUTES = [
   ["*", "/upload-asset-image", handle16],
   ["*", "/upload-asset-thumb", handle16],
   ["*", "/delete-asset-image", handle16],
-  ["*", "/sla/workever", handle51],
+  ["*", "/sla/workever", handle52],
   // Workever sync (longest prefix wins over /sla)
   ["*", "/sla", handle12],
   ["*", "/stats", handle26],
@@ -58018,19 +58330,21 @@ var ROUTES = [
   // employee records (qualifications, insurances, licences, licence checks)
   ["*", "/privacy", handle29],
   // GDPR data export + erasure
+  ["*", "/fleet-live", handle32],
+  // live van map + nearest-vans (longest prefix wins over /fleet)
   ["*", "/fleet", handle31],
   // fleet reports + driver mapping
   ["*", "/push", handle],
   // web push subscriptions + test send
-  ["*", "/messages", handle32],
+  ["*", "/messages", handle33],
   // office ↔ engineer messages (Inbox)
-  ["*", "/memos", handle33],
+  ["*", "/memos", handle34],
   // company memos (draft/send/sign)
-  ["*", "/documents", handle34],
+  ["*", "/documents", handle35],
   // signable documents (library → send → sign → filed to My Documents)
   ["*", "/ts", handle3],
   // engineer timesheets + invoices + mileage
-  ["*", "/ai", handle37],
+  ["*", "/ai", handle38],
   // AI job assistant (draft → preview → create)
   ["*", "/get-sites", handle7],
   ["*", "/add-site", handle7],
@@ -58052,7 +58366,7 @@ var ROUTES = [
   // needs-a-human-eye list
   ["*", "/compliance", handle8],
   // Southern Co-op compliance certs (R2 + D1)
-  ["*", "/chapplins", handle35],
+  ["*", "/chapplins", handle36],
   // Chapplins customer: site tenants (current/previous) + directory
   ["*", "/settings", handle17],
   ["*", "/oncall", handle17],
@@ -58079,21 +58393,21 @@ var ROUTES = [
   // weekly van checks (form, grid, deadline badges)
   ["*", "/po", handle4],
   // Purchase Orders (in-portal; reads/writes PO_DB). NB /po-config above wins by longest-prefix.
-  ["*", "/accounts", handle36],
+  ["*", "/accounts", handle37],
   // standalone Accounts capture (documents/statements + supplier tick-off; reads PO_DB)
-  ["*", "/cctv", handle38],
+  ["*", "/cctv", handle39],
   // CCTV Wall: DVR site config + snapshot proxy
   ["*", "/email-intake", (req, env, ctx, url, sess) => handleApi(req, env, ctx, url, sess, worker.fetch)],
   // office view of the email→job intake (log, test box, re-run, allow-list)
-  ["*", "/tasks", handle39],
+  ["*", "/tasks", handle40],
   // recurring admin task list (deadlines, auto-complete, per-user stat)
-  ["*", "/email-tasks", handle40],
+  ["*", "/email-tasks", handle41],
   // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc", handle19],
   // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
-  ["*", "/labour", handle47],
+  ["*", "/labour", handle48],
   // daily labour log (capture/confirm days), job costing + weekly payroll
-  ["*", "/eicr", handle41],
+  ["*", "/eicr", handle42],
   // EICR tracker
   ["*", "/concerto", handle9],
   // Concerto PPM list (import the client's export, reconcile against the compliance chart)
@@ -58105,29 +58419,29 @@ var ROUTES = [
   // SiteLog timesheet PDFs (FullAccess)
   ["*", "/sitelog-map", handleMap],
   // where a phone was for a sign-in/out (signed link, public)
-  ["*", "/cablecalc", handle43],
+  ["*", "/cablecalc", handle44],
   // Cable Calculator (BS 7671 single-circuit sizing / verification)
-  ["*", "/cpd", handle42],
+  ["*", "/cpd", handle43],
   // CPD training (electricians): read material + test → logged per user for the NICEIC audit
-  ["*", "/prog", handle44],
+  ["*", "/prog", handle45],
   // job programmes (builder, revisions, client share links)
-  ["*", "/val", handle45],
+  ["*", "/val", handle46],
   // valuation sheets (line-item applications for payment)
-  ["*", "/projects", handle46],
+  ["*", "/projects", handle47],
   // Projects: list (longest prefix wins over /project)
-  ["*", "/project", handle46],
+  ["*", "/project", handle47],
   // Projects: create/get/update/link/todo/docs
   ["*", "/health/", handle24],
   // self-monitoring watchdog (/health/status, /health/events, /health/run). NB bare /health is the liveness check above.
-  ["*", "/comms", handle52],
+  ["*", "/comms", handle53],
   // customer status-email config + reschedule inbox (admin)
-  ["*", "/customer", handle52],
+  ["*", "/customer", handle53],
   // public: customer reschedule flow (token-verified)
-  ["*", "/tuya", handle48],
+  ["*", "/tuya", handle49],
   // yard gate: Tuya Cloud open command + gate-open state
-  ["*", "/client", handle49],
+  ["*", "/client", handle50],
   // external client portal (walled per-org: jobs, raise, compliance)
-  ["*", "/fra", handle50]
+  ["*", "/fra", handle51]
   // FRA works tracker: office follow-up disposition + quote copy
   // Excluded for now (separate / later systems):
   // Hours/Timesheets, Labour Planning, Check-in/out, Projects.

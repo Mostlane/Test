@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <script src="/portal-config.js?v=55"></script>
+  <script src="/portal-config.js?v=58"></script>
   <script src="/van-check-gate.js?v=4"></script>
   <script src="/timesheet-gate.js?v=1"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
@@ -346,6 +346,7 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <a class="button" href="timesheets-admin.html" id="Timesheets"><span class="emoji">⏱️</span> Timesheets</a>
     <a class="button" href="labour-log.html" id="LabourLog"><span class="emoji">🧮</span> Daily Labour</a>
     <a class="button" href="vehicles.html" id="Vehicles"><span class="emoji">🚐</span> Vehicles</a>
+    <a class="button" href="fleet-map.html" id="LiveMap"><span class="emoji">🗺️</span> Live Map</a>
     <a class="button" href="van-check.html" id="VanCheck"><span class="emoji">🚐</span> Van Check</a>
     <a class="button" href="cctv.html" id="CCTV"><span class="emoji">📹</span> CCTV Wall</a>
     <a class="button" href="yard-gate.html" id="YardGate"><span class="emoji">🚧</span> Yard Gate</a>
@@ -547,6 +548,11 @@ const MAP = window.ML_PERM_MAP || {
         const hasVan = !!String(user.VehicleAssigned || "").trim();
         const vc = document.getElementById("VanCheck");
         if (vc) vc.classList.toggle("visible", isFieldUser && hasVan);
+        // Live Van Map — OFFICE users only (Full Access or staffType "office");
+        // field engineers never see van locations. Not in MAP (no perms key), so
+        // it's toggled here; the page + /fleet-live/* endpoints enforce the same.
+        const lm = document.getElementById("LiveMap");
+        if (lm) lm.classList.toggle("visible", fullAccess || stx === "office");
         // My Tasks is an OFFICE feature — hide the tile from field engineers
         // (it's hardcoded "visible", so switch it off for them here).
         const mt = document.getElementById("MyTasks");
