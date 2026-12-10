@@ -1266,7 +1266,7 @@ const visitTag = j => (j.visitCount > 1)
       <td>
         <div class="rowactions">
           <button class="btn small" data-action="update">✏️ Edit</button>
-          ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">📍</button>` : ""}
+          ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">🏎️</button>` : ""}
           <button class="btn small" data-action="sheet">📄</button>
           <button class="btn small" data-action="view">View</button>
         </div>
@@ -1288,7 +1288,7 @@ const visitTag = j => (j.visitCount > 1)
       <div class="mjob-meta">${sched ? "🗓 " + sched : ""} ${engNames ? "· 👤 " + esc(engNames) : `<span class="noalloc">Not Allocated</span>`}</div>
       <div class="mjob-actions">
         <button class="btn small" data-action="update">✏️ Edit</button>
-        ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">📍 Nearest vans</button>` : ""}
+        ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">🏎️ Nearest vans</button>` : ""}
         <button class="btn small" data-action="sheet">📄 Sheet</button>
         <button class="btn small primary" data-action="view">Open</button>
       </div></div>`;
