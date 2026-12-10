@@ -1970,6 +1970,12 @@ async function handle2(request, env, ctx, url, sess) {
     if (!["Pending", "Approved"].includes(record.status))
       return text("Only pending or approved requests can be cancelled", 409);
     const wasApproved = record.status === "Approved";
+    if (wasApproved) {
+      const todayISO2 = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const startISO = String(record.start_date || "").slice(0, 10);
+      if (startISO && startISO <= todayISO2)
+        return text("This holiday has already started \u2014 ask the office to change or cancel it.", 409);
+    }
     await db.prepare(
       "UPDATE holidays SET status='Cancelled', cancelled_by=?, decision_at=?, cancel_note=? WHERE tenant_id=? AND id=?"
     ).bind(user, (/* @__PURE__ */ new Date()).toISOString(), wasApproved ? "Approved holiday cancelled by staff member" : null, db.tenantId, id).run();
