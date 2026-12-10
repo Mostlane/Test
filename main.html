@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <script src="/portal-config.js?v=57"></script>
+  <script src="/portal-config.js?v=58"></script>
   <script src="/van-check-gate.js?v=4"></script>
   <script src="/timesheet-gate.js?v=1"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
@@ -546,12 +546,11 @@ const MAP = window.ML_PERM_MAP || {
         const hasVan = !!String(user.VehicleAssigned || "").trim();
         const vc = document.getElementById("VanCheck");
         if (vc) vc.classList.toggle("visible", isFieldUser && hasVan);
-        // Live Van Map — TEMPORARY owner-only while the Kinesis feed is being
-        // fixed (not in MAP, so nobody gets it via perms; hidden during View As).
-        const _ownerU = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || "";
-        const _ownerNow = _ownerU === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal");
+        // Live Van Map — OFFICE users only (Full Access or staffType "office");
+        // field engineers never see van locations. Not in MAP (no perms key), so
+        // it's toggled here; the page + /fleet-live/* endpoints enforce the same.
         const lm = document.getElementById("LiveMap");
-        if (lm) lm.classList.toggle("visible", _ownerNow);
+        if (lm) lm.classList.toggle("visible", fullAccess || stx === "office");
         // My Tasks is an OFFICE feature — hide the tile from field engineers
         // (it's hardcoded "visible", so switch it off for them here).
         const mt = document.getElementById("MyTasks");

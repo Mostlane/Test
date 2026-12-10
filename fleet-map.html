@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Live Van Map</title>
-  <script src="/portal-config.js?v=57"></script>
+  <script src="/portal-config.js?v=58"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <style>
@@ -110,10 +110,12 @@
     (async () => {
       try {
         const me = await authFetch("/auth/me").then(r => r.json());
-        // TEMPORARY: owner-only while the Kinesis feed is being fixed.
-        const who = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || (me.user && me.user.Username) || "";
-        const isOwner = who === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal");
-        if (!me.ok || !isOwner) { location.href = "/main.html"; return; }
+        // Office users only: Full Access, or profile.staffType === "office".
+        // Field engineers never see van locations (the server enforces it too).
+        const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}");
+        const st = String(sessionStorage.getItem("mostlaneStaffType") || localStorage.getItem("mostlaneStaffType") || p.StaffType || (me.user && me.user.StaffType) || "").toLowerCase();
+        const isOffice = String(p.FullAccess || (me.user && me.user.FullAccess) || "").toLowerCase() === "yes" || st === "office";
+        if (!me.ok || !isOffice) { location.href = "/main.html"; return; }
       } catch { location.href = "/main.html"; return; }
 
       try { await ensureMapsLoaded(); }

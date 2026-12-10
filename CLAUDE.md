@@ -7385,7 +7385,8 @@ the auth/roles/routing, the Google key, the Routes matrix and the postcode geoco
 needs). The browser only ever calls our own worker; no Kinesis/Google token ever reaches
 the page.
 - **Backend `routes/fleetlive.js`** (mounted **`/fleet-live`**, longest-prefix wins over
-  `/fleet`; gate **FullAccess|Vehicles** so engineers can't see van locations):
+  `/fleet`; gate **OFFICE USERS ONLY** — `canFleet` = `canSeeMoney` (FullAccess or
+  profile.staffType==="office"), so field engineers can't see van locations):
   - **`getVanPositions(env,tid)`** — the shared cleaned list (`id, reg, driver, lat, lon,
     ignition(bool), speed, heading, street, town, postcode, lastSeen(ISO), private`).
     `private:true` → no location, map/nearest treat it as "Private". Cached in an
@@ -7408,28 +7409,35 @@ the page.
     + no-route vans sort to the bottom with "—"). Returns all vans sorted by drive time.
   - **GET /fleet-live/config** → `{configured, hasRefreshToken, hasCustomerId, hasGoogleKey}`
     (booleans only, no secrets) for a friendly setup check.
-- **Live Map page `fleet-map.html`** (🗺️ **Live Map** tile `LiveMap:["Vehicles"]` on
-  main.html + sidebar NAV "Live Map", Vehicles perm): **Leaflet + OSM tiles** (keyless),
-  one marker per van (reg label, green=ignition on / grey=off), click = details +
-  "last seen X min ago", side list (tap to pan), **auto-refresh every 30s without
-  resetting the zoom** (fits bounds once on first load only), "Updated hh:mm:ss",
-  >15-min-old flagged, red banner when the feed is unavailable, phone layout. Gate reads
-  `/auth/me` FullAccess|Vehicles.
+- **Live Map page `fleet-map.html`** (🗺️ **Live Map** tile `id="LiveMap"` on main.html +
+  sidebar NAV "Live Map" — both OFFICE-ONLY, not in the perms MAP: main.html toggles the
+  tile on `fullAccess || stx==="office"`, the sidebar item carries `officeOnly:true`, and
+  the page's own gate reads `/auth/me` + the cached perms/staffType for the same test):
+  **Google Maps** (the browser Maps key + lazy loader copied from sites.html;
+  Map/Satellite dropdown, `gestureHandling:"greedy"`), one marker per van = a **small 🚐
+  pill labelled with the name** (`v.driver` if assigned, else `v.reg`), drawn as an SVG
+  data-URI `Marker` icon (`vanIcon`, `optimized:false`) whose border is **green=ignition
+  on / grey=off / red=fix >15 min old**; click = InfoWindow details, side list (tap to
+  fly to + open popup), **auto-refresh every 30s without resetting the zoom** (fits bounds
+  once on first load only, capped at z13), "Updated hh:mm:ss", red banner when the feed is
+  unavailable, phone layout.
 - **"Nearest vans" button** — shared **`fleet-nearest.js`** modal (`window.MLNearest.open(
   postcode,label)`): all vans nearest-first (reg · driver · road miles 1dp · drive time
   "23 min"/"1 h 12 min" · ignition · last seen), editable postcode box when the job's is
   missing/invalid, Refresh, the "times don't show whether the engineer is free" footnote.
-  Added to the **OFFICE job views ONLY** — `job-view.html` header (📍 Nearest vans, shown
-  to FullAccess|Vehicles) + `sla-main.html` board rows/cards (📍, gated by `CAN_VANS`).
-  **NOT** the field-app pages (engineer-job/route/engineer-jobs) — the brief's "every job
-  card" can't hold against "engineers mustn't see van locations", so office-only wins.
-- **SECRETS Jamie adds in Cloudflare (mostlane-api → Settings → Variables and Secrets):**
+  Added to the **OFFICE job views ONLY** as a **🏎️** button — `job-view.html` header
+  (gated by `canMoney()`) + `sla-main.html` board rows/cards (gated by `CAN_VANS`). Both
+  gates = office users (FullAccess or staffType "office"), matching the server. **NOT** the
+  field-app pages (engineer-job/route/engineer-jobs) — engineers mustn't see van locations.
+- **SECRETS in Cloudflare (mostlane-api → Settings → Variables and Secrets):**
   **`KINESIS_REFRESH_TOKEN`** (Kinesis → Account Settings → API Integrations), and
-  **`KINESIS_CUSTOMER_ID`** (set the id straight in — the "List customers" endpoint path
-  was not supplied, so it's not guessed). `GOOGLE_MAPS_KEY` **already exists** (reused).
-  All read as Worker env vars; nothing added to wrangler.toml (no new binding — token
-  lives in app_config in the existing DB). Dormant + fails soft until both are set.
-- portal-config `?v=56`, SW `mostlane-v162` (new sidebar item). Feature is read-only
+  **`KINESIS_CUSTOMER_ID`** = **`23713781630001`** (the real Kinesis `customer` id — NOT
+  the "21364" Ref No. from the account picker; found by reading what Velocity's own live
+  map sends: `fleet-data/?customer=23713781630001`). Keep both as **SECRETS** (a plain
+  Variable gets wiped on the next git deploy — Tuya-trap). `GOOGLE_MAPS_KEY` **already
+  exists** (reused). All read as Worker env vars; nothing added to wrangler.toml (no new
+  binding — token lives in app_config). **LIVE and working (Dec 2026).**
+- portal-config `?v=58`, SW `mostlane-v164`. Feature is read-only
   against Kinesis (never sends/moves/flags). **TODO/next:** optional per-van join to the
   portal fleet registry (reg→assigned driver); the Kinesis live calls are untested here
   (no token/customer id in the dev session) — watch the first live load.

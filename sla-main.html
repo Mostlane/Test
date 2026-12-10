@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=57"></script>
+  <script src="/portal-config.js?v=58"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <meta charset="UTF-8">
   <title>Mostlane • SLA Jobs</title>
@@ -731,9 +731,13 @@ let siteClientByCode = {};      // siteCode (leading-zeros stripped) → raw sto
 let sitePhoneByCode = {};       // siteCode (leading-zeros stripped) → saved site phone number, from the sites register
 // TEMPORARY: the Nearest-vans button is OWNER-ONLY while the live van feed is
 // being fixed (the endpoint is owner-gated too). Restore the Vehicles check
-// (commented) once live.
-const CAN_VANS = (() => { try { const who = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || ""; return who === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal"); } catch (e) { return false; } })();
-// const CAN_VANS = (() => { try { const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}"); return p.FullAccess === "Yes" || p.Vehicles === "Yes"; } catch (e) { return false; } })();
+// Office users only: Full Access, or profile.staffType === "office". Field
+// engineers never see van locations. (Server /fleet-live/* enforces the same.)
+const CAN_VANS = (() => { try {
+  const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}");
+  const st = String(sessionStorage.getItem("mostlaneStaffType") || localStorage.getItem("mostlaneStaffType") || p.StaffType || "").toLowerCase();
+  return String(p.FullAccess || "").toLowerCase() === "yes" || st === "office";
+} catch (e) { return false; } })();
 let selected = new Set();
 let currentUpdateId = null, currentPdfJobId = null;
 let countdownTimerId = null;
