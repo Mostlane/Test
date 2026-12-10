@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <script src="/portal-config.js?v=56"></script>
+  <script src="/portal-config.js?v=57"></script>
   <script src="/van-check-gate.js?v=4"></script>
   <script src="/timesheet-gate.js?v=1"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
@@ -433,7 +433,6 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
 const MAP = window.ML_PERM_MAP || {
   CheckInOut: ["CheckInOut", "CheckIn/Out", "checkinBtn", "checkinhtml"],
   Vehicles: ["Vehicles", "vehiclesBtn"],
-  LiveMap: ["Vehicles"],
   Holiday: ["HolidayRequests", "Holiday", "holidayBtn"],
   EngineersHoursMenu: ["EngineersHoursMenu", "engineersHoursMenu", "engineersHoursMenuBtn"],
   HoursDashboard: ["HoursDashboard", "hours-dashboard-btn"],
@@ -547,6 +546,12 @@ const MAP = window.ML_PERM_MAP || {
         const hasVan = !!String(user.VehicleAssigned || "").trim();
         const vc = document.getElementById("VanCheck");
         if (vc) vc.classList.toggle("visible", isFieldUser && hasVan);
+        // Live Van Map — TEMPORARY owner-only while the Kinesis feed is being
+        // fixed (not in MAP, so nobody gets it via perms; hidden during View As).
+        const _ownerU = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || "";
+        const _ownerNow = _ownerU === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal");
+        const lm = document.getElementById("LiveMap");
+        if (lm) lm.classList.toggle("visible", _ownerNow);
         // My Tasks is an OFFICE feature — hide the tile from field engineers
         // (it's hardcoded "visible", so switch it off for them here).
         const mt = document.getElementById("MyTasks");

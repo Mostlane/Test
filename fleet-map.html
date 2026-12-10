@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Live Van Map</title>
-  <script src="/portal-config.js?v=56"></script>
+  <script src="/portal-config.js?v=57"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -75,10 +75,10 @@
     (async () => {
       try {
         const me = await authFetch("/auth/me").then(r => r.json());
-        if (!me.ok || !(me.user.FullAccess === "Yes" || me.user.Vehicles === "Yes")) {
-          alert("This page needs the Vehicles permission (Users Admin → Time & HR).");
-          location.href = "/main.html"; return;
-        }
+        // TEMPORARY: owner-only while the Kinesis feed is being fixed.
+        const who = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || (me.user && me.user.Username) || "";
+        const isOwner = who === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal");
+        if (!me.ok || !isOwner) { location.href = "/main.html"; return; }
       } catch { location.href = "/main.html"; return; }
 
       map = L.map("map", { zoomControl: true }).setView([51.0, -1.3], 8);

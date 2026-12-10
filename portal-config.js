@@ -1248,7 +1248,7 @@
           { label: "Hours Dashboard", href: "hours-dashboard-simple-v2.html", icon: "gauge", perms: ["HoursDashboard"] },
           // Labour Planning unlinked on request (legacy, unused) — page file kept.
           { label: "Vehicles", href: "vehicles.html", icon: "vehicles", perms: ["Vehicles"], match: ["vehicles.html", "fleet-report.html", "van-checks.html", "van-timesheet.html"] },
-          { label: "Live Map", href: "fleet-map.html", icon: "map", perms: ["Vehicles"], match: ["fleet-map.html"] },
+          { label: "Live Map", href: "fleet-map.html", icon: "map", ownerOnly: true, match: ["fleet-map.html"] },
           { label: "CCTV Wall", href: "cctv.html", icon: "eye", perms: ["__fullOnly"], match: ["cctv.html"] }
           // Yard Gate removed from the desktop sidebar — desktop uses the
           // top status banner (gateBanner above); mobile keeps the menu tile.

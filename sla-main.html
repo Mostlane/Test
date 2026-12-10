@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=56"></script>
+  <script src="/portal-config.js?v=57"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <meta charset="UTF-8">
   <title>Mostlane • SLA Jobs</title>
@@ -729,9 +729,11 @@ let chipsExpanded = false;
 let activeClient = "all";       // client / site-type bucket (all | coop | chapplins | fbc | wenzels | projects | other)
 let siteClientByCode = {};      // siteCode (leading-zeros stripped) → raw storeType/client, from the sites register
 let sitePhoneByCode = {};       // siteCode (leading-zeros stripped) → saved site phone number, from the sites register
-// Nearest-vans button shows only to office/Vehicles users (the endpoint is gated
-// too; engineers are redirected off this board). Computed once from cached perms.
-const CAN_VANS = (() => { try { const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}"); return p.FullAccess === "Yes" || p.Vehicles === "Yes"; } catch (e) { return false; } })();
+// TEMPORARY: the Nearest-vans button is OWNER-ONLY while the live van feed is
+// being fixed (the endpoint is owner-gated too). Restore the Vehicles check
+// (commented) once live.
+const CAN_VANS = (() => { try { const who = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || ""; return who === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal"); } catch (e) { return false; } })();
+// const CAN_VANS = (() => { try { const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}"); return p.FullAccess === "Yes" || p.Vehicles === "Yes"; } catch (e) { return false; } })();
 let selected = new Set();
 let currentUpdateId = null, currentPdfJobId = null;
 let countdownTimerId = null;

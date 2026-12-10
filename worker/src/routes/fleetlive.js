@@ -19,10 +19,15 @@ import { permissionsFor } from "../lib/auth.js";
 
 function jr(o, h, s = 200) { return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } }); }
 
+// TEMPORARY (Dec 2026): OWNER-ONLY while the Kinesis feed is being fixed — nobody
+// else on the portal can see or hit the live map / nearest-vans until it works.
+// To re-open to office/Vehicles once live, restore the commented body below.
 async function canFleet(env, tid, sess) {
   if (!sess) return false;
-  const p = await permissionsFor(env, tid, sess.user.username);
-  return p.FullAccess === "Yes" || p.Vehicles === "Yes";
+  const owner = String(env.OWNER_USERNAME || "Jamie Line").trim().toLowerCase();
+  return String(sess.user.username || "").trim().toLowerCase() === owner;
+  // const p = await permissionsFor(env, tid, sess.user.username);
+  // return p.FullAccess === "Yes" || p.Vehicles === "Yes";
 }
 
 const KINESIS_BASE = "https://www.velocityfleet.com";

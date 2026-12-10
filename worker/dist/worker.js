@@ -46470,8 +46470,8 @@ function jr5(o, h, s = 200) {
 }
 async function canFleet2(env, tid, sess) {
   if (!sess) return false;
-  const p = await permissionsFor(env, tid, sess.user.username);
-  return p.FullAccess === "Yes" || p.Vehicles === "Yes";
+  const owner = String(env.OWNER_USERNAME || "Jamie Line").trim().toLowerCase();
+  return String(sess.user.username || "").trim().toLowerCase() === owner;
 }
 var KINESIS_BASE = "https://www.velocityfleet.com";
 var TOKEN_KEY = "kinesis:token";
