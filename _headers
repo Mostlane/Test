@@ -257,3 +257,7 @@
   Cache-Control: no-cache
 /training-agreement.html
   Cache-Control: no-cache
+/fleet-map.html
+  Cache-Control: no-cache
+/fleet-nearest.js
+  Cache-Control: no-cache
