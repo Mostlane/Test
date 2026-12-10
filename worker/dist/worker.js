@@ -46571,7 +46571,14 @@ async function fetchLivePositions(env, tid, token) {
     e.retryable = true;
     throw e;
   }
-  if (!res.ok) throw kErr("kinesis_error", "Kinesis returned an error (" + res.status + ").");
+  if (!res.ok) {
+    let detail = "";
+    try {
+      detail = (await res.text()).slice(0, 160).replace(/\s+/g, " ").trim();
+    } catch {
+    }
+    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " \u2014 " + detail : "") + ". If 403, KINESIS_CUSTOMER_ID (" + customer + ") likely isn't the account the token was created under.");
+  }
   let data = {};
   try {
     data = await res.json();

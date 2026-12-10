@@ -108,7 +108,11 @@ async function fetchLivePositions(env, tid, token) {
   try { res = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token } }); }
   catch { throw kErr("kinesis_unreachable", "Couldn't reach Kinesis."); }
   if (res.status === 401) { const e = kErr("unauthorized", "Kinesis rejected the access token."); e.retryable = true; throw e; }
-  if (!res.ok) throw kErr("kinesis_error", "Kinesis returned an error (" + res.status + ").");
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.text()).slice(0, 160).replace(/\s+/g, " ").trim(); } catch { }
+    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " — " + detail : "") + ". If 403, KINESIS_CUSTOMER_ID (" + customer + ") likely isn't the account the token was created under.");
+  }
   let data = {};
   try { data = await res.json(); } catch { }
   const devices = Array.isArray(data.devices) ? data.devices : [];
