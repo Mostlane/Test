@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=57"></script>
+  <script src="/portal-config.js?v=58"></script>
   <meta charset="UTF-8">
   <title>Mostlane • Job Detail</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -1629,10 +1629,9 @@ async function renderSite(){
   // Nearest vans — office/Vehicles only (the endpoint is gated too; engineers
   // never load this page). Opens the shared modal with the job's postcode.
   try {
-    // TEMPORARY: owner-only while the live van feed is being fixed.
-    const _who = sessionStorage.getItem("mostlaneUser") || sessionStorage.getItem("mostlaneUsername") || localStorage.getItem("mostlaneUser") || "";
-    const _ownerNow = _who === "Jamie Line" && !localStorage.getItem("mostlaneViewAsReal");
-    if (_ownerNow && window.MLNearest) {
+    // Office users only (Full Access or staffType "office"); same rule as the
+    // money gate and the server /fleet-live/* endpoints.
+    if (canMoney() && window.MLNearest) {
       const nb = $("nearestVansBtn");
       if (nb) {
         nb.style.display = "inline-flex";
