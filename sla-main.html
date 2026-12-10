@@ -1,13 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=55"></script>
+  <script src="/portal-config.js?v=56"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <meta charset="UTF-8">
   <title>Mostlane • SLA Jobs</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <script src="auth.js"></script>
   <script src="sla-jobedit.js?v=37"></script>
+  <script src="fleet-nearest.js?v=1"></script>
   <style>
     :root{
       --ml-blue:#003b82;
@@ -728,6 +729,9 @@ let chipsExpanded = false;
 let activeClient = "all";       // client / site-type bucket (all | coop | chapplins | fbc | wenzels | projects | other)
 let siteClientByCode = {};      // siteCode (leading-zeros stripped) → raw storeType/client, from the sites register
 let sitePhoneByCode = {};       // siteCode (leading-zeros stripped) → saved site phone number, from the sites register
+// Nearest-vans button shows only to office/Vehicles users (the endpoint is gated
+// too; engineers are redirected off this board). Computed once from cached perms.
+const CAN_VANS = (() => { try { const p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}"); return p.FullAccess === "Yes" || p.Vehicles === "Yes"; } catch (e) { return false; } })();
 let selected = new Set();
 let currentUpdateId = null, currentPdfJobId = null;
 let countdownTimerId = null;
@@ -1262,6 +1266,7 @@ const visitTag = j => (j.visitCount > 1)
       <td>
         <div class="rowactions">
           <button class="btn small" data-action="update">✏️ Edit</button>
+          ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">🏎️</button>` : ""}
           <button class="btn small" data-action="sheet">📄</button>
           <button class="btn small" data-action="view">View</button>
         </div>
@@ -1283,6 +1288,7 @@ const visitTag = j => (j.visitCount > 1)
       <div class="mjob-meta">${sched ? "🗓 " + sched : ""} ${engNames ? "· 👤 " + esc(engNames) : `<span class="noalloc">Not Allocated</span>`}</div>
       <div class="mjob-actions">
         <button class="btn small" data-action="update">✏️ Edit</button>
+        ${CAN_VANS ? `<button class="btn small" data-action="nearest" title="Nearest vans">🏎️ Nearest vans</button>` : ""}
         <button class="btn small" data-action="sheet">📄 Sheet</button>
         <button class="btn small primary" data-action="view">Open</button>
       </div></div>`;
@@ -1869,6 +1875,10 @@ function onAction(e){
   }
   else if(a === "sheet") openPdfModal(id);
   else if(a === "status") openStatusMenu(id, btn);
+  else if(a === "nearest"){
+    const job = allJobs.find(j => j.id === id);
+    if(job && window.MLNearest) window.MLNearest.open((job.postcode||"").replace(/\*+$/,"").trim(), job.helpdeskRef || job.siteName || job.siteCode || "");
+  }
   else if(a === "view") location.href = "job-view.html?jobId=" + encodeURIComponent(id) + "&back=sla-main.html";
 }
 

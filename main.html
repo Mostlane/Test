@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <script src="/portal-config.js?v=55"></script>
+  <script src="/portal-config.js?v=56"></script>
   <script src="/van-check-gate.js?v=4"></script>
   <script src="/timesheet-gate.js?v=1"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
@@ -345,6 +345,7 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
          an engineer on My Timesheet — setHref routes it per person. -->
     <a class="button" href="timesheets-admin.html" id="Timesheets"><span class="emoji">⏱️</span> Timesheets</a>
     <a class="button" href="vehicles.html" id="Vehicles"><span class="emoji">🚐</span> Vehicles</a>
+    <a class="button" href="fleet-map.html" id="LiveMap"><span class="emoji">🗺️</span> Live Map</a>
     <a class="button" href="van-check.html" id="VanCheck"><span class="emoji">🚐</span> Van Check</a>
     <a class="button" href="cctv.html" id="CCTV"><span class="emoji">📹</span> CCTV Wall</a>
     <a class="button" href="yard-gate.html" id="YardGate"><span class="emoji">🚧</span> Yard Gate</a>
@@ -432,6 +433,7 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
 const MAP = window.ML_PERM_MAP || {
   CheckInOut: ["CheckInOut", "CheckIn/Out", "checkinBtn", "checkinhtml"],
   Vehicles: ["Vehicles", "vehiclesBtn"],
+  LiveMap: ["Vehicles"],
   Holiday: ["HolidayRequests", "Holiday", "holidayBtn"],
   EngineersHoursMenu: ["EngineersHoursMenu", "engineersHoursMenu", "engineersHoursMenuBtn"],
   HoursDashboard: ["HoursDashboard", "hours-dashboard-btn"],

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=55"></script>
+  <script src="/portal-config.js?v=56"></script>
   <meta charset="UTF-8">
   <title>Mostlane • Job Detail</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -12,6 +12,7 @@
   <script src="pump-form.js?v=5"></script>
   <script src="remedials-form.js?v=7"></script>
   <script src="docviewer.js?v=8"></script>
+  <script src="fleet-nearest.js?v=1"></script>
   <style>
     :root{
       --ml-blue:#003b82;
@@ -537,6 +538,7 @@
         <button id="hideClientBtn" class="btn" style="display:none;" title="Show or hide this job from the client portal">👁 Client</button>
         <button id="revisitBtn" class="btn" style="display:none;" title="Raise a linked re-visit of this job on a new date">🔁 Re-visit</button>
         <a id="headerMapBtn" class="btn" target="_blank" rel="noopener" style="display:none;">🧭 Directions</a>
+        <button id="nearestVansBtn" class="btn" style="display:none;" title="Nearest vans">🏎️ Nearest vans</button>
         <a id="poBtn" class="btn primary" href="#">Raise PO for this job</a>
       </div>
     </div>
@@ -1624,6 +1626,18 @@ async function renderSite(){
     $("headerMapBtn").href = dirUrl;
     $("headerMapBtn").style.display = "inline-flex";
   }
+  // Nearest vans — office/Vehicles only (the endpoint is gated too; engineers
+  // never load this page). Opens the shared modal with the job's postcode.
+  try {
+    const pm = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}");
+    if ((pm.FullAccess === "Yes" || pm.Vehicles === "Yes") && window.MLNearest) {
+      const nb = $("nearestVansBtn");
+      if (nb) {
+        nb.style.display = "inline-flex";
+        nb.onclick = () => window.MLNearest.open(pc, job.helpdeskRef || job.siteName || job.siteCode || "");
+      }
+    }
+  } catch (e) {}
   // "Site folder" now opens the in-portal Site Documents area (previous jobs,
   // site photos, compliance docs). Any SharePoint link is carried along as an
   // extra button inside it, not the whole feature.

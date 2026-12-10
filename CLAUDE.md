@@ -7376,6 +7376,64 @@ signs Tuya Cloud v1.0 HMAC requests server-side so a portal button drives it.
   **`yard-gate.html?setup=1`**. Live once the two secrets are set (**both as
   SECRETS** — a Text var is wiped by the next git deploy).
 
+## Live van map + "Nearest vans" (Kinesis trackers — routes/fleetlive.js + fleet-map.html — Dec 2026)
+Two features fed by the **Kinesis (Radius Telematics) `velocityfleet.com` API** (LIVE
+positions only — NO trip history / odometer / geofence / webhook; don't look for one).
+Built IN-portal (NOT the standalone single-file paste-worker the brief first asked for —
+that was the wrong shape: `mostlane-api` is the git-deployed codebase that already holds
+the auth/roles/routing, the Google key, the Routes matrix and the postcode geocoder this
+needs). The browser only ever calls our own worker; no Kinesis/Google token ever reaches
+the page.
+- **Backend `routes/fleetlive.js`** (mounted **`/fleet-live`**, longest-prefix wins over
+  `/fleet`; gate **FullAccess|Vehicles** so engineers can't see van locations):
+  - **`getVanPositions(env,tid)`** — the shared cleaned list (`id, reg, driver, lat, lon,
+    ignition(bool), speed, heading, street, town, postcode, lastSeen(ISO), private`).
+    `private:true` → no location, map/nearest treat it as "Private". Cached in an
+    **in-memory global for 30s** (per isolate — not stored history) so many open pages =
+    at most one Kinesis call / 30s; on a Kinesis failure it returns the last-good list
+    flagged `stale` + a clear `error` (the "show last positions + red banner" behaviour).
+  - **Access token** (Kinesis "refresh token" → 30-day access token) cached in **app_config
+    `kinesis:token`** (NOT KV — portal no-KV rule), refreshed at 25 days or once on a 401
+    then retried. A refresh failure returns a plain "token rejected — create a new token"
+    error, never a loop, never a stack trace/token.
+  - **GET /fleet-live/positions** → `{ok,vans,fetchedAt,stale,error}`.
+  - **GET /fleet-live/nearest?postcode=** → postcode→coords via **postcodes.io**
+    (edge-cached 30 days; 404 = "Postcode not found"); then ONE Google **classic Distance
+    Matrix** call (origins=non-private located vans, dest=the job) with
+    **`departure_time=now`** for LIVE-traffic times (`duration_in_traffic`). Deliberately
+    the **classic Distance Matrix API, not the Routes API v2 the brief sketched** — it's
+    the API this portal's existing `GOOGLE_MAPS_KEY` already has enabled, so no new Google
+    API to turn on, and it still gives live traffic. On no key / any failure → a
+    straight-line estimate **labelled "straight line"** (never a silent fallback; private
+    + no-route vans sort to the bottom with "—"). Returns all vans sorted by drive time.
+  - **GET /fleet-live/config** → `{configured, hasRefreshToken, hasCustomerId, hasGoogleKey}`
+    (booleans only, no secrets) for a friendly setup check.
+- **Live Map page `fleet-map.html`** (🗺️ **Live Map** tile `LiveMap:["Vehicles"]` on
+  main.html + sidebar NAV "Live Map", Vehicles perm): **Leaflet + OSM tiles** (keyless),
+  one marker per van (reg label, green=ignition on / grey=off), click = details +
+  "last seen X min ago", side list (tap to pan), **auto-refresh every 30s without
+  resetting the zoom** (fits bounds once on first load only), "Updated hh:mm:ss",
+  >15-min-old flagged, red banner when the feed is unavailable, phone layout. Gate reads
+  `/auth/me` FullAccess|Vehicles.
+- **"Nearest vans" button** — shared **`fleet-nearest.js`** modal (`window.MLNearest.open(
+  postcode,label)`): all vans nearest-first (reg · driver · road miles 1dp · drive time
+  "23 min"/"1 h 12 min" · ignition · last seen), editable postcode box when the job's is
+  missing/invalid, Refresh, the "times don't show whether the engineer is free" footnote.
+  Added to the **OFFICE job views ONLY** — `job-view.html` header (📍 Nearest vans, shown
+  to FullAccess|Vehicles) + `sla-main.html` board rows/cards (📍, gated by `CAN_VANS`).
+  **NOT** the field-app pages (engineer-job/route/engineer-jobs) — the brief's "every job
+  card" can't hold against "engineers mustn't see van locations", so office-only wins.
+- **SECRETS Jamie adds in Cloudflare (mostlane-api → Settings → Variables and Secrets):**
+  **`KINESIS_REFRESH_TOKEN`** (Kinesis → Account Settings → API Integrations), and
+  **`KINESIS_CUSTOMER_ID`** (set the id straight in — the "List customers" endpoint path
+  was not supplied, so it's not guessed). `GOOGLE_MAPS_KEY` **already exists** (reused).
+  All read as Worker env vars; nothing added to wrangler.toml (no new binding — token
+  lives in app_config in the existing DB). Dormant + fails soft until both are set.
+- portal-config `?v=56`, SW `mostlane-v162` (new sidebar item). Feature is read-only
+  against Kinesis (never sends/moves/flags). **TODO/next:** optional per-van join to the
+  portal fleet registry (reg→assigned driver); the Kinesis live calls are untested here
+  (no token/customer id in the dev session) — watch the first live load.
+
 ## Satellite systems
 1. **PO system — MIGRATED IN-PORTAL (14 Aug 2026).** The Purchase Order system
    now runs INSIDE the portal (`mostlane-api`), not the standalone `mostlane-po`
