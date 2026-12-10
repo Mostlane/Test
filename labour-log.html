@@ -124,6 +124,17 @@
   .settings .srow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
   .settings .srow label{font-weight:700;min-width:230px}
   #gateMsg{max-width:520px;margin:48px auto;text-align:center;color:var(--muted)}
+  .card.done{border-left:3px solid var(--ok)}
+  #dayTools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .offline{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;margin-bottom:12px;color:var(--muted);font-size:12.5px}
+  .offline b{color:var(--fg)}
+  .suggest{background:var(--card);border:1px dashed var(--line2);border-radius:14px;padding:12px 13px;margin-bottom:12px}
+  .suggest .sh{font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin-bottom:9px}
+  .schip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);background:var(--bg);color:var(--muted);border-radius:999px;padding:6px 11px;font:700 12px var(--font);cursor:pointer;margin:0 6px 6px 0}
+  .schip:hover{background:var(--chip);color:var(--brand);border-color:var(--chipln)}
+  .schip .nm{color:var(--fg)} .schip .rz{font-weight:600;color:var(--soft)}
+  .addsearch{display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap}
+  .addsearch input{flex:1;min-width:190px}
 </style>
 </head>
 <body>
@@ -159,10 +170,13 @@
         <button class="qbtn" id="dayToday">Today</button>
       </div>
     </div>
-    <div class="rule">⚖️ <b>Sign-out rule:</b> where a site has SiteLog or the person is in a tracked van, no sign-out <b>holds the day</b> until accounted for. No coverage → built from job-app taps + a route estimate (🗺 Estimated), paid and flagged. <span id="buildNote" style="color:var(--soft)">Auto-prefill from SiteLog/taps/tracker is still being wired — for now the roster loads blank to fill.</span></div>
+    <div class="rule">⚖️ <b>Sign-out rule:</b> where a site has SiteLog or the person is in a tracked van, no sign-out <b>holds the day</b> until accounted for. No coverage → built from job-app taps (🗺 From job app), paid and flagged. <span id="buildNote" style="color:var(--soft)">The list fills itself: <b>worked today</b> comes from the job app, <b>booked</b> from the scheduler. Verified SiteLog/van-tracker times come next.</span></div>
     <div id="dayState" class="savestate" style="margin-bottom:8px"></div>
+    <div id="dayTools"></div>
     <div id="dayList"></div>
-    <div class="hint">Staff come from your Users list. Pin someone (📌) and they stay on the log each day until unpinned.</div>
+    <div id="offLine"></div>
+    <div id="suggestBox"></div>
+    <div class="hint">Worked today is pulled from the job app; booked from the scheduler. Pin someone (📌) to keep them on the log every day. Use “Add someone” for a day the portal didn’t spot.</div>
   </section>
 
   <section data-pane="cal" hidden><div class="building">📅 <b>Calendar</b><br>Month / week drill-down into any day or engineer — building this next.</div></section>
@@ -210,7 +224,7 @@
   function hm(v){ if(v==null||isNaN(v))return "—"; var s=v<0?"-":""; v=Math.abs(Math.round(v)); return s+Math.floor(v/60)+"h "+String(v%60).padStart(2,"0")+"m"; }
   function money(n){ return "£"+Number(n||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}); }
 
-  var CFG=null, DAYS=[], CANMONEY=true, selDate=new Date(), TODAY=new Date();
+  var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=true, selDate=new Date(), TODAY=new Date();
   selDate.setDate(selDate.getDate()-1); // default: yesterday
 
   // ── Day switching ──
@@ -231,7 +245,7 @@
     var d=iso(selDate);
     $("#dayState").textContent="Loading…"; $("#dayState").className="savestate";
     return authFetch("/labour/day?date="+d).then(function(r){return r.json();}).then(function(j){
-      DAYS=(j&&j.days)||[]; CANMONEY=!!(j&&j.canMoney);
+      DAYS=(j&&j.days)||[]; SUGG=(j&&j.suggestions)||[]; ALLU=(j&&j.allUsers)||[]; CANMONEY=!!(j&&j.canMoney);
       $("#dayState").textContent="";
       renderDay();
     }).catch(function(){ $("#dayState").textContent="Couldn't load — try again."; });
@@ -241,28 +255,46 @@
     if(d.status==="off") return '<span class="pill off">🌴 On leave</span>';
     if(d.status==="held") return '<span class="pill bad">⛔ Held</span>';
     if(d.status==="chase") return '<span class="pill bad">⛔ No sign-in</span>';
-    if(d.status==="est") return '<span class="pill warn">🗺 Estimated</span>';
     if(d.status==="matched") return '<span class="pill ok">👥 Matched</span>';
     if(d.status==="ok") return '<span class="pill ok">✓ Confirmed</span>';
+    if(d.status==="est") return '<span class="pill warn">🗺 From job app — confirm</span>';
+    if(d.signal&&d.signal.kind==="scheduled") return '<span class="pill warn">📅 Booked — confirm</span>';
     return '<span class="pill warn">• To do</span>';
+  }
+  // A day needs a human (auto-expanded); clean prefilled/confirmed days collapse.
+  function needsAttention(d){
+    if(d.status==="held"||d.status==="chase") return true;
+    if(d.status==="ok"||d.status==="matched"||d.status==="off") return false;
+    var stops=d.stops||[];
+    if(!stops.length) return true;                                            // pinned/blank → fill it
+    if(stops.some(function(s){ return s.kind!=="supplier" && (!s.arrive || !s.leave); })) return true; // a time missing
+    return false;                                                             // complete → ready, collapsed
   }
 
   function renderDay(){
     var list=$("#dayList"); list.innerHTML="";
-    var ordered=DAYS.slice().sort(function(a,b){ return (b.pinned?1:0)-(a.pinned?1:0) || String(a.name||a.username).localeCompare(String(b.name||b.username)); });
-    var done=0, total=0;
+    var active=DAYS.filter(function(d){return d.status!=="off";});
+    var off=DAYS.filter(function(d){return d.status==="off";});
+    // needs-attention first, then pinned, then name — so the handful to touch is on top
+    var ordered=active.slice().sort(function(a,b){
+      return (needsAttention(a)?0:1)-(needsAttention(b)?0:1) || (b.pinned?1:0)-(a.pinned?1:0) || String(a.name||a.username).localeCompare(String(b.name||b.username));
+    });
+    var done=0, ready=0, total=DAYS.length;
+    DAYS.forEach(function(d){ if(d.status==="ok"||d.status==="matched"||d.status==="off") done++; });
     ordered.forEach(function(d){
-      total++; if(d.status==="ok"||d.status==="est"||d.status==="matched"||d.status==="off") done++;
+      if(d._open===undefined) d._open=needsAttention(d);   // auto-expand exceptions, collapse the rest
       var c=d.computed||{};
+      var isDone=(d.status==="ok"||d.status==="matched");
+      if(!isDone && !needsAttention(d)) ready++;
       var card=document.createElement("div");
-      card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+((d.status==="held"||d.status==="chase")?" held":"");
+      card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+(isDone?" done":"")+((d.status==="held"||d.status==="chase")?" held":"");
       var rateTxt = d.rate ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
-      var sumHrs = (d.status==="held")?"HELD":(d.status==="off")?"Leave":(c.paid!=null?hm(c.paid):"—");
+      var sumHrs = (d.status==="held")?"HELD":(c.paid!=null?hm(c.paid):"—");
       var sumPay = (CANMONEY && c.pay!=null && d.status!=="held") ? money(c.pay) : "";
       card.innerHTML =
         '<div class="chead">'+
           '<button class="pin '+(d.pinned?"on":"")+'" title="Pin — always show" data-act="pin">📌</button>'+
-          '<div class="who"><span class="nm">'+esc(d.name||d.username)+'</span><span class="meta">'+
+          '<div class="who"><span class="nm">'+(isDone?'✓ ':'')+esc(d.name||d.username)+'</span><span class="meta">'+
             '<span class="pill role">'+esc(d.role||"Field")+'</span>'+
             (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
             '<span class="pill rate" title="Pay rule">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span>'+
@@ -279,6 +311,65 @@
       list.appendChild(card);
     });
     $("#dayProg").textContent="✓ "+done+" of "+total+" done";
+    // one-tap confirm for the clean prefilled days
+    var tools=$("#dayTools");
+    if(ready>0){
+      tools.innerHTML='<button class="btn sm" id="confAll">✓ Confirm '+ready+' ready day'+(ready>1?"s":"")+'</button>'+
+        '<span class="hint" style="margin:0;color:var(--soft)">clean days pulled from the job app — confirm them all</span>';
+      $("#confAll").onclick=confirmAllReady;
+    } else tools.innerHTML="";
+    renderExtras(off);
+  }
+
+  function renderExtras(off){
+    var ol=$("#offLine");
+    if(off&&off.length){
+      ol.className="offline";
+      ol.innerHTML='🌴 <b>Off today:</b> '+off.slice().sort(function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));}).map(function(d){
+        var t=d.leave&&(d.leave.type||d.leave); t=(typeof t==="string"&&t)?t:"leave";
+        return esc(d.name||d.username)+' <span style="color:var(--soft)">('+esc(t)+')</span>';
+      }).join(" · ");
+    } else { ol.className=""; ol.innerHTML=""; }
+
+    var sb=$("#suggestBox");
+    var chips=(SUGG&&SUGG.length)?SUGG.slice().sort(function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));}).map(function(s){
+      return '<button class="schip" data-add="'+esc(s.username)+'">＋ <span class="nm">'+esc(s.name||s.username)+'</span> <span class="rz">· '+esc(s.reason||"")+'</span></button>';
+    }).join(""):"";
+    var shown={}; DAYS.forEach(function(d){shown[String(d.username).toLowerCase()]=1;});
+    var opts=(ALLU||[]).filter(function(u){return !shown[String(u.username).toLowerCase()];}).map(function(u){return '<option value="'+esc(u.name||u.username)+'">';}).join("");
+    sb.className="suggest";
+    sb.innerHTML='<div class="sh">Anyone else?</div>'+
+      (chips?('<div style="margin-bottom:8px">'+chips+'</div>'):'<div style="color:var(--soft);font-size:12px;margin-bottom:8px">No one else worked earlier this week.</div>')+
+      '<div class="addsearch"><input type="text" id="addSearch" list="addList" placeholder="Add someone who worked today…"><datalist id="addList">'+opts+'</datalist><button class="btn ghost sm" id="addBtn">Add</button></div>';
+    sb.querySelectorAll("[data-add]").forEach(function(b){ b.onclick=function(){ addPerson(b.dataset.add); }; });
+    var ab=$("#addBtn"); if(ab) ab.onclick=function(){
+      var v=($("#addSearch").value||"").trim().toLowerCase(); if(!v) return;
+      var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || String(x.username).toLowerCase()===v; })[0];
+      if(u){ addPerson(u.username); $("#addSearch").value=""; } else { alert("Pick a name from the list."); }
+    };
+  }
+
+  function addPerson(username){
+    if(!username) return; var lc=String(username).toLowerCase();
+    var ex=DAYS.filter(function(d){return String(d.username).toLowerCase()===lc;})[0];
+    if(ex){ ex._open=true; renderDay(); return; }
+    var u=(ALLU||[]).filter(function(x){return String(x.username).toLowerCase()===lc;})[0]||{username:username,name:username,role:"Field"};
+    DAYS.push({ day:iso(selDate), username:u.username, name:u.name||u.username, role:u.role||"Field", status:"open",
+      payRule:(CFG&&CFG.payRules&&CFG.payRules[u.username])||"door", pinned:false, stops:[], leftHome:"", gotHome:"",
+      homeLeg:{}, fuel:"company", sources:{}, ev:{}, signal:{kind:"added"}, computed:{}, _open:true });
+    SUGG=SUGG.filter(function(s){return String(s.username).toLowerCase()!==lc;});
+    renderDay();
+  }
+
+  function confirmAllReady(){
+    var ready=DAYS.filter(function(d){ return d.status!=="off" && d.status!=="ok" && d.status!=="matched" && !needsAttention(d); });
+    if(!ready.length) return;
+    $("#dayState").textContent="Confirming "+ready.length+"…"; $("#dayState").className="savestate";
+    Promise.all(ready.map(function(d){
+      var body={ date:d.day||iso(selDate), username:d.username, status:"ok", payRule:d.payRule,
+        day:{ stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", sources:d.sources||{}, matchTo:d.matchTo||null, ev:d.ev||{}, name:d.name } };
+      return authFetch("/labour/day",{method:"POST",body:JSON.stringify(body)});
+    })).then(function(){ loadDay(); }).catch(function(){ $("#dayState").textContent="Some didn't save — try again."; });
   }
 
   function bodyHtml(d,c){

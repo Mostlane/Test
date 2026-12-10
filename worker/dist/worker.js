@@ -2537,18 +2537,18 @@ async function trackJobTime(env, tid, actor, before, after) {
     const as = String(after && after.status || "").toLowerCase().trim();
     if (bs === as) return;
     const engs = Array.isArray(after.assignedEngineers) && after.assignedEngineers.length ? after.assignedEngineers : after.assignedTo ? [after.assignedTo] : [];
-    const normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
-    let mine = engs.some((e) => normId2(e) === normId2(actor));
+    const normId3 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+    let mine = engs.some((e) => normId3(e) === normId3(actor));
     if (!mine) {
       try {
         const { results } = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
         const map = {};
         for (const u of results || []) {
-          map[normId2(u.username)] = u.username;
+          map[normId3(u.username)] = u.username;
           const full = ((u.first_name || "") + " " + (u.last_name || "")).trim();
-          if (full) map[normId2(full)] = u.username;
+          if (full) map[normId3(full)] = u.username;
         }
-        mine = engs.some((e) => map[normId2(e)] === actor);
+        mine = engs.some((e) => map[normId3(e)] === actor);
       } catch {
       }
     }
@@ -2889,21 +2889,21 @@ async function dayJobRows(env, tid, who, date, savedJobHours = {}) {
     const nextD = /* @__PURE__ */ new Date(date + "T12:00:00Z");
     nextD.setUTCDate(nextD.getUTCDate() + 1);
     const next = nextD.toISOString().slice(0, 10);
-    const normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+    const normId3 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
     const norm2 = (s) => String(s || "").toLowerCase().replace(/[._]/g, " ").replace(/\s+/g, " ").trim();
     const map = {};
     try {
       const { results: users } = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
       for (const u of users || []) {
-        map[normId2(u.username)] = u.username;
+        map[normId3(u.username)] = u.username;
         const f = ((u.first_name || "") + " " + (u.last_name || "")).trim();
-        if (f) map[normId2(f)] = u.username;
+        if (f) map[normId3(f)] = u.username;
       }
     } catch {
     }
     const meN = norm2(who);
     const isMe = (e) => {
-      const r = map[normId2(e)];
+      const r = map[normId3(e)];
       if (r != null) return r === who;
       const n = norm2(e);
       return !!n && (n === meN || n.includes(meN) || meN.includes(n));
@@ -3772,18 +3772,18 @@ async function scheduledSitesForWeek(env, tid, username, monday) {
   const end = endD.toISOString().slice(0, 10);
   const byDate = {};
   try {
-    const normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+    const normId3 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
     const norm2 = (s) => String(s || "").toLowerCase().replace(/[._]/g, " ").replace(/\s+/g, " ").trim();
     const map = {};
     const { results: users } = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
     for (const u of users || []) {
-      map[normId2(u.username)] = u.username;
+      map[normId3(u.username)] = u.username;
       const full = ((u.first_name || "") + " " + (u.last_name || "")).trim();
-      if (full) map[normId2(full)] = u.username;
+      if (full) map[normId3(full)] = u.username;
     }
     const meN = norm2(username);
     const isMe = (e) => {
-      const r = map[normId2(e)];
+      const r = map[normId3(e)];
       if (r != null) return r === username;
       const n = norm2(e);
       return !!n && (n === meN || n.includes(meN) || meN.includes(n));
@@ -3884,18 +3884,18 @@ async function assignedJobsByDay(env, tid, username, monday) {
   const end = endD.toISOString().slice(0, 10);
   const byDay = {};
   try {
-    const normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+    const normId3 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
     const norm2 = (s) => String(s || "").toLowerCase().replace(/[._]/g, " ").replace(/\s+/g, " ").trim();
     const map = {};
     const { results: users } = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
     for (const u of users || []) {
-      map[normId2(u.username)] = u.username;
+      map[normId3(u.username)] = u.username;
       const full = ((u.first_name || "") + " " + (u.last_name || "")).trim();
-      if (full) map[normId2(full)] = u.username;
+      if (full) map[normId3(full)] = u.username;
     }
     const meN = norm2(username);
     const isMe = (e) => {
-      const r = map[normId2(e)];
+      const r = map[normId3(e)];
       if (r != null) return r === username;
       const n = norm2(e);
       return !!n && (n === meN || n.includes(meN) || meN.includes(n));
@@ -4547,22 +4547,22 @@ async function handle3(request, env, ctx, url, sess) {
       const { results } = await env.DB.prepare(
         "SELECT id, helpdesk_ref, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<? LIMIT 500"
       ).bind(tid, monday, end).all();
-      const normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+      const normId3 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
       const norm2 = (s) => String(s || "").toLowerCase().replace(/[._]/g, " ").replace(/\s+/g, " ").trim();
       const map = {};
       try {
         const { results: users } = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
         for (const u of users || []) {
-          map[normId2(u.username)] = u.username;
+          map[normId3(u.username)] = u.username;
           const full = ((u.first_name || "") + " " + (u.last_name || "")).trim();
-          if (full) map[normId2(full)] = u.username;
+          if (full) map[normId3(full)] = u.username;
         }
       } catch {
       }
       const meN = norm2(who);
       const cap2 = await capturedMinsWeek(env, tid, who, monday);
       const isMe = (e) => {
-        const resolved = map[normId2(e)];
+        const resolved = map[normId3(e)];
         if (resolved != null) return resolved === who;
         const n = norm2(e);
         return !!n && (n === meN || n.includes(meN) || meN.includes(n));
@@ -4594,7 +4594,7 @@ async function handle3(request, env, ctx, url, sess) {
           ref: r.helpdesk_ref || r.id,
           scheduledAt: r.scheduled_at,
           engineers: engs,
-          resolved: engs.map((e) => map[normId2(e)] || "(no user match: " + e + ")"),
+          resolved: engs.map((e) => map[normId3(e)] || "(no user match: " + e + ")"),
           mine
         });
         if (!mine) continue;
@@ -56323,19 +56323,19 @@ async function handle47(request, env, ctx, url, sess) {
       });
     }
     const meLower = String(me).toLowerCase();
-    const normId2 = (u) => String(u || "").toLowerCase().replace(/\s+/g, ".").trim();
-    const meNorm = normId2(me);
+    const normId3 = (u) => String(u || "").toLowerCase().replace(/\s+/g, ".").trim();
+    const meNorm = normId3(me);
     const engsOf = (j) => Array.isArray(j.assignedEngineers) && j.assignedEngineers.length ? j.assignedEngineers : j.assignedTo ? [j.assignedTo] : [];
-    const jobIsMine = (j) => engsOf(j).some((e) => String(e).toLowerCase() === meLower || normId2(e) === meNorm);
+    const jobIsMine = (j) => engsOf(j).some((e) => String(e).toLowerCase() === meLower || normId3(e) === meNorm);
     const segPairs = /* @__PURE__ */ new Set();
-    for (const s of segs) segPairs.add(String(s.job_id) + "::" + normId2(s.username));
+    for (const s of segs) segPairs.add(String(s.job_id) + "::" + normId3(s.username));
     const todayISO2 = (/* @__PURE__ */ new Date()).toLocaleDateString("en-CA", { timeZone: "Europe/London" });
     for (const j of projectJobs) {
       if (/^cancelled$/i.test(String(j.status || ""))) continue;
       for (const rawEng of engsOf(j)) {
         if (!rawEng) continue;
-        if (segPairs.has(String(j.id) + "::" + normId2(rawEng))) continue;
-        const es = j.engSchedule && j.engSchedule[normId2(rawEng)] || {};
+        if (segPairs.has(String(j.id) + "::" + normId3(rawEng))) continue;
+        const es = j.engSchedule && j.engSchedule[normId3(rawEng)] || {};
         const startISO = es.scheduledAt || j.scheduledAt;
         if (!startISO) continue;
         const date = String(startISO).slice(0, 10);
@@ -56355,7 +56355,7 @@ async function handle47(request, env, ctx, url, sess) {
     }
     let visits = Array.from(visitMap.values()).sort((a, b) => (b.date + b.user).localeCompare(a.date + a.user));
     if (!canManage2) {
-      visits = visits.filter((v) => v.user.toLowerCase() === meLower || normId2(v.user) === meNorm).map((v) => {
+      visits = visits.filter((v) => v.user.toLowerCase() === meLower || normId3(v.user) === meNorm).map((v) => {
         const { cost, rate, amount, ...rest } = v;
         return rest;
       });
@@ -56626,6 +56626,33 @@ function mondayOf7(dayStr) {
   d.setUTCDate(d.getUTCDate() - dow2);
   return d.toISOString().slice(0, 10);
 }
+var normId2 = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+function londonDateOf(iso) {
+  if (!iso) return "";
+  try {
+    return londonDay(new Date(iso));
+  } catch {
+    return "";
+  }
+}
+function londonHM3(iso) {
+  if (!iso) return "";
+  try {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+    const get = (t) => {
+      const x = p.find((z) => z.type === t);
+      return x ? x.value : "";
+    };
+    const h = get("hour"), m = get("minute");
+    return h && m ? `${h}:${m}` : "";
+  } catch {
+    return "";
+  }
+}
+function dayWindowIso(dayStr) {
+  const start = Date.parse(dayStr + "T00:00:00Z") - 2 * 36e5;
+  return { startIso: new Date(start).toISOString(), endIso: new Date(start + 30 * 36e5).toISOString() };
+}
 function toMin2(t) {
   if (!t || !/^\d\d:\d\d$/.test(t)) return null;
   const [h, m] = t.split(":").map(Number);
@@ -56695,10 +56722,9 @@ function shapeDay(row) {
     ...safeParse2(row.data) || {}
   };
 }
-async function listEngineers(env, tid, cfg) {
+async function listAllActive(env, tid) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT username, first_name, last_name, status, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
-  const pins = new Set((cfg.pins || []).map((x) => String(x).toLowerCase()));
   const out = [];
   for (const r of rows) {
     if (String(r.status || "Active").toLowerCase() === "disabled") continue;
@@ -56708,43 +56734,179 @@ async function listEngineers(env, tid, cfg) {
     } catch {
     }
     const staffType = prof.staffType || "field";
-    const isField = staffType !== "office" && staffType !== "client";
-    if (!isField && !pins.has(String(r.username).toLowerCase())) continue;
+    if (staffType === "client") continue;
     const name = [r.first_name, r.last_name].filter(Boolean).join(" ") || r.username;
-    out.push({ username: r.username, name, role: staffType === "office" ? "Office" : staffType === "client" ? "Client" : "Field", staffType });
+    out.push({ username: r.username, name, role: staffType === "office" ? "Office" : "Field", staffType });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
 }
+function nameMapFrom(all) {
+  const m = {};
+  for (const u of all) {
+    m[normId2(u.username)] = u.username;
+    if (u.name) m[normId2(u.name)] = u.username;
+  }
+  return m;
+}
+async function segmentsByDay(env, tid, dayStr) {
+  const db = tenantDB(env, tid);
+  const { startIso, endIso } = dayWindowIso(dayStr);
+  let rows = [];
+  try {
+    rows = (await db.prepare("SELECT username, site, job_ref, started_at, ended_at, kind FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? ORDER BY started_at").bind(tid, startIso, endIso).all()).results || [];
+  } catch {
+  }
+  const by = /* @__PURE__ */ new Map();
+  for (const s of rows) {
+    if (londonDateOf(s.started_at) !== dayStr) continue;
+    const lc4 = String(s.username || "").toLowerCase();
+    if (!lc4) continue;
+    if (!by.has(lc4)) by.set(lc4, { username: s.username, stops: [], first: "", last: "" });
+    const g = by.get(lc4);
+    const sh = londonHM3(s.started_at);
+    if (sh && (!g.first || sh < g.first)) g.first = sh;
+    if (String(s.kind || "onsite") === "travel") continue;
+    const leave = s.ended_at ? londonHM3(s.ended_at) : "";
+    if (leave && leave > g.last) g.last = leave;
+    const site = String(s.site || "").trim();
+    const prev = g.stops[g.stops.length - 1];
+    const adjacent = prev && prev.name === site && (!prev.leave || leave && toMin2(leave) - toMin2(prev.leave) <= 30);
+    if (adjacent) {
+      if (leave) prev.leave = leave;
+    } else g.stops.push({ kind: "site", name: site, code: "", cat: null, arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
+  }
+  return by;
+}
+async function bookedByDay(env, tid, dayStr, nameMap3) {
+  const db = tenantDB(env, tid);
+  const { startIso, endIso } = dayWindowIso(dayStr);
+  let rows = [];
+  try {
+    rows = (await db.prepare("SELECT id, assigned_to, site_code, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || [];
+  } catch {
+  }
+  const by = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    if (londonDateOf(r.scheduled_at) !== dayStr) continue;
+    let data = {};
+    try {
+      data = JSON.parse(r.data || "{}") || {};
+    } catch {
+    }
+    const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
+    const siteName = data.siteName || r.site_code || "";
+    for (const e of engs) {
+      const u = nameMap3[normId2(e)];
+      if (!u) continue;
+      let when = r.scheduled_at;
+      try {
+        const es = data.engSchedule && data.engSchedule[normId2(e)];
+        if (es && es.scheduledAt) when = es.scheduledAt;
+      } catch {
+      }
+      const lc4 = u.toLowerCase();
+      if (!by.has(lc4)) by.set(lc4, []);
+      by.get(lc4).push({ code: r.site_code || "", name: siteName, time: londonHM3(when) });
+    }
+  }
+  return by;
+}
+async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap3) {
+  const db = tenantDB(env, tid);
+  const { startIso } = dayWindowIso(fromStr);
+  const { endIso } = dayWindowIso(toStr);
+  const out = /* @__PURE__ */ new Map();
+  try {
+    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    for (const x of r) {
+      const lc4 = String(x.username || "").toLowerCase();
+      if (lc4) out.set(lc4, "worked");
+    }
+  } catch {
+  }
+  try {
+    const r = (await db.prepare("SELECT DISTINCT assigned_to FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<? AND assigned_to IS NOT NULL").bind(tid, startIso, endIso).all()).results || [];
+    for (const x of r) {
+      const u = nameMap3[normId2(x.assigned_to)];
+      const lc4 = u && u.toLowerCase();
+      if (lc4 && !out.has(lc4)) out.set(lc4, "booked");
+    }
+  } catch {
+  }
+  return out;
+}
 async function buildDaysFromSources(env, tid, dayStr, cfg) {
-  const engineers = await listEngineers(env, tid, cfg);
+  const all = await listAllActive(env, tid);
+  const nameMap3 = nameMapFrom(all);
+  const byUser = new Map(all.map((u) => [u.username.toLowerCase(), u]));
+  const pinned = new Set((cfg.pins || []).map((x) => String(x).toLowerCase()));
+  const ruleFor = (un) => cfg.payRules[un] || "door";
   let leave = {};
   try {
     leave = await approvedLeaveInRange(env, tid, dayStr, dayStr);
   } catch {
   }
-  const pinned = new Set((cfg.pins || []).map((x) => String(x).toLowerCase()));
-  return engineers.map((e) => {
-    const off = leave[e.username] && leave[e.username][dayStr];
-    return {
+  const offLeave = {};
+  for (const un of Object.keys(leave || {})) {
+    if (leave[un] && leave[un][dayStr]) offLeave[un.toLowerCase()] = leave[un][dayStr];
+  }
+  const segs = await segmentsByDay(env, tid, dayStr);
+  const booked = await bookedByDay(env, tid, dayStr, nameMap3);
+  const fieldOrPinned = all.filter((u) => u.staffType !== "office" || pinned.has(u.username.toLowerCase()));
+  const days = [], inDay = /* @__PURE__ */ new Set();
+  const push = (u, extra) => {
+    const lc4 = u.username.toLowerCase();
+    if (inDay.has(lc4)) return;
+    inDay.add(lc4);
+    days.push(Object.assign({
       day: dayStr,
-      username: e.username,
-      name: e.name,
-      role: e.role,
-      status: off ? "off" : "open",
-      payRule: cfg.payRules[e.username] || "door",
-      pinned: pinned.has(String(e.username).toLowerCase()),
+      username: u.username,
+      name: u.name,
+      role: u.role || "Field",
+      status: "open",
+      payRule: ruleFor(u.username),
+      pinned: pinned.has(lc4),
       stops: [],
       leftHome: "",
       gotHome: "",
       homeLeg: {},
       fuel: "company",
       sources: {},
-      leave: off || null,
+      leave: null,
       ev: {},
-      auto: true
-    };
-  });
+      auto: true,
+      signal: null
+    }, extra || {}));
+  };
+  for (const u of fieldOrPinned) {
+    const lc4 = u.username.toLowerCase();
+    if (offLeave[lc4]) push(u, { status: "off", leave: offLeave[lc4] });
+  }
+  for (const [lc4, g] of segs) {
+    if (inDay.has(lc4) || offLeave[lc4]) continue;
+    const u = byUser.get(lc4) || { username: g.username, name: g.username, role: "Field" };
+    push(u, { status: "est", stops: g.stops, ev: { taps: { first: g.first || "", last: g.last || "" } }, signal: { kind: "taps", stops: g.stops.length } });
+  }
+  for (const [lc4, jobs] of booked) {
+    if (inDay.has(lc4) || offLeave[lc4]) continue;
+    const u = byUser.get(lc4);
+    if (!u) continue;
+    const stops = jobs.map((j) => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
+    push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
+  }
+  for (const u of fieldOrPinned) {
+    const lc4 = u.username.toLowerCase();
+    if (!inDay.has(lc4) && pinned.has(lc4)) push(u, { signal: { kind: "pinned" } });
+  }
+  const wk = await workedOrBookedRange(env, tid, mondayOf7(dayStr), dayStr, nameMap3);
+  const suggestions = [];
+  for (const u of all) {
+    const lc4 = u.username.toLowerCase();
+    if (inDay.has(lc4) || offLeave[lc4] || !wk.has(lc4)) continue;
+    suggestions.push({ username: u.username, name: u.name, role: u.role, reason: wk.get(lc4) === "worked" ? "worked earlier this week" : "booked earlier this week" });
+  }
+  return { days, suggestions, allUsers: all.map((u) => ({ username: u.username, name: u.name, role: u.role })) };
 }
 async function handle48(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
@@ -56784,13 +56946,19 @@ async function handle48(request, env, ctx, url, sess) {
     const stored = await getStoredDays(env, tid, dayStr);
     const storedBy = new Map(stored.map((d) => [String(d.username).toLowerCase(), d]));
     const built = await buildDaysFromSources(env, tid, dayStr, cfg);
-    const days = [];
-    for (const b of built) {
-      const s = storedBy.get(String(b.username).toLowerCase());
+    const days = [], seen = /* @__PURE__ */ new Set();
+    for (const b of built.days) {
+      const lc4 = String(b.username).toLowerCase();
+      const s = storedBy.get(lc4);
       days.push(s || b);
-      storedBy.delete(String(b.username).toLowerCase());
+      seen.add(lc4);
+      storedBy.delete(lc4);
     }
-    for (const s of storedBy.values()) days.push(s);
+    for (const s of storedBy.values()) {
+      days.push(s);
+      seen.add(String(s.username).toLowerCase());
+    }
+    const suggestions = (built.suggestions || []).filter((x) => !seen.has(String(x.username).toLowerCase()));
     let rates = {};
     try {
       rates = await ratesMap(env, tid);
@@ -56800,11 +56968,12 @@ async function handle48(request, env, ctx, url, sess) {
       const rule = d.payRule || cfg.payRules[d.username] || "door";
       d.payRule = rule;
       d.name = d.name || d.username;
+      d.role = d.role || "Field";
       d.computed = computeDay(d, rule, rates[d.username], cfg);
       d.rate = rates[d.username] || null;
     }
     const out = days.map((d) => canMoney2 ? d : stripMoney2(d));
-    return reply({ ok: true, date: dayStr, days: out, canMoney: canMoney2 });
+    return reply({ ok: true, date: dayStr, days: out, suggestions, allUsers: built.allUsers || [], canMoney: canMoney2 });
   }
   if (sub === "/day" && method === "POST") {
     const b = await request.json().catch(() => ({}));

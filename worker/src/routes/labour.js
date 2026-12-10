@@ -104,6 +104,22 @@ function mondayOf(dayStr) {
   d.setUTCDate(d.getUTCDate() - dow);
   return d.toISOString().slice(0, 10);
 }
+const normId = s => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
+function londonDateOf(iso) { if (!iso) return ""; try { return londonDay(new Date(iso)); } catch { return ""; } }
+function londonHM(iso) {
+  if (!iso) return "";
+  try {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+    const get = t => { const x = p.find(z => z.type === t); return x ? x.value : ""; };
+    const h = get("hour"), m = get("minute");
+    return (h && m) ? `${h}:${m}` : "";
+  } catch { return ""; }
+}
+// A London day maps to this UTC window (with slack so BST + a late tap still land).
+function dayWindowIso(dayStr) {
+  const start = Date.parse(dayStr + "T00:00:00Z") - 2 * 3600e3;
+  return { startIso: new Date(start).toISOString(), endIso: new Date(start + 30 * 3600e3).toISOString() };
+}
 
 // ── Pay calculation from a confirmed day (used by costing + payroll later). ──
 // `day` = { stops:[{kind,site,code,cat,arrive,leave,legMi,legMin,siteLog}],
@@ -162,51 +178,169 @@ function shapeDay(row) {
   };
 }
 
-// Active field engineers (+ anyone pinned) — the roster the day is built for.
-async function listEngineers(env, tid, cfg) {
+// Every active (non-client) user — the pool for the roster, suggestions, the
+// "add anyone" picker, and the name→username map (segments/jobs use varied forms).
+async function listAllActive(env, tid) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT username, first_name, last_name, status, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
-  const pins = new Set((cfg.pins || []).map(x => String(x).toLowerCase()));
   const out = [];
   for (const r of rows) {
     if (String(r.status || "Active").toLowerCase() === "disabled") continue;
     let prof = {}; try { prof = JSON.parse(r.profile || "{}") || {}; } catch {}
     const staffType = prof.staffType || "field";
-    const isField = staffType !== "office" && staffType !== "client";
-    if (!isField && !pins.has(String(r.username).toLowerCase())) continue;
+    if (staffType === "client") continue;
     const name = [r.first_name, r.last_name].filter(Boolean).join(" ") || r.username;
-    out.push({ username: r.username, name, role: staffType === "office" ? "Office" : (staffType === "client" ? "Client" : "Field"), staffType });
+    out.push({ username: r.username, name, role: staffType === "office" ? "Office" : "Field", staffType });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
 }
+function nameMapFrom(all) {
+  const m = {};
+  for (const u of all) { m[normId(u.username)] = u.username; if (u.name) m[normId(u.name)] = u.username; }
+  return m;
+}
+
+// Who WORKED on `dayStr`, from job-app status taps (job_time_segments — keyed by
+// the portal username). Returns a Map(lcUsername → {username, stops[], first, last}).
+// On-site segments become stops; a finish left open on a PAST day is BLANK (never
+// invented — the office enters it). Same-site adjacent segments (≤30m gap) merge.
+async function segmentsByDay(env, tid, dayStr) {
+  const db = tenantDB(env, tid);
+  const { startIso, endIso } = dayWindowIso(dayStr);
+  let rows = [];
+  try {
+    rows = (await db.prepare("SELECT username, site, job_ref, started_at, ended_at, kind FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? ORDER BY started_at")
+      .bind(tid, startIso, endIso).all()).results || [];
+  } catch {}
+  const by = new Map();
+  for (const s of rows) {
+    if (londonDateOf(s.started_at) !== dayStr) continue;
+    const lc = String(s.username || "").toLowerCase(); if (!lc) continue;
+    if (!by.has(lc)) by.set(lc, { username: s.username, stops: [], first: "", last: "" });
+    const g = by.get(lc);
+    const sh = londonHM(s.started_at);
+    if (sh && (!g.first || sh < g.first)) g.first = sh;
+    if (String(s.kind || "onsite") === "travel") continue; // travel legs = the fuel layer (next)
+    const leave = s.ended_at ? londonHM(s.ended_at) : "";
+    if (leave && leave > g.last) g.last = leave;
+    const site = String(s.site || "").trim();
+    const prev = g.stops[g.stops.length - 1];
+    const adjacent = prev && prev.name === site && (!prev.leave || (leave && toMin(leave) - toMin(prev.leave) <= 30));
+    if (adjacent) { if (leave) prev.leave = leave; }
+    else g.stops.push({ kind: "site", name: site, code: "", cat: null, arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
+  }
+  return by;
+}
+
+// Who was BOOKED on `dayStr` (scheduled SLA jobs). Map(lcUsername → [{code,name,time}]).
+async function bookedByDay(env, tid, dayStr, nameMap) {
+  const db = tenantDB(env, tid);
+  const { startIso, endIso } = dayWindowIso(dayStr);
+  let rows = [];
+  try {
+    rows = (await db.prepare("SELECT id, assigned_to, site_code, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?")
+      .bind(tid, startIso, endIso).all()).results || [];
+  } catch {}
+  const by = new Map();
+  for (const r of rows) {
+    if (londonDateOf(r.scheduled_at) !== dayStr) continue;
+    let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
+    const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
+    const siteName = data.siteName || r.site_code || "";
+    for (const e of engs) {
+      const u = nameMap[normId(e)]; if (!u) continue;
+      let when = r.scheduled_at;
+      try { const es = data.engSchedule && data.engSchedule[normId(e)]; if (es && es.scheduledAt) when = es.scheduledAt; } catch {}
+      const lc = u.toLowerCase();
+      if (!by.has(lc)) by.set(lc, []);
+      by.get(lc).push({ code: r.site_code || "", name: siteName, time: londonHM(when) });
+    }
+  }
+  return by;
+}
+
+// Usernames that worked (taps) or were booked anywhere in [fromStr, toStr] — for
+// the greyed "worked this week" suggestions. Map(lcUsername → "worked"|"booked").
+async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap) {
+  const db = tenantDB(env, tid);
+  const { startIso } = dayWindowIso(fromStr); const { endIso } = dayWindowIso(toStr);
+  const out = new Map();
+  try {
+    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    for (const x of r) { const lc = String(x.username || "").toLowerCase(); if (lc) out.set(lc, "worked"); }
+  } catch {}
+  try {
+    const r = (await db.prepare("SELECT DISTINCT assigned_to FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<? AND assigned_to IS NOT NULL").bind(tid, startIso, endIso).all()).results || [];
+    for (const x of r) { const u = nameMap[normId(x.assigned_to)]; const lc = u && u.toLowerCase(); if (lc && !out.has(lc)) out.set(lc, "booked"); }
+  } catch {}
+  return out;
+}
 
 /* ────────────────────────────────────────────────────────────────────────────
-   Build the day's roster (active field engineers + pinned) as blank days ready
-   to capture, with approved leave overlaid. A stored (already confirmed) day
-   always wins over this auto build (merged in the /day handler).
-   PHASE 1b will PREFILL stops/times from the data we already hold:
-     • SiteLog visits for the day  → on-site stops (🛰)
-     • job_time_segments taps      → on-site stops where no SiteLog (📍)
-     • van tracker (VelocityFleet) → home-to-home for van drivers (🚐)
-     • home-postcode route estimate (GOOGLE_MAPS_KEY / postcodes.io) → travel (🗺)
+   Build the day's roster from what the portal already knows — "confirm by
+   exception". Tiers: worked today (taps → prefilled stops), booked today
+   (scheduled jobs → a site + time to confirm), pinned (always), off (leave).
+   Everyone else who worked/was booked THIS WEEK is returned as a greyed
+   `suggestion`; `allUsers` feeds the "add anyone" search. A stored (confirmed)
+   day always wins over this auto build (merged in the /day handler).
+   NEXT: SiteLog verified in/out + van-tracker home-to-home → the travel/fuel
+   layer (held-day enforcement where there's coverage) — pairs with the rate fix.
 ──────────────────────────────────────────────────────────────────────────── */
 async function buildDaysFromSources(env, tid, dayStr, cfg) {
-  const engineers = await listEngineers(env, tid, cfg);
+  const all = await listAllActive(env, tid);
+  const nameMap = nameMapFrom(all);
+  const byUser = new Map(all.map(u => [u.username.toLowerCase(), u]));
+  const pinned = new Set((cfg.pins || []).map(x => String(x).toLowerCase()));
+  const ruleFor = un => cfg.payRules[un] || "door";
+
   let leave = {};
   try { leave = await approvedLeaveInRange(env, tid, dayStr, dayStr); } catch {}
-  const pinned = new Set((cfg.pins || []).map(x => String(x).toLowerCase()));
-  return engineers.map(e => {
-    const off = leave[e.username] && leave[e.username][dayStr];
-    return {
-      day: dayStr, username: e.username, name: e.name, role: e.role,
-      status: off ? "off" : "open",
-      payRule: cfg.payRules[e.username] || "door",
-      pinned: pinned.has(String(e.username).toLowerCase()),
+  const offLeave = {}; // lcUsername → leave marker
+  for (const un of Object.keys(leave || {})) { if (leave[un] && leave[un][dayStr]) offLeave[un.toLowerCase()] = leave[un][dayStr]; }
+
+  const segs = await segmentsByDay(env, tid, dayStr);
+  const booked = await bookedByDay(env, tid, dayStr, nameMap);
+  const fieldOrPinned = all.filter(u => u.staffType !== "office" || pinned.has(u.username.toLowerCase()));
+
+  const days = [], inDay = new Set();
+  const push = (u, extra) => {
+    const lc = u.username.toLowerCase(); if (inDay.has(lc)) return; inDay.add(lc);
+    days.push(Object.assign({
+      day: dayStr, username: u.username, name: u.name, role: u.role || "Field",
+      status: "open", payRule: ruleFor(u.username), pinned: pinned.has(lc),
       stops: [], leftHome: "", gotHome: "", homeLeg: {}, fuel: "company",
-      sources: {}, leave: off || null, ev: {}, auto: true,
-    };
-  });
+      sources: {}, leave: null, ev: {}, auto: true, signal: null,
+    }, extra || {}));
+  };
+
+  // 1) Off today (field engineers + pinned only — so the office isn't chasing them).
+  for (const u of fieldOrPinned) { const lc = u.username.toLowerCase(); if (offLeave[lc]) push(u, { status: "off", leave: offLeave[lc] }); }
+  // 2) Worked today — anyone with taps (even office/non-field), unless on leave.
+  for (const [lc, g] of segs) {
+    if (inDay.has(lc) || offLeave[lc]) continue;
+    const u = byUser.get(lc) || { username: g.username, name: g.username, role: "Field" };
+    push(u, { status: "est", stops: g.stops, ev: { taps: { first: g.first || "", last: g.last || "" } }, signal: { kind: "taps", stops: g.stops.length } });
+  }
+  // 3) Booked today (no taps yet) — a site + scheduled time to confirm.
+  for (const [lc, jobs] of booked) {
+    if (inDay.has(lc) || offLeave[lc]) continue; const u = byUser.get(lc); if (!u) continue;
+    const stops = jobs.map(j => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
+    push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
+  }
+  // 4) Pinned crew with no signal — always on the log, blank to fill.
+  for (const u of fieldOrPinned) { const lc = u.username.toLowerCase(); if (!inDay.has(lc) && pinned.has(lc)) push(u, { signal: { kind: "pinned" } }); }
+
+  // Suggestions: worked/booked earlier THIS WEEK but not shown today (greyed, one-tap add).
+  const wk = await workedOrBookedRange(env, tid, mondayOf(dayStr), dayStr, nameMap);
+  const suggestions = [];
+  for (const u of all) {
+    const lc = u.username.toLowerCase();
+    if (inDay.has(lc) || offLeave[lc] || !wk.has(lc)) continue;
+    suggestions.push({ username: u.username, name: u.name, role: u.role, reason: wk.get(lc) === "worked" ? "worked earlier this week" : "booked earlier this week" });
+  }
+
+  return { days, suggestions, allUsers: all.map(u => ({ username: u.username, name: u.name, role: u.role })) };
 }
 
 export async function handle(request, env, ctx, url, sess) {
@@ -248,19 +382,21 @@ export async function handle(request, env, ctx, url, sess) {
     const stored = await getStoredDays(env, tid, dayStr);
     const storedBy = new Map(stored.map(d => [String(d.username).toLowerCase(), d]));
     const built = await buildDaysFromSources(env, tid, dayStr, cfg);
-    const days = [];
-    for (const b of built) { const s = storedBy.get(String(b.username).toLowerCase()); days.push(s || b); storedBy.delete(String(b.username).toLowerCase()); }
-    for (const s of storedBy.values()) days.push(s); // confirmed days with no auto-build row
+    const days = [], seen = new Set();
+    for (const b of built.days) { const lc = String(b.username).toLowerCase(); const s = storedBy.get(lc); days.push(s || b); seen.add(lc); storedBy.delete(lc); }
+    for (const s of storedBy.values()) { days.push(s); seen.add(String(s.username).toLowerCase()); } // confirmed days with no auto-build row
+    const suggestions = (built.suggestions || []).filter(x => !seen.has(String(x.username).toLowerCase()));
     let rates = {}; try { rates = await ratesMap(env, tid); } catch {}
     for (const d of days) {
       const rule = d.payRule || cfg.payRules[d.username] || "door";
       d.payRule = rule;
       d.name = d.name || d.username;
+      d.role = d.role || "Field";
       d.computed = computeDay(d, rule, rates[d.username], cfg);
       d.rate = rates[d.username] || null;
     }
     const out = days.map(d => canMoney ? d : stripMoney(d));
-    return reply({ ok: true, date: dayStr, days: out, canMoney });
+    return reply({ ok: true, date: dayStr, days: out, suggestions, allUsers: built.allUsers || [], canMoney });
   }
 
   // ── confirm / edit one person's day ──
