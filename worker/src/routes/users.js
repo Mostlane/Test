@@ -495,6 +495,7 @@ const PERMISSION_KEYS = [
   "WhereEveryone",   // the live "Where's everyone" engineer board (engineers-live.html + GET /sla/live)
   "StaffRecords",    // HR: manage staff qualifications, insurances, licences + licence checks
   "CPD",             // CPD training (electricians): read material + sit the test (records logged for the NICEIC audit)
+  "LabourLog",       // daily labour log capture (office/Joanna); money stays director-only (FullAccess)
 ];
 
 // A user counts as "active" (visible in pickers/lists) unless explicitly
