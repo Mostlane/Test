@@ -46534,6 +46534,19 @@ async function getAccessToken(env, tid, force) {
   }
   return refreshAccessToken(env, tid);
 }
+function tokenScopeHint(token) {
+  try {
+    const parts = String(token).split(".");
+    if (parts.length < 2) return "";
+    const b642 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json4 = atob(b642 + "=".repeat((4 - b642.length % 4) % 4));
+    const claims = JSON.parse(json4);
+    const ids = Object.entries(claims).filter(([k, v]) => /(cust|account|client|company|org|tenant|fleet|group)/i.test(k) && (typeof v === "string" || typeof v === "number")).map(([k, v]) => k + "=" + v);
+    return ids.length ? " Token is scoped to: " + ids.join(", ") + "." : "";
+  } catch {
+    return "";
+  }
+}
 function cleanDevice(d) {
   const priv = d.private === true;
   const ts = Number(d.timestamp);
@@ -46577,7 +46590,7 @@ async function fetchLivePositions(env, tid, token) {
       detail = (await res.text()).slice(0, 160).replace(/\s+/g, " ").trim();
     } catch {
     }
-    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " \u2014 " + detail : "") + ". If 403, KINESIS_CUSTOMER_ID (" + customer + ") likely isn't the account the token was created under.");
+    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " \u2014 " + detail : "") + ". KINESIS_CUSTOMER_ID is set to " + customer + "." + tokenScopeHint(token));
   }
   let data = {};
   try {

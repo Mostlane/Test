@@ -77,6 +77,23 @@ async function getAccessToken(env, tid, force) {
   return refreshAccessToken(env, tid);
 }
 
+// Decode a JWT payload (no verification — diagnostic only) to see which
+// account/customer the Kinesis access token is scoped to. Never the signature,
+// never the raw token; only id-shaped claims are surfaced.
+function tokenScopeHint(token) {
+  try {
+    const parts = String(token).split(".");
+    if (parts.length < 2) return "";
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    const claims = JSON.parse(json);
+    const ids = Object.entries(claims)
+      .filter(([k, v]) => /(cust|account|client|company|org|tenant|fleet|group)/i.test(k) && (typeof v === "string" || typeof v === "number"))
+      .map(([k, v]) => k + "=" + v);
+    return ids.length ? " Token is scoped to: " + ids.join(", ") + "." : "";
+  } catch { return ""; }
+}
+
 // ── Live positions ─────────────────────────────────────────────────────────
 function cleanDevice(d) {
   const priv = d.private === true;
@@ -111,7 +128,7 @@ async function fetchLivePositions(env, tid, token) {
   if (!res.ok) {
     let detail = "";
     try { detail = (await res.text()).slice(0, 160).replace(/\s+/g, " ").trim(); } catch { }
-    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " — " + detail : "") + ". If 403, KINESIS_CUSTOMER_ID (" + customer + ") likely isn't the account the token was created under.");
+    throw kErr("kinesis_error", "Kinesis positions call failed (HTTP " + res.status + ")" + (detail ? " — " + detail : "") + ". KINESIS_CUSTOMER_ID is set to " + customer + "." + tokenScopeHint(token));
   }
   let data = {};
   try { data = await res.json(); } catch { }
