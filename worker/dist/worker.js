@@ -306,7 +306,9 @@ var init_tenantdb = __esm({
       "key_log",
       "notify_log",
       "audit_log",
-      "hs_documents"
+      "hs_documents",
+      "labour_days",
+      "labour_week"
     ]);
     DEFAULT_TENANT_ID = 1;
     TABLE_RE = /\b(?:from|into|update|join)\s+([a-z_][a-z0-9_]*)/gi;
@@ -21583,7 +21585,7 @@ PAT: Import certificate number ${num5}-${yr}`;
       const m = STATUS_COUNT_MEMO.get(memoKey);
       if (m && Date.now() - m.at < 6e4) return json({ ok: true, range, counts: m.counts, items: [], cached: true }, {}, env, request);
     }
-    const londonDay = (d) => {
+    const londonDay2 = (d) => {
       try {
         const x = new Date(d);
         return isNaN(x) ? "" : x.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -21631,7 +21633,7 @@ PAT: Import certificate number ${num5}-${yr}`;
         const cert = certByKey[String(j.id) + "::" + type] || null;
         const status = cert ? cert.status : "notstarted";
         const activity = cert ? cert.finalised_at || cert.submitted_at || cert.updated_at || cert.created_at : j.scheduledAt || j.createdAt || "";
-        const day = londonDay(activity);
+        const day = londonDay2(activity);
         if (day && day > today) continue;
         if (from && (!day || day < from)) continue;
         items.push({
@@ -21659,7 +21661,7 @@ PAT: Import certificate number ${num5}-${yr}`;
       if (!isFin(j.status) && !j.remedialsWorksJobId) continue;
       const engs = Array.isArray(j.assignedEngineers) ? j.assignedEngineers.filter(Boolean) : j.assignedTo ? [j.assignedTo] : [];
       const activity = j.updatedAt || j.scheduledAt || j.createdAt || "";
-      const day = londonDay(activity);
+      const day = londonDay2(activity);
       if (day && day > today) continue;
       if (from && (!day || day < from)) continue;
       items.push({
@@ -24422,7 +24424,7 @@ async function handle12(request, env, ctx, url, sess) {
     if (!(permSet.has("FullAccess") || permSet.has("SLAAdmin") || permSet.has("WhereEveryone")))
       return jsonResponse({ error: "Needs the Where's everyone permission" }, headers, 403);
     const today = londonNow().date;
-    const londonDay = (iso) => {
+    const londonDay2 = (iso) => {
       try {
         const d = new Date(iso);
         return isNaN(d) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
@@ -24471,7 +24473,7 @@ async function handle12(request, env, ctx, url, sess) {
       const mine = allJobs.filter((j) => assignedList(j).some((a) => normId(a) === norm2)).map((j) => {
         const st = effStatus(j, norm2), sc = effSchedule(j, norm2);
         const es = j.engStatus && j.engStatus[norm2] || null;
-        return { job: j, status: st, scheduledAt: sc.scheduledAt, scheduledEnd: sc.scheduledEnd, day: sc.scheduledAt ? londonDay(sc.scheduledAt) : "", since: es ? es.at : isActive(st) ? j.updatedAt : "" };
+        return { job: j, status: st, scheduledAt: sc.scheduledAt, scheduledEnd: sc.scheduledEnd, day: sc.scheduledAt ? londonDay2(sc.scheduledAt) : "", since: es ? es.at : isActive(st) ? j.updatedAt : "" };
       });
       const todays = mine.filter((a) => a.day === today || isActive(a.status));
       const active = todays.filter((a) => isActive(a.status)).sort((x, y) => String(y.since || "").localeCompare(String(x.since || "")));
@@ -24492,7 +24494,7 @@ async function handle12(request, env, ctx, url, sess) {
     const today = londonNow().date;
     const daysBack = Math.max(1, Math.min(365, parseInt(url.searchParams.get("days") || "14", 10) || 14));
     const cutoff = new Date(Date.now() - daysBack * 864e5).toISOString().slice(0, 10);
-    const londonDay = (iso) => {
+    const londonDay2 = (iso) => {
       try {
         const d = new Date(iso);
         return isNaN(d) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
@@ -24526,7 +24528,7 @@ async function handle12(request, env, ctx, url, sess) {
         const norm2 = normId(a);
         const sc = effSchedule(j, norm2);
         if (!sc.scheduledAt) continue;
-        const day = londonDay(sc.scheduledAt);
+        const day = londonDay2(sc.scheduledAt);
         if (!day || day >= today) continue;
         if (day < cutoff) continue;
         const st = String(effStatus(j, norm2) || "");
@@ -31281,13 +31283,13 @@ async function sweepFallbacks(env, tid = 1) {
   } catch {
   }
   const fbStartMin = (Number(cfg.startHour) || 8) * 60;
-  const toMin3 = (t) => {
+  const toMin4 = (t) => {
     const m = /^(\d{1,2}):(\d{2})/.exec(String(t || ""));
     return m ? +m[1] * 60 + +m[2] : null;
   };
   const blockedOut = (uname) => dayBlocks.some((b) => {
     if (normId(b.username) !== normId(uname)) return false;
-    const s = toMin3(b.start), e = toMin3(b.end);
+    const s = toMin4(b.start), e = toMin4(b.end);
     return s != null && e != null && s <= fbStartMin && e > fbStartMin;
   });
   const excluded = new Set((cfg.exclude || []).map(normId));
@@ -33043,8 +33045,10 @@ var PERMISSION_KEYS = [
   // the live "Where's everyone" engineer board (engineers-live.html + GET /sla/live)
   "StaffRecords",
   // HR: manage staff qualifications, insurances, licences + licence checks
-  "CPD"
+  "CPD",
   // CPD training (electricians): read material + sit the test (records logged for the NICEIC audit)
+  "LabourLog"
+  // daily labour log capture (office/Joanna); money stays director-only (FullAccess)
 ];
 function isActiveStatus3(s) {
   const t = String(s == null ? "" : s).trim().toLowerCase();
@@ -56224,12 +56228,374 @@ async function handle46(request, env, ctx, url, sess) {
   return error("Unknown projects route", 404, env, request);
 }
 
+// src/routes/labour.js
+init_http();
+init_auth();
+init_tenantdb();
+init_once();
+init_holidays();
+var CFG_KEY6 = (tid) => `labour:cfg:${tid}`;
+var DEFAULT_CFG2 = {
+  fuelCompanyPerMile: 0.5,
+  // 🚐 company van — cost to us
+  fuelAllowancePerMile: 0.45,
+  // 💷 own vehicle — allowance paid to them
+  lunchMins: 30,
+  lunchAfterMins: 360,
+  // deduct lunch on days >= 6h
+  capMins: 30,
+  // "capped 30m each way" rule — per-leg cap
+  hq: "PO15 5RQ",
+  categories: [
+    // job-costing split (office-editable)
+    { id: "project", name: "Projects" },
+    { id: "coopM", name: "Co-op Monthly" },
+    { id: "elsM", name: "ELS Monthly" },
+    { id: "compliance", name: "Compliance" },
+    { id: "reactive", name: "Reactive" }
+  ],
+  pins: [],
+  // usernames pinned to always appear on the log
+  payRules: {},
+  // { username: "door" | "capped" | "onsite" } (default "door")
+  officeAutoStopHour: 18,
+  // London hour an un-stopped office shift auto-stops at
+  emailDow: 1,
+  // Monday
+  emailTime: "08:00"
+  // London — director weekly email
+};
+var PAY_RULES = ["door", "capped", "onsite"];
+async function ensureTables__raw13(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_days (
+    id TEXT PRIMARY KEY, tenant_id INTEGER, day TEXT, username TEXT,
+    status TEXT, pay_rule TEXT, data TEXT,
+    confirmed_by TEXT, confirmed_at TEXT, updated_at TEXT )`).run();
+  try {
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_labour_days_day ON labour_days (tenant_id, day)").run();
+  } catch {
+  }
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_week (
+    id TEXT PRIMARY KEY, tenant_id INTEGER, week_start TEXT,
+    status TEXT, data TEXT,
+    approved_by TEXT, approved_at TEXT, run_by TEXT, run_at TEXT, updated_at TEXT )`).run();
+}
+var ensureTables15 = onceMigration(ensureTables__raw13);
+function safeParse2(s) {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return null;
+  }
+}
+async function getCfg2(env, tid) {
+  const db = tenantDB(env, tid);
+  const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, CFG_KEY6(tid)).first();
+  const stored = row && row.value ? safeParse2(row.value) : null;
+  const cfg = Object.assign({}, DEFAULT_CFG2, stored || {});
+  cfg.categories = stored && Array.isArray(stored.categories) ? stored.categories : DEFAULT_CFG2.categories;
+  cfg.pins = Array.isArray(cfg.pins) ? cfg.pins : [];
+  cfg.payRules = cfg.payRules && typeof cfg.payRules === "object" ? cfg.payRules : {};
+  return cfg;
+}
+async function saveCfg2(env, tid, cfg) {
+  const db = tenantDB(env, tid);
+  await db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, CFG_KEY6(tid), JSON.stringify(cfg)).run();
+  return cfg;
+}
+function londonDay(d = /* @__PURE__ */ new Date()) {
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d);
+  const get = (t) => p.find((x) => x.type === t).value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+function mondayOf7(dayStr) {
+  const d = /* @__PURE__ */ new Date(dayStr + "T12:00:00Z");
+  const dow2 = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - dow2);
+  return d.toISOString().slice(0, 10);
+}
+function toMin2(t) {
+  if (!t || !/^\d\d:\d\d$/.test(t)) return null;
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+function computeDay(day, payRule, rate, cfg) {
+  let onSite = 0, other = 0, travelMin2 = 0, miles = 0;
+  const stops = Array.isArray(day.stops) ? day.stops : [];
+  stops.forEach((s) => {
+    travelMin2 += s.legMin || 0;
+    miles += s.legMi || 0;
+    const a = toMin2(s.arrive), l = toMin2(s.leave);
+    if (a != null && l != null) {
+      if (s.kind === "site") onSite += Math.max(0, l - a);
+      else other += Math.max(0, l - a);
+    }
+  });
+  const homeLeg = day.homeLeg || {};
+  travelMin2 += homeLeg.legMin || 0;
+  miles += homeLeg.legMi || 0;
+  const lh = toMin2(day.leftHome), gh = toMin2(day.gotHome);
+  const dd = lh != null && gh != null ? gh - lh : null;
+  const firstLeg = stops[0] && stops[0].legMin || 0, lastLeg = homeLeg.legMin || 0;
+  const internal = Math.max(0, travelMin2 - firstLeg - lastLeg);
+  const rule = PAY_RULES.includes(payRule) ? payRule : "door";
+  let base = null;
+  if (rule === "onsite") base = onSite + other;
+  else if (rule === "capped") base = onSite + other + internal + Math.min(cfg.capMins, firstLeg) + Math.min(cfg.capMins, lastLeg);
+  else base = dd;
+  const lunch = base != null && base >= cfg.lunchAfterMins ? cfg.lunchMins : 0;
+  const paid = base != null ? base - lunch : null;
+  const fuelRate = day.fuel === "allowance" ? cfg.fuelAllowancePerMile : cfg.fuelCompanyPerMile;
+  const fuel = miles * fuelRate;
+  let pay = null;
+  if (rate && rate.rateType === "day") pay = rate.rate || 0;
+  else if (rate) pay = paid != null ? paid / 60 * (rate.rate || 0) : null;
+  return { onSite, other, travelMin: travelMin2, miles, dd, paid, lunch, fuel, pay, rule };
+}
+function stripMoney2(dayOut) {
+  if (!dayOut) return dayOut;
+  const c = dayOut.computed;
+  if (c) {
+    delete c.fuel;
+    delete c.pay;
+  }
+  if (dayOut.rate) delete dayOut.rate;
+  return dayOut;
+}
+function dayId(dayStr, username) {
+  return `${dayStr}:${String(username).toLowerCase()}`;
+}
+async function getStoredDays(env, tid, dayStr) {
+  const db = tenantDB(env, tid);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day=?").bind(tid, dayStr).all()).results || [];
+  return rows.map(shapeDay);
+}
+function shapeDay(row) {
+  return {
+    id: row.id,
+    day: row.day,
+    username: row.username,
+    status: row.status,
+    payRule: row.pay_rule,
+    confirmedBy: row.confirmed_by,
+    confirmedAt: row.confirmed_at,
+    updatedAt: row.updated_at,
+    ...safeParse2(row.data) || {}
+  };
+}
+async function listEngineers(env, tid, cfg) {
+  const db = tenantDB(env, tid);
+  const rows = (await db.prepare("SELECT username, first_name, last_name, status, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
+  const pins = new Set((cfg.pins || []).map((x) => String(x).toLowerCase()));
+  const out = [];
+  for (const r of rows) {
+    if (String(r.status || "Active").toLowerCase() === "disabled") continue;
+    let prof = {};
+    try {
+      prof = JSON.parse(r.profile || "{}") || {};
+    } catch {
+    }
+    const staffType = prof.staffType || "field";
+    const isField = staffType !== "office" && staffType !== "client";
+    if (!isField && !pins.has(String(r.username).toLowerCase())) continue;
+    const name = [r.first_name, r.last_name].filter(Boolean).join(" ") || r.username;
+    out.push({ username: r.username, name, role: staffType === "office" ? "Office" : staffType === "client" ? "Client" : "Field", staffType });
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name));
+  return out;
+}
+async function buildDaysFromSources(env, tid, dayStr, cfg) {
+  const engineers = await listEngineers(env, tid, cfg);
+  let leave = {};
+  try {
+    leave = await approvedLeaveInRange(env, tid, dayStr, dayStr);
+  } catch {
+  }
+  const pinned = new Set((cfg.pins || []).map((x) => String(x).toLowerCase()));
+  return engineers.map((e) => {
+    const off = leave[e.username] && leave[e.username][dayStr];
+    return {
+      day: dayStr,
+      username: e.username,
+      name: e.name,
+      role: e.role,
+      status: off ? "off" : "open",
+      payRule: cfg.payRules[e.username] || "door",
+      pinned: pinned.has(String(e.username).toLowerCase()),
+      stops: [],
+      leftHome: "",
+      gotHome: "",
+      homeLeg: {},
+      fuel: "company",
+      sources: {},
+      leave: off || null,
+      ev: {},
+      auto: true
+    };
+  });
+}
+async function handle47(request, env, ctx, url, sess) {
+  if (!sess) return error("Not authenticated", 401, env, request);
+  const tid = sess.tenantId, me = sess.user.username;
+  const method = request.method.toUpperCase();
+  const sub = url.pathname.replace(/^\/labour(?=\/|$)/, "") || "/";
+  const q = url.searchParams;
+  await ensureTables15(env);
+  const perms = await permissionsFor(env, tid, me);
+  const isDirector = perms.FullAccess === "Yes";
+  const canCapture = isDirector || perms.LabourLog === "Yes";
+  const canMoney2 = isDirector;
+  if (!canCapture) return error("Labour log access required", 403, env, request);
+  const reply = (o, code = 200) => json(o, { status: code }, env, request);
+  if (sub === "/config") {
+    if (method === "GET") {
+      const cfg = await getCfg2(env, tid);
+      if (!canMoney2) {
+        const c = Object.assign({}, cfg);
+        delete c.fuelCompanyPerMile;
+        delete c.fuelAllowancePerMile;
+        return reply({ ok: true, config: c, canMoney: canMoney2 });
+      }
+      return reply({ ok: true, config: cfg, canMoney: canMoney2 });
+    }
+    if (method === "POST") {
+      if (!isDirector) return error("Directors only", 403, env, request);
+      const b = await request.json().catch(() => ({}));
+      const next = Object.assign(await getCfg2(env, tid), b || {});
+      await saveCfg2(env, tid, next);
+      return reply({ ok: true, config: next });
+    }
+  }
+  if (sub === "/day" && method === "GET") {
+    const dayStr = q.get("date") || londonDay();
+    const cfg = await getCfg2(env, tid);
+    const stored = await getStoredDays(env, tid, dayStr);
+    const storedBy = new Map(stored.map((d) => [String(d.username).toLowerCase(), d]));
+    const built = await buildDaysFromSources(env, tid, dayStr, cfg);
+    const days = [];
+    for (const b of built) {
+      const s = storedBy.get(String(b.username).toLowerCase());
+      days.push(s || b);
+      storedBy.delete(String(b.username).toLowerCase());
+    }
+    for (const s of storedBy.values()) days.push(s);
+    let rates = {};
+    try {
+      rates = await ratesMap(env, tid);
+    } catch {
+    }
+    for (const d of days) {
+      const rule = d.payRule || cfg.payRules[d.username] || "door";
+      d.payRule = rule;
+      d.name = d.name || d.username;
+      d.computed = computeDay(d, rule, rates[d.username], cfg);
+      d.rate = rates[d.username] || null;
+    }
+    const out = days.map((d) => canMoney2 ? d : stripMoney2(d));
+    return reply({ ok: true, date: dayStr, days: out, canMoney: canMoney2 });
+  }
+  if (sub === "/day" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const dayStr = b.date, username = b.username;
+    if (!dayStr || !username) return error("date and username required", 400, env, request);
+    const cfg = await getCfg2(env, tid);
+    const payRule = PAY_RULES.includes(b.payRule) ? b.payRule : cfg.payRules[username] || "door";
+    const dayData = b.day || {};
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    const id = dayId(dayStr, username);
+    const db = tenantDB(env, tid);
+    const payload = {
+      stops: dayData.stops || [],
+      leftHome: dayData.leftHome || "",
+      gotHome: dayData.gotHome || "",
+      homeLeg: dayData.homeLeg || {},
+      fuel: dayData.fuel || "company",
+      sources: dayData.sources || {},
+      matchTo: dayData.matchTo || null,
+      ev: dayData.ev || {}
+    };
+    await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at`).bind(id, tid, dayStr, username, b.status || "ok", payRule, JSON.stringify(payload), me, now2, now2).run();
+    return reply({ ok: true, id });
+  }
+  if (sub === "/day/match" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const dayStr = b.date, lead = b.lead, mate = b.mate;
+    if (!dayStr || !lead || !mate) return error("date, lead and mate required", 400, env, request);
+    const db = tenantDB(env, tid);
+    const leadRow = await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(dayStr, lead)).first();
+    if (!leadRow) return error("Lead engineer's day isn't confirmed yet", 400, env, request);
+    const cfg = await getCfg2(env, tid);
+    const leadDay = shapeDay(leadRow);
+    const payRule = cfg.payRules[mate] || "door";
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    const payload = {
+      stops: (leadDay.stops || []).map((s) => Object.assign({}, s)),
+      leftHome: leadDay.leftHome || "",
+      gotHome: leadDay.gotHome || "",
+      homeLeg: Object.assign({}, leadDay.homeLeg || {}),
+      fuel: "company",
+      sources: {},
+      matchTo: lead,
+      ev: { matched: true }
+    };
+    await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at`).bind(dayId(dayStr, mate), tid, dayStr, mate, "matched", payRule, JSON.stringify(payload), me, now2, now2).run();
+    return reply({ ok: true, matched: mate, to: lead });
+  }
+  if (sub === "/day/unmatch" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    if (!b.date || !b.username) return error("date and username required", 400, env, request);
+    const db = tenantDB(env, tid);
+    await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(b.date, b.username)).run();
+    return reply({ ok: true });
+  }
+  if (sub === "/week" && method === "GET") {
+    if (!canMoney2) return error("Directors only", 403, env, request);
+    const weekStart = mondayOf7(q.get("week") || londonDay());
+    const db = tenantDB(env, tid);
+    const wk = await db.prepare("SELECT * FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    return reply({ ok: true, weekStart, week: wk ? Object.assign({ status: wk.status }, safeParse2(wk.data) || {}) : { status: "open" } });
+  }
+  if (sub === "/week/approve" && method === "POST") {
+    if (!isDirector) return error("Directors only", 403, env, request);
+    const b = await request.json().catch(() => ({}));
+    const weekStart = mondayOf7(b.week || londonDay());
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    const db = tenantDB(env, tid);
+    await db.prepare(`INSERT INTO labour_week (id,tenant_id,week_start,status,data,approved_by,approved_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status='approved', data=excluded.data, approved_by=excluded.approved_by, approved_at=excluded.approved_at, updated_at=excluded.updated_at`).bind(weekStart, tid, weekStart, "approved", JSON.stringify(b.sheet || {}), me, now2, now2).run();
+    return reply({ ok: true, weekStart, status: "approved" });
+  }
+  if (sub === "/payroll" && method === "GET") {
+    const weekStart = mondayOf7(q.get("week") || londonDay());
+    const db = tenantDB(env, tid);
+    const wk = await db.prepare("SELECT * FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    if (!wk || wk.status === "open") return reply({ ok: true, weekStart, status: "open", sheet: null });
+    return reply({ ok: true, weekStart, status: wk.status, sheet: safeParse2(wk.data) || {}, approvedBy: wk.approved_by, approvedAt: wk.approved_at, runBy: wk.run_by, runAt: wk.run_at });
+  }
+  if (sub === "/payroll/run" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const weekStart = mondayOf7(b.week || londonDay());
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    const db = tenantDB(env, tid);
+    await db.prepare("UPDATE labour_week SET status='run', run_by=?, run_at=?, updated_at=? WHERE tenant_id=? AND id=? AND status='approved'").bind(me, now2, now2, tid, weekStart).run();
+    return reply({ ok: true, weekStart, status: "run" });
+  }
+  return error("Not found: " + sub, 404, env, request);
+}
+
 // src/routes/tuya.js
 init_http();
 init_auth();
 init_tenantdb();
 init_push();
-var CFG_KEY6 = "tuya:config";
+var CFG_KEY7 = "tuya:config";
 var TOK_KEY = "tuya:token";
 var WATCH_KEY = "tuya:gatewatch";
 var REGION_BASE = {
@@ -56242,7 +56608,7 @@ function baseFor(cfg) {
   return REGION_BASE[cfg && cfg.region || "eu"] || REGION_BASE.eu;
 }
 async function loadCfg(db) {
-  const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, CFG_KEY6).first();
+  const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, CFG_KEY7).first();
   let cfg = {};
   try {
     cfg = row ? JSON.parse(row.value) : {};
@@ -56250,8 +56616,8 @@ async function loadCfg(db) {
   }
   return cfg && typeof cfg === "object" ? cfg : {};
 }
-async function saveCfg2(db, cfg) {
-  await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, CFG_KEY6, JSON.stringify(cfg)).run();
+async function saveCfg3(db, cfg) {
+  await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, CFG_KEY7, JSON.stringify(cfg)).run();
 }
 async function loadKV(db, key) {
   const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, key).first();
@@ -56360,7 +56726,7 @@ function londonNow2() {
   const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   return { dow: wd[get("weekday")] ?? 0, mins: (parseInt(get("hour"), 10) || 0) * 60 + (parseInt(get("minute"), 10) || 0) };
 }
-function toMin2(s) {
+function toMin3(s) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || ""));
   return m ? +m[1] * 60 + +m[2] : null;
 }
@@ -56383,7 +56749,7 @@ function accessAllowedForUser(cfg, username, now2) {
   for (const w of windows) {
     const days = Array.isArray(w.days) ? w.days.map(Number) : [];
     if (days.length && !days.includes(now2.dow)) continue;
-    const from = toMin2(w.from), to = toMin2(w.to);
+    const from = toMin3(w.from), to = toMin3(w.to);
     if (from == null || to == null) continue;
     if (from <= to) {
       if (now2.mins >= from && now2.mins <= to) return true;
@@ -56405,11 +56771,11 @@ function sanitiseWindows(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.map((w) => ({
     days: Array.isArray(w.days) ? [...new Set(w.days.map(Number).filter((d) => d >= 0 && d <= 6))] : [],
-    from: toMin2(w.from) != null ? w.from : "00:00",
-    to: toMin2(w.to) != null ? w.to : "23:59"
+    from: toMin3(w.from) != null ? w.from : "00:00",
+    to: toMin3(w.to) != null ? w.to : "23:59"
   })).slice(0, 14);
 }
-async function handle47(request, env, ctx, url, sess) {
+async function handle48(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -56489,7 +56855,7 @@ async function handle47(request, env, ctx, url, sess) {
       }
     }
     if (!cfg.region) cfg.region = "eu";
-    await saveCfg2(db, cfg);
+    await saveCfg3(db, cfg);
     return json4({ ok: true, config: cfg });
   }
   if (path === "/tuya/device-status" && method === "GET") {
@@ -56765,7 +57131,7 @@ async function orgSites(env, tid, org) {
   sites.sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
   return sites;
 }
-async function handle48(request, env, ctx, url, sess) {
+async function handle49(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -56994,7 +57360,7 @@ async function loadMap(db) {
 async function saveMap(db, m) {
   await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, KEY3(db.tenantId), JSON.stringify(m)).run();
 }
-async function handle49(request, env, ctx, url, sess) {
+async function handle50(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -57183,7 +57549,7 @@ function mapStatus(map, name) {
   const done = /complete|closed|done|invoic|finish/i.test(name || "");
   return { portal: done ? "Complete" : "Pending", done };
 }
-async function handle50(request, env, ctx, url, sess) {
+async function handle51(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -57502,7 +57868,7 @@ async function requireCommsAdmin(env, request) {
     return { err: error("Forbidden", 403, env, request) };
   return { sess };
 }
-async function handle51(request, env, ctx, url, sess) {
+async function handle52(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -57642,7 +58008,7 @@ var ROUTES = [
   ["*", "/upload-asset-image", handle16],
   ["*", "/upload-asset-thumb", handle16],
   ["*", "/delete-asset-image", handle16],
-  ["*", "/sla/workever", handle50],
+  ["*", "/sla/workever", handle51],
   // Workever sync (longest prefix wins over /sla)
   ["*", "/sla", handle12],
   ["*", "/stats", handle26],
@@ -57725,6 +58091,8 @@ var ROUTES = [
   // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc", handle19],
   // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
+  ["*", "/labour", handle47],
+  // daily labour log (capture/confirm days), job costing + weekly payroll
   ["*", "/eicr", handle41],
   // EICR tracker
   ["*", "/concerto", handle9],
@@ -57751,15 +58119,15 @@ var ROUTES = [
   // Projects: create/get/update/link/todo/docs
   ["*", "/health/", handle24],
   // self-monitoring watchdog (/health/status, /health/events, /health/run). NB bare /health is the liveness check above.
-  ["*", "/comms", handle51],
+  ["*", "/comms", handle52],
   // customer status-email config + reschedule inbox (admin)
-  ["*", "/customer", handle51],
+  ["*", "/customer", handle52],
   // public: customer reschedule flow (token-verified)
-  ["*", "/tuya", handle47],
+  ["*", "/tuya", handle48],
   // yard gate: Tuya Cloud open command + gate-open state
-  ["*", "/client", handle48],
+  ["*", "/client", handle49],
   // external client portal (walled per-org: jobs, raise, compliance)
-  ["*", "/fra", handle49]
+  ["*", "/fra", handle50]
   // FRA works tracker: office follow-up disposition + quote copy
   // Excluded for now (separate / later systems):
   // Hours/Timesheets, Labour Planning, Check-in/out, Projects.
