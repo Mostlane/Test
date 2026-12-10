@@ -344,6 +344,7 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <!-- ONE Timesheets tile (Sep 2026): office/admins land on Engineer Timesheets,
          an engineer on My Timesheet — setHref routes it per person. -->
     <a class="button" href="timesheets-admin.html" id="Timesheets"><span class="emoji">⏱️</span> Timesheets</a>
+    <a class="button" href="labour-log.html" id="LabourLog"><span class="emoji">🧮</span> Daily Labour</a>
     <a class="button" href="vehicles.html" id="Vehicles"><span class="emoji">🚐</span> Vehicles</a>
     <a class="button" href="van-check.html" id="VanCheck"><span class="emoji">🚐</span> Van Check</a>
     <a class="button" href="cctv.html" id="CCTV"><span class="emoji">📹</span> CCTV Wall</a>
@@ -452,6 +453,7 @@ const MAP = window.ML_PERM_MAP || {
   CPD: ["CPD"],
   Programmes: ["Programmes"],
   Valuations: ["Valuations"],
+  LabourLog: ["__fullOnly"],   // Daily Labour — Full-Access only during build (flip to ["LabourLog"] at launch)
   Users: ["Users", "usersAdmin", "usersAdminBtn", "DeviceAdmin", "deviceAdmin", "deviceAdminAccess", "deviceadmin"],
   TimesheetAdmin: [
   "TimesheetAdmin",

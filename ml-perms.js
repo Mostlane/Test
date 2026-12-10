@@ -41,6 +41,7 @@
     OfficeTimesheet: ["OfficeTimesheet", "Vehicles"],
     EngTimesheet: ["EngTimesheet"],
     EngTsAdmin: ["TimesheetAdmin"],
+    LabourLog: ["__fullOnly"],
     // --- App-only feature keys (not office tiles) ---
     Personalise: ["ThemeColour", "ThemeBackground"]
   };
