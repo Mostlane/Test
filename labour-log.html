@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">
+<title>Daily Labour — Mostlane</title>
+<script src="/portal-config.js?v=55"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+<script src="auth.js"></script>
+<style>
+  /* Scoped labour-log styling — Mostlane navy, Segoe UI. Mirrors the agreed mock-up. */
+  :root{
+    --brand:#003366; --accent:#003b82; --blue:#1A4F8F;
+    --bg:#eef1f5; --card:#fff; --line:#e2e8f0; --line2:#d7dee6;
+    --fg:#16202e; --muted:#64748b; --soft:#8795a6;
+    --ok:#15803d; --okbg:#dcfce7; --okln:#bbf7d0;
+    --warn:#d97706; --warnbg:#fef3c7; --warnln:#fde68a;
+    --bad:#dc2626; --badbg:#fee2e2; --badln:#fecaca;
+    --chip:#eef4ff; --chipln:#cfe0f5; --accentbg:#e8f0fb;
+    --c-project:#003366; --c-coopM:#0e7490; --c-elsM:#6d28d9; --c-compliance:#b45309; --c-reactive:#475569;
+    --font:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+    --shadow:0 2px 10px rgba(6,24,54,.07);
+  }
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.45}
+  header.page{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--brand);color:#fff;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);padding:13px 16px}
+  header.page h1{font-size:18px;font-weight:700;flex:1;margin:0}
+  .mock{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.45);color:#fff;font-weight:800;font-size:10px;letter-spacing:.7px;padding:3px 8px;border-radius:999px}
+  .wrap{max-width:980px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left,0px)) 64px}
+  .tabs{display:flex;gap:8px;overflow-x:auto;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;position:sticky;top:calc(env(safe-area-inset-top,0px) + 50px);z-index:19}
+  .tabs button{flex:none;border:1px solid var(--line2);background:var(--card);color:var(--muted);font:700 13px var(--font);padding:8px 14px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .tabs button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .note{background:var(--accentbg);border:1px solid var(--chipln);border-radius:12px;padding:10px 12px;font-size:12.5px;margin-bottom:12px}
+  .rule{background:var(--warnbg);border:1px solid var(--warnln);color:#92400e;border-radius:12px;padding:10px 12px;font-size:12.5px;margin-bottom:14px}
+  .rule b{color:var(--fg)}
+  .building{background:var(--card);border:1px dashed var(--line2);border-radius:14px;padding:28px 16px;text-align:center;color:var(--muted)}
+  .building b{color:var(--fg)}
+
+  .dayhdr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:10px 12px;margin-bottom:14px}
+  .dayhdr .dstep{border:1px solid var(--line2);background:var(--bg);color:var(--brand);font:700 18px var(--font);width:38px;height:38px;border-radius:10px;cursor:pointer;flex:none}
+  .dayhdr .dmid{flex:1;min-width:150px;text-align:center}
+  .dayhdr .dbig{font-size:17px;font-weight:800;color:var(--brand)}
+  .dayhdr .dsub{font-size:12px;color:var(--muted);font-weight:600}
+  .dayhdr .djump{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .dayhdr .djump input{border:1px solid #ccd5dd;border-radius:9px;padding:7px 8px;font:600 13px var(--font);background:var(--card);color:var(--fg)}
+  .qbtn{border:1px solid var(--line2);background:var(--bg);color:var(--brand);font:700 12.5px var(--font);padding:7px 10px;border-radius:9px;cursor:pointer}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);margin-bottom:12px;overflow:hidden}
+  .card.pinned{border-left:3px solid var(--brand)}
+  .card.held{border-left:3px solid var(--bad)}
+  .chead{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer}
+  .chead:hover{background:rgba(26,79,143,.05)}
+  .pin{border:none;background:transparent;cursor:pointer;font-size:15px;opacity:.3;padding:2px;flex:none;line-height:1}
+  .pin.on{opacity:1}
+  .who{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .who .nm{font-weight:700;font-size:15px}
+  .who .meta{display:flex;gap:6px;flex-wrap:wrap}
+  .pill{font-size:11px;font-weight:700;border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .pill.role{background:var(--chip);color:var(--brand);border:1px solid var(--chipln)}
+  .pill.rate{background:var(--bg);color:var(--muted);border:1px solid var(--line2)}
+  .pill.ok{background:var(--okbg);color:#166534;border:1px solid var(--okln)}
+  .pill.warn{background:var(--warnbg);color:#92400e;border:1px solid var(--warnln)}
+  .pill.bad{background:var(--badbg);color:#b91c1c;border:1px solid var(--badln)}
+  .pill.off{background:var(--bg);color:var(--soft);border:1px solid var(--line2)}
+  .csum{margin-left:auto;text-align:right;display:flex;flex-direction:column;gap:2px}
+  .csum .hrs{font-weight:800;font-size:15px}
+  .csum .pay{font-size:12.5px;color:var(--muted);font-weight:600}
+  .caret{color:var(--soft);font-size:13px;width:16px;text-align:center;transition:transform .15s}
+  .card.open .caret{transform:rotate(90deg)}
+  .cbody{border-top:1px solid var(--line);padding:14px;display:grid;gap:14px}
+  @media(min-width:720px){.cbody{grid-template-columns:1fr 250px}}
+
+  .seg{display:inline-flex;border:1px solid #ccd5dd;border-radius:9px;overflow:hidden}
+  .seg button{border:none;background:var(--card);padding:7px 12px;font:600 12.5px var(--font);cursor:pointer;color:var(--muted)}
+  .seg button.on{background:var(--brand);color:#fff}
+  .rowlabel{font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;letter-spacing:.4px;text-transform:uppercase}
+  .chain{display:flex;flex-direction:column}
+  .node{display:flex;align-items:center;gap:10px;padding:7px 0}
+  .node .ic{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;background:var(--bg);border:1px solid var(--line2);flex:none}
+  .node.home .ic{background:var(--chip);border-color:var(--chipln)} .node.site .ic{background:var(--okbg);border-color:var(--okln)} .node.supp .ic{background:var(--warnbg);border-color:var(--warnln)}
+  .node .body{flex:1;min-width:0}
+  .node .title{font-weight:700;font-size:13.5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .node .dur{font-size:11.5px;color:var(--muted);font-weight:600}
+  .node .times{display:flex;align-items:center;gap:6px;flex:none}
+  .cat{font-size:10px;font-weight:800;color:#fff;padding:1px 7px;border-radius:6px}
+  .src{font-size:9.5px;font-weight:800;letter-spacing:.3px;color:#166534;background:var(--okbg);border:1px solid var(--okln);padding:1px 5px;border-radius:5px;text-transform:uppercase}
+  .src.miss{color:#b91c1c;background:var(--badbg);border-color:var(--badln)}
+  input[type=time],input[type=text],input[type=number]{border:1px solid #ccd5dd;border-radius:9px;padding:7px 9px;font:600 14px var(--font);background:var(--card);color:var(--fg)}
+  input[type=time]{width:92px} input.miss{border-color:var(--bad);background:var(--badbg)}
+  .tlab{font-size:10.5px;color:var(--soft);font-weight:700}
+  .leg{display:flex;align-items:center;gap:8px;margin-left:12px;padding:2px 0 2px 24px;border-left:2px dashed var(--line2);color:var(--soft);font-size:11.5px;font-weight:600}
+  .leg b{color:var(--muted);font-weight:700}
+  .addstop{background:transparent;border:1px dashed var(--chipln);color:var(--accent);font:700 12px var(--font);border-radius:9px;padding:8px 10px;cursor:pointer;margin-top:6px}
+  .side{display:grid;gap:12px;align-content:start}
+  .ev{background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:11px}
+  .ev h4{font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin:0 0 7px}
+  .evline{display:flex;justify-content:space-between;gap:8px;font-size:12px;padding:3px 0}
+  .evline .tag{color:var(--soft);font-weight:600} .evline .val{font-weight:700} .evline .val.match{color:var(--ok)} .evline .val.miss{color:var(--bad)}
+  .tot{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:11px}
+  .tot .r{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0}
+  .tot .r .k{color:var(--muted);font-weight:600} .tot .r .v{font-weight:800}
+  .tot .big{border-top:1px solid var(--line);margin-top:6px;padding-top:7px} .tot .big .v{font-size:16px;color:var(--brand)}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .btn{background:var(--brand);color:#fff;border:none;border-radius:10px;padding:10px 16px;font:700 14px var(--font);cursor:pointer}
+  .btn.ghost{background:var(--card);color:var(--brand);border:1px solid var(--line2)}
+  .btn.sm{padding:7px 11px;font-size:12.5px}
+  .flagbox{border-radius:11px;padding:12px;font-size:12.5px;line-height:1.5}
+  .flagbox.held{background:var(--badbg);border:1px solid var(--badln);color:#b91c1c}
+  .flagbox.off{background:var(--bg);border:1px solid var(--line2);color:var(--muted)}
+  .flagbox.match{background:#f1e9ff;border:1px solid #d9c7f5;color:#4b2e83}
+  .flagbox b{color:var(--fg)}
+  .addperson{width:100%;border:1px dashed var(--chipln);background:var(--card);color:var(--accent);font:700 13.5px var(--font);border-radius:14px;padding:13px;cursor:pointer;margin-top:4px}
+  .hint{font-size:11.5px;color:var(--soft);text-align:center;margin-top:8px}
+  .savestate{font-size:12px;color:var(--soft);font-weight:700}
+  .savestate.ok{color:var(--ok)}
+  .sectlabel{font-size:12px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin:18px 0 10px}
+
+  .prow{display:grid;grid-template-columns:auto 1.3fr .8fr 1fr .9fr .8fr;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;margin-bottom:9px}
+  .prow .f{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .prow .f label{font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--soft);font-weight:700}
+  .prow .f .vv{font-weight:700;font-size:13px}
+  .prow select,.prow input{padding:5px 7px;font-size:12.5px;border:1px solid #ccd5dd;border-radius:8px;background:var(--card);color:var(--fg)}
+  @media(max-width:660px){.prow{grid-template-columns:auto 1fr 1fr}}
+  .settings{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:14px;margin:16px 0;display:grid;gap:12px}
+  .settings .srow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
+  .settings .srow label{font-weight:700;min-width:230px}
+  #gateMsg{max-width:520px;margin:48px auto;text-align:center;color:var(--muted)}
+  .card.done{border-left:3px solid var(--ok)}
+  #dayTools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .offline{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;margin-bottom:12px;color:var(--muted);font-size:12.5px}
+  .offline b{color:var(--fg)}
+  .suggest{background:var(--card);border:1px dashed var(--line2);border-radius:14px;padding:12px 13px;margin-bottom:12px}
+  .suggest .sh{font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin-bottom:9px}
+  .schip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line2);background:var(--bg);color:var(--muted);border-radius:999px;padding:6px 11px;font:700 12px var(--font);cursor:pointer;margin:0 6px 6px 0}
+  .schip:hover{background:var(--chip);color:var(--brand);border-color:var(--chipln)}
+  .schip .nm{color:var(--fg)} .schip .rz{font-weight:600;color:var(--soft)}
+  .addsearch{display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap}
+  .addsearch input{flex:1;min-width:190px}
+</style>
+</head>
+<body>
+<header class="page">
+  <a class="ml-back" href="/main.html" title="Back">‹ Back</a>
+  <h1>🧮 Daily Labour</h1>
+  <span class="mock" id="buildTag">IN BUILD</span>
+</header>
+<nav class="tabs" role="tablist" id="tabs" hidden>
+  <button class="on" data-tab="day">📋 Daily entry</button>
+  <button data-tab="cal">📅 Calendar</button>
+  <button data-tab="cost">📊 Job costing</button>
+  <button data-tab="week">💷 Weekly payroll</button>
+  <button data-tab="report">📈 Reports</button>
+  <button data-tab="people">👷 People</button>
+</nav>
+
+<div class="wrap">
+  <div id="gateMsg" hidden></div>
+
+  <!-- DAILY ENTRY -->
+  <section data-pane="day" hidden>
+    <div class="dayhdr">
+      <button class="dstep" id="dayPrev" aria-label="Previous day">‹</button>
+      <div class="dmid">
+        <div class="dbig" id="dayBig">—</div>
+        <div class="dsub">Completing the previous working day · <span id="dayProg"></span></div>
+      </div>
+      <button class="dstep" id="dayNext" aria-label="Next day">›</button>
+      <div class="djump">
+        <input type="date" id="dayPick">
+        <button class="qbtn" id="dayYest">Yesterday</button>
+        <button class="qbtn" id="dayToday">Today</button>
+      </div>
+    </div>
+    <div class="rule">⚖️ <b>Sign-out rule:</b> where a site has SiteLog or the person is in a tracked van, no sign-out <b>holds the day</b> until accounted for. No coverage → built from job-app taps (🗺 From job app), paid and flagged. <span id="buildNote" style="color:var(--soft)">The list fills itself: <b>worked today</b> comes from the job app, <b>booked</b> from the scheduler. Verified SiteLog/van-tracker times come next.</span></div>
+    <div id="dayState" class="savestate" style="margin-bottom:8px"></div>
+    <div id="dayTools"></div>
+    <div id="dayList"></div>
+    <div id="offLine"></div>
+    <div id="suggestBox"></div>
+    <div class="hint">Worked today is pulled from the job app; booked from the scheduler. Pin someone (📌) to keep them on the log every day. Use “Add someone” for a day the portal didn’t spot.</div>
+  </section>
+
+  <section data-pane="cal" hidden><div class="building">📅 <b>Calendar</b><br>Month / week drill-down into any day or engineer — building this next.</div></section>
+  <section data-pane="cost" hidden><div class="building">📊 <b>Job costing</b><br>Per site &amp; per engineer, by category, with the weekly split — building this next.</div></section>
+  <section data-pane="week" hidden><div class="building">💷 <b>Weekly payroll</b><br>Field labour + the office clock, directors approve, locked sheet to Joanna — building this next.</div></section>
+  <section data-pane="report" hidden><div class="building">📈 <b>Reports</b><br>Pull off anything — per person, job, week — building this next.</div></section>
+
+  <!-- PEOPLE / CONFIG -->
+  <section data-pane="people" hidden>
+    <div class="note">Set each person's <b>pay rule</b> and <b>pin</b> them to the daily log. Fuel rates apply to everyone. Rates come from the engineer timesheet settings (not changed here).</div>
+    <div id="peopleList"></div>
+    <div class="settings" id="fuelSettings"></div>
+    <div id="cfgState" class="savestate"></div>
+  </section>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var API = (window.MOSTLANE_API || "https://mostlane-api.jamie-def.workers.dev");
+  function tok(){ try{ return localStorage.getItem("mostlaneToken")||""; }catch(e){ return ""; } }
+  function authFetch(p,o){ o=o||{}; o.headers=Object.assign({Authorization:"Bearer "+tok()},o.headers||{}); if(o.body && !o.headers["Content-Type"]) o.headers["Content-Type"]="application/json"; return fetch(API+p,o); }
+  var $=function(s){return document.querySelector(s);}, $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
+
+  // ── Full-Access-only gate while this is in build ──
+  function perms(){ try{ return JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}")||{}; }catch(e){ return {}; } }
+  var P = perms();
+  var isFull = String(P.FullAccess||"").toLowerCase()==="yes";
+  if(!isFull){
+    var g=$("#gateMsg"); g.hidden=false;
+    g.innerHTML='<h2 style="color:var(--brand)">Daily Labour</h2><p>This feature is still being built and is visible to Full-Access users only for now.</p><p><a class="btn" href="/main.html" style="text-decoration:none;display:inline-block">‹ Back to the menu</a></p>';
+    document.title="Daily Labour";
+    return;
+  }
+  $("#tabs").hidden=false;
+
+  // ── helpers ──
+  var CATS={project:{n:"Projects",c:"var(--c-project)"},coopM:{n:"Co-op Monthly",c:"var(--c-coopM)"},elsM:{n:"ELS Monthly",c:"var(--c-elsM)"},compliance:{n:"Compliance",c:"var(--c-compliance)"},reactive:{n:"Reactive",c:"var(--c-reactive)"}};
+  var RULELAB={door:"Door-to-door",capped:"Capped 30m each way",onsite:"On site only"};
+  var DOWK=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  var MON=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  function iso(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+  function fmtLong(d){ return DOWK[d.getDay()]+" "+d.getDate()+" "+MON[d.getMonth()]+" "+d.getFullYear(); }
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+  function hm(v){ if(v==null||isNaN(v))return "—"; var s=v<0?"-":""; v=Math.abs(Math.round(v)); return s+Math.floor(v/60)+"h "+String(v%60).padStart(2,"0")+"m"; }
+  function money(n){ return "£"+Number(n||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+
+  var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=true, selDate=new Date(), TODAY=new Date();
+  selDate.setDate(selDate.getDate()-1); // default: yesterday
+
+  // ── Day switching ──
+  function setDayLabel(){ $("#dayBig").textContent=fmtLong(selDate); var pk=$("#dayPick"); if(pk)pk.value=iso(selDate); }
+  function stepDay(n){ selDate.setDate(selDate.getDate()+n); setDayLabel(); loadDay(); }
+  $("#dayPrev").onclick=function(){stepDay(-1);};
+  $("#dayNext").onclick=function(){stepDay(1);};
+  $("#dayPick").onchange=function(e){ if(e.target.value){ selDate=new Date(e.target.value+"T00:00:00"); setDayLabel(); loadDay(); } };
+  $("#dayYest").onclick=function(){ selDate=new Date(TODAY); selDate.setDate(selDate.getDate()-1); setDayLabel(); loadDay(); };
+  $("#dayToday").onclick=function(){ selDate=new Date(TODAY); setDayLabel(); loadDay(); };
+
+  // ── tabs ──
+  $$("#tabs button").forEach(function(b){ b.onclick=function(){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x===b);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==b.dataset.tab;}); if(b.dataset.tab==="people") renderPeople(); }; });
+
+  // ── load config + day ──
+  function loadCfg(){ return authFetch("/labour/config").then(function(r){return r.json();}).then(function(j){ if(j&&j.config){CFG=j.config; CANMONEY=!!j.canMoney;} }).catch(function(){}); }
+  function loadDay(){
+    var d=iso(selDate);
+    $("#dayState").textContent="Loading…"; $("#dayState").className="savestate";
+    return authFetch("/labour/day?date="+d).then(function(r){return r.json();}).then(function(j){
+      DAYS=(j&&j.days)||[]; SUGG=(j&&j.suggestions)||[]; ALLU=(j&&j.allUsers)||[]; CANMONEY=!!(j&&j.canMoney);
+      $("#dayState").textContent="";
+      renderDay();
+    }).catch(function(){ $("#dayState").textContent="Couldn't load — try again."; });
+  }
+
+  function dayStatusPill(d){
+    if(d.status==="off") return '<span class="pill off">🌴 On leave</span>';
+    if(d.status==="held") return '<span class="pill bad">⛔ Held</span>';
+    if(d.status==="chase") return '<span class="pill bad">⛔ No sign-in</span>';
+    if(d.status==="matched") return '<span class="pill ok">👥 Matched</span>';
+    if(d.status==="ok") return '<span class="pill ok">✓ Confirmed</span>';
+    if(d.status==="est") return '<span class="pill warn">🗺 From job app — confirm</span>';
+    if(d.signal&&d.signal.kind==="scheduled") return '<span class="pill warn">📅 Booked — confirm</span>';
+    return '<span class="pill warn">• To do</span>';
+  }
+  // A day needs a human (auto-expanded); clean prefilled/confirmed days collapse.
+  function needsAttention(d){
+    if(d.status==="held"||d.status==="chase") return true;
+    if(d.status==="ok"||d.status==="matched"||d.status==="off") return false;
+    var stops=d.stops||[];
+    if(!stops.length) return true;                                            // pinned/blank → fill it
+    if(stops.some(function(s){ return s.kind!=="supplier" && (!s.arrive || !s.leave); })) return true; // a time missing
+    return false;                                                             // complete → ready, collapsed
+  }
+
+  function renderDay(){
+    var list=$("#dayList"); list.innerHTML="";
+    var active=DAYS.filter(function(d){return d.status!=="off";});
+    var off=DAYS.filter(function(d){return d.status==="off";});
+    // needs-attention first, then pinned, then name — so the handful to touch is on top
+    var ordered=active.slice().sort(function(a,b){
+      return (needsAttention(a)?0:1)-(needsAttention(b)?0:1) || (b.pinned?1:0)-(a.pinned?1:0) || String(a.name||a.username).localeCompare(String(b.name||b.username));
+    });
+    var done=0, ready=0, total=DAYS.length;
+    DAYS.forEach(function(d){ if(d.status==="ok"||d.status==="matched"||d.status==="off") done++; });
+    ordered.forEach(function(d){
+      if(d._open===undefined) d._open=needsAttention(d);   // auto-expand exceptions, collapse the rest
+      var c=d.computed||{};
+      var isDone=(d.status==="ok"||d.status==="matched");
+      if(!isDone && !needsAttention(d)) ready++;
+      var card=document.createElement("div");
+      card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+(isDone?" done":"")+((d.status==="held"||d.status==="chase")?" held":"");
+      var rateTxt = d.rate ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
+      var sumHrs = (d.status==="held")?"HELD":(c.paid!=null?hm(c.paid):"—");
+      var sumPay = (CANMONEY && c.pay!=null && d.status!=="held") ? money(c.pay) : "";
+      card.innerHTML =
+        '<div class="chead">'+
+          '<button class="pin '+(d.pinned?"on":"")+'" title="Pin — always show" data-act="pin">📌</button>'+
+          '<div class="who"><span class="nm">'+(isDone?'✓ ':'')+esc(d.name||d.username)+'</span><span class="meta">'+
+            '<span class="pill role">'+esc(d.role||"Field")+'</span>'+
+            (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
+            '<span class="pill rate" title="Pay rule">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span>'+
+            dayStatusPill(d)+
+          '</span></div>'+
+          '<div class="csum"><span class="hrs">'+sumHrs+'</span><span class="pay">'+sumPay+'</span></div>'+
+          '<span class="caret">▶</span>'+
+        '</div>'+
+        '<div class="cbody" '+(d._open?"":"hidden")+'>'+bodyHtml(d,c)+'</div>';
+      // header toggle
+      card.querySelector(".chead").onclick=function(e){ if(e.target.closest("[data-act=pin]"))return; d._open=!d._open; renderDay(); };
+      card.querySelector("[data-act=pin]").onclick=function(e){ e.stopPropagation(); d.pinned=!d.pinned; togglePin(d.username,d.pinned); renderDay(); };
+      wireCard(card,d);
+      list.appendChild(card);
+    });
+    $("#dayProg").textContent="✓ "+done+" of "+total+" done";
+    // one-tap confirm for the clean prefilled days
+    var tools=$("#dayTools");
+    if(ready>0){
+      tools.innerHTML='<button class="btn sm" id="confAll">✓ Confirm '+ready+' ready day'+(ready>1?"s":"")+'</button>'+
+        '<span class="hint" style="margin:0;color:var(--soft)">clean days pulled from the job app — confirm them all</span>';
+      $("#confAll").onclick=confirmAllReady;
+    } else tools.innerHTML="";
+    renderExtras(off);
+  }
+
+  function renderExtras(off){
+    var ol=$("#offLine");
+    if(off&&off.length){
+      ol.className="offline";
+      ol.innerHTML='🌴 <b>Off today:</b> '+off.slice().sort(function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));}).map(function(d){
+        var t=d.leave&&(d.leave.type||d.leave); t=(typeof t==="string"&&t)?t:"leave";
+        return esc(d.name||d.username)+' <span style="color:var(--soft)">('+esc(t)+')</span>';
+      }).join(" · ");
+    } else { ol.className=""; ol.innerHTML=""; }
+
+    var sb=$("#suggestBox");
+    var chips=(SUGG&&SUGG.length)?SUGG.slice().sort(function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));}).map(function(s){
+      return '<button class="schip" data-add="'+esc(s.username)+'">＋ <span class="nm">'+esc(s.name||s.username)+'</span> <span class="rz">· '+esc(s.reason||"")+'</span></button>';
+    }).join(""):"";
+    var shown={}; DAYS.forEach(function(d){shown[String(d.username).toLowerCase()]=1;});
+    var opts=(ALLU||[]).filter(function(u){return !shown[String(u.username).toLowerCase()];}).map(function(u){return '<option value="'+esc(u.name||u.username)+'">';}).join("");
+    sb.className="suggest";
+    sb.innerHTML='<div class="sh">Anyone else?</div>'+
+      (chips?('<div style="margin-bottom:8px">'+chips+'</div>'):'<div style="color:var(--soft);font-size:12px;margin-bottom:8px">No one else worked earlier this week.</div>')+
+      '<div class="addsearch"><input type="text" id="addSearch" list="addList" placeholder="Add someone who worked today…"><datalist id="addList">'+opts+'</datalist><button class="btn ghost sm" id="addBtn">Add</button></div>';
+    sb.querySelectorAll("[data-add]").forEach(function(b){ b.onclick=function(){ addPerson(b.dataset.add); }; });
+    var ab=$("#addBtn"); if(ab) ab.onclick=function(){
+      var v=($("#addSearch").value||"").trim().toLowerCase(); if(!v) return;
+      var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || String(x.username).toLowerCase()===v; })[0];
+      if(u){ addPerson(u.username); $("#addSearch").value=""; } else { alert("Pick a name from the list."); }
+    };
+  }
+
+  function addPerson(username){
+    if(!username) return; var lc=String(username).toLowerCase();
+    var ex=DAYS.filter(function(d){return String(d.username).toLowerCase()===lc;})[0];
+    if(ex){ ex._open=true; renderDay(); return; }
+    var u=(ALLU||[]).filter(function(x){return String(x.username).toLowerCase()===lc;})[0]||{username:username,name:username,role:"Field"};
+    DAYS.push({ day:iso(selDate), username:u.username, name:u.name||u.username, role:u.role||"Field", status:"open",
+      payRule:(CFG&&CFG.payRules&&CFG.payRules[u.username])||"door", pinned:false, stops:[], leftHome:"", gotHome:"",
+      homeLeg:{}, fuel:"company", sources:{}, ev:{}, signal:{kind:"added"}, computed:{}, _open:true });
+    SUGG=SUGG.filter(function(s){return String(s.username).toLowerCase()!==lc;});
+    renderDay();
+  }
+
+  function confirmAllReady(){
+    var ready=DAYS.filter(function(d){ return d.status!=="off" && d.status!=="ok" && d.status!=="matched" && !needsAttention(d); });
+    if(!ready.length) return;
+    $("#dayState").textContent="Confirming "+ready.length+"…"; $("#dayState").className="savestate";
+    Promise.all(ready.map(function(d){
+      var body={ date:d.day||iso(selDate), username:d.username, status:"ok", payRule:d.payRule,
+        day:{ stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", sources:d.sources||{}, matchTo:d.matchTo||null, ev:d.ev||{}, name:d.name } };
+      return authFetch("/labour/day",{method:"POST",body:JSON.stringify(body)});
+    })).then(function(){ loadDay(); }).catch(function(){ $("#dayState").textContent="Some didn't save — try again."; });
+  }
+
+  function bodyHtml(d,c){
+    if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log. (From the holiday calendar.)</div>';
+    var out="";
+    if(d.status==="held") out+='<div class="flagbox held">⛔ <b>Day held.</b> No sign-out where we expected one. Enter the finish to release, or mark it accounted.</div>';
+    if(d.status==="matched") out+='<div class="flagbox match">👥 <b>Matched to '+esc(d.matchTo||"—")+'\'s day.</b> Same sites, times &amp; travel — paid on this person\'s own rate. <button class="addstop" data-act="unmatch" style="margin-top:8px;border-color:#d9c7f5;color:#5b21b6">✕ Unmatch</button></div>';
+
+    // fuel toggle
+    out+='<div><div class="rowlabel">Fuel</div><div class="seg" data-fuel><button class="'+(d.fuel!=="allowance"?"on":"")+'" data-f="company">🚐 Company van</button><button class="'+(d.fuel==="allowance"?"on":"")+'" data-f="allowance">💷 Allowance (own vehicle)</button></div>';
+
+    // the day chain
+    out+='<div class="rowlabel" style="margin-top:12px">The day</div><div class="chain">';
+    out+=homeNode("🏠 Left home","leftHome",d.leftHome);
+    (d.stops||[]).forEach(function(s,i){ out+=leg(s.legMin,s.legMi,i===0?"home → site":"→ next"); out+=stopNode(s,i); });
+    out+=leg((d.homeLeg||{}).legMin,(d.homeLeg||{}).legMi,"→ home");
+    out+=homeNode("🏠 Got home","gotHome",d.gotHome);
+    out+='</div><div class="actions"><button class="addstop" data-act="addstop">＋ Add a site / stop</button>';
+    if(d.status==="ok"||d.status==="est") out+='<button class="addstop" data-act="matchbtn" style="border-color:#c9b3ef;color:#5b21b6">👥 Match someone to this day</button>';
+    out+='</div>';
+    if(d._matchOpen){
+      var tm=DAYS.filter(function(x){ return x.username!==d.username && (!x.status || x.status==="open"); });
+      out+='<div style="margin-top:8px;padding:10px;border:1px dashed #d9c7f5;border-radius:10px;background:#faf7ff">'+(tm.length?'<div class="rowlabel">Who was with '+esc((d.name||"").split(" ")[0])+'?</div>'+tm.map(function(x){return '<button class="addstop" data-matchpick="'+esc(x.username)+'" style="margin:3px 6px 3px 0">'+esc(x.name||x.username)+'</button>';}).join(""):'<span style="color:var(--soft);font-size:12px">No one else to match today.</span>')+'</div>';
+    }
+    out+='</div>';
+
+    // side
+    var side='<div class="side"><div class="ev"><h4>📍 Source data</h4>'+
+      '<div class="evline"><span class="tag">SiteLog</span><span class="val '+((d.ev&&d.ev.in)?"match":"miss")+'">'+((d.ev&&d.ev.in)?esc(d.ev.in+" – "+(d.ev.out||"—")):"—")+'</span></div>'+
+      '<div class="evline"><span class="tag">Van tracker</span><span class="val">'+((d.ev&&d.ev.tFirst)?esc(d.ev.tFirst+" – "+d.ev.tLast):(d.fuel==="allowance"?"own vehicle":"—"))+'</span></div></div>';
+    side+='<div class="tot">'+row("Travel",hm(c.travelMin))+row("On site",hm(c.onSite))+((c.other)?row("Supplier stops",hm(c.other)):"")+row("Door-to-door",hm(c.dd))+row("Miles",(c.miles!=null?c.miles.toFixed(1):"0.0")+" mi")+
+      '<div class="r" style="border-top:1px solid var(--line);margin-top:4px;padding-top:6px"><span class="k">Pay rule</span><span class="v" style="font-size:11.5px;color:var(--accent)">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span></div>'+
+      (CANMONEY ? ('<div class="r"><span class="k">Fuel</span><span class="v">'+money(c.fuel)+'</span></div>'+
+        '<div class="r big"><span class="k">Pay</span><span class="v">'+(c.pay!=null?money(c.pay):"—")+'</span></div>')
+        : '<div class="r big"><span class="k" style="font-style:italic;color:var(--soft)">💷 Costs &amp; pay</span><span class="v" style="font-size:11px;color:var(--soft)">directors only</span></div>')+
+      '</div>';
+    // confirm actions
+    side+='<div class="actions">';
+    if(d.status==="held") side+='<button class="btn sm" data-act="release">✓ Finish entered — release</button>';
+    if(d.status!=="ok"&&d.status!=="matched"&&d.status!=="off") side+='<button class="btn sm" data-act="confirm">✓ Confirm day</button>';
+    side+='<button class="btn ghost sm" data-act="save">Save</button></div>';
+    side+='</div>';
+    return out+side;
+  }
+  function homeNode(title,field,val){
+    return '<div class="node home"><span class="ic">🏠</span><div class="body"><div class="title">'+title+(!val?' <span class="src miss">missing</span>':"")+'</div></div>'+
+      '<div class="times"><span class="tlab">time</span><input type="time" step="300" value="'+esc(val||"")+'" data-k="'+field+'" class="'+(val?"":"miss")+'"></div></div>';
+  }
+  function stopNode(s,i){
+    var site=s.kind!=="supplier"; var ic=site?"📍":"🛒"; var cls=site?"site":"supp";
+    var a=toMin(s.arrive),l=toMin(s.leave); var dur=(a!=null&&l!=null)?hm(Math.max(0,l-a)):"";
+    var catchip=s.cat&&CATS[s.cat]?'<span class="cat" style="background:'+CATS[s.cat].c+'">'+CATS[s.cat].n+'</span>':"";
+    var src=site?(s.siteLog===false?' <span class="src" style="color:#92400e;background:var(--warnbg);border-color:var(--warnln)">🗺 job taps</span>':(s.leave?' <span class="src">sitelog</span>':' <span class="src miss">no sign-out</span>')):"";
+    return '<div class="node '+cls+'"><span class="ic">'+ic+'</span><div class="body"><div class="title">'+
+      '<input type="text" value="'+esc(s.name||"")+'" placeholder="'+(site?"Site or project…":"Supplier…")+'" data-k="name" data-si="'+i+'" style="max-width:220px">'+
+      (s.code?' <span class="src" style="color:var(--brand);background:var(--chip);border-color:var(--chipln)">'+esc(s.code)+'</span>':"")+" "+catchip+src+'</div>'+(dur?'<div class="dur">'+(site?"on site ":"stop ")+dur+'</div>':"")+'</div>'+
+      '<div class="times"><span class="tlab">in</span><input type="time" step="300" value="'+esc(s.arrive||"")+'" data-k="arrive" data-si="'+i+'"><span class="tlab">out</span><input type="time" step="300" value="'+esc(s.leave||"")+'" data-k="leave" data-si="'+i+'" class="'+(s.leave?"":"miss")+'"></div></div>';
+  }
+  function leg(min,mi,txt){ return '<div class="leg">🚗 <b>'+hm(min)+'</b> · '+(mi||0).toFixed(1)+' mi <span style="color:var(--soft)">'+txt+'</span></div>'; }
+  function row(k,v){ return '<div class="r"><span class="k">'+k+'</span><span class="v tnum">'+v+'</span></div>'; }
+  function toMin(t){ if(!t||!/^\d\d:\d\d$/.test(t))return null; var p=t.split(":"); return (+p[0])*60+(+p[1]); }
+
+  function wireCard(card,d){
+    card.querySelectorAll(".cbody input").forEach(function(inp){ inp.oninput=function(){ var k=inp.dataset.k,si=inp.dataset.si; if(si!=null){ d.stops[+si][k]=inp.value; } else { d[k]=inp.value; } markDirty(d); }; });
+    var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.onclick=function(){ d.fuel=b.dataset.f; markDirty(d); renderDay(); }; });
+    card.querySelectorAll("[data-act]").forEach(function(b){ b.onclick=function(e){
+      var act=b.dataset.act;
+      if(act==="addstop"){ d.stops=d.stops||[]; d.stops.push({kind:"site",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); markDirty(d); renderDay(); }
+      else if(act==="matchbtn"){ d._matchOpen=!d._matchOpen; renderDay(); }
+      else if(act==="unmatch"){ unmatch(d); }
+      else if(act==="release"){ d.status="ok"; saveDay(d,true); }
+      else if(act==="confirm"){ d.status="ok"; saveDay(d,true); }
+      else if(act==="save"){ saveDay(d,true); }
+    }; });
+    card.querySelectorAll("[data-matchpick]").forEach(function(b){ b.onclick=function(){ matchMate(d.username, b.dataset.matchpick); }; });
+  }
+
+  // ── saving ──
+  var dirtyTimer=null;
+  function markDirty(d){ d._dirty=true; $("#dayState").textContent="Editing…"; $("#dayState").className="savestate"; clearTimeout(dirtyTimer); dirtyTimer=setTimeout(function(){ saveDay(d,false); },1000); }
+  function saveDay(d,explicit){
+    var body={ date:d.day||iso(selDate), username:d.username, status:d.status==="open"?"ok":(d.status||"ok"), payRule:d.payRule,
+      day:{ stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", sources:d.sources||{}, matchTo:d.matchTo||null, ev:d.ev||{}, name:d.name } };
+    $("#dayState").textContent="Saving…"; $("#dayState").className="savestate";
+    return authFetch("/labour/day",{method:"POST",body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(j){
+      d._dirty=false; $("#dayState").textContent="Saved ✓"; $("#dayState").className="savestate ok";
+      if(explicit) loadDay();
+    }).catch(function(){ $("#dayState").textContent="Save failed — try again."; });
+  }
+  function matchMate(lead,mate){
+    authFetch("/labour/day/match",{method:"POST",body:JSON.stringify({date:iso(selDate),lead:lead,mate:mate})}).then(function(r){return r.json();}).then(function(j){
+      if(j&&j.ok) loadDay(); else alert((j&&j.error)||"Couldn't match — is the lead's day confirmed?");
+    }).catch(function(){ alert("Couldn't match — try again."); });
+  }
+  function unmatch(d){
+    authFetch("/labour/day/unmatch",{method:"POST",body:JSON.stringify({date:iso(selDate),username:d.username})}).then(function(){ loadDay(); });
+  }
+  function togglePin(username,on){
+    CFG=CFG||{}; CFG.pins=CFG.pins||[];
+    var lc=username.toLowerCase(); CFG.pins=CFG.pins.filter(function(x){return String(x).toLowerCase()!==lc;});
+    if(on) CFG.pins.push(username);
+    authFetch("/labour/config",{method:"POST",body:JSON.stringify({pins:CFG.pins})});
+  }
+
+  // ── People / config ──
+  function renderPeople(){
+    var w=$("#peopleList"); if(!w)return;
+    if(!DAYS.length){ w.innerHTML='<div class="building">Load a day first — the roster appears here.</div>'; }
+    else {
+      w.innerHTML=DAYS.slice().sort(function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));}).map(function(d){
+        return '<div class="prow" data-u="'+esc(d.username)+'">'+
+          '<button class="pin '+(d.pinned?"on":"")+'" data-p>📌</button>'+
+          '<div class="f"><label>Name</label><span class="vv">'+esc(d.name||d.username)+'</span></div>'+
+          '<div class="f"><label>Role</label><span class="vv">'+esc(d.role||"Field")+'</span></div>'+
+          '<div class="f"><label>Pay rule</label><select data-rule><option value="door"'+(d.payRule==="door"?" selected":"")+'>Door-to-door</option><option value="capped"'+(d.payRule==="capped"?" selected":"")+'>Capped 30m each way</option><option value="onsite"'+(d.payRule==="onsite"?" selected":"")+'>On site only</option></select></div>'+
+          '<div class="f"><label>Rate</label><span class="vv">'+(CANMONEY&&d.rate?(d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")):"—")+'</span></div>'+
+          '<div class="f"><label>Default fuel</label><span class="vv">'+(d.fuel==="allowance"?"💷 Own":"🚐 Van")+'</span></div>'+
+        '</div>';
+      }).join("");
+      w.querySelectorAll(".prow").forEach(function(r){
+        var u=r.dataset.u;
+        r.querySelector("[data-p]").onclick=function(){ var d=DAYS.filter(function(x){return x.username===u;})[0]; if(!d)return; d.pinned=!d.pinned; togglePin(u,d.pinned); renderPeople(); renderDay(); };
+        r.querySelector("[data-rule]").onchange=function(e){ setPayRule(u,e.target.value); };
+      });
+    }
+    var fs=$("#fuelSettings"); var cfg=CFG||{};
+    fs.innerHTML='<div class="sectlabel" style="margin:0">Fuel rates</div>'+
+      '<div class="srow"><label>🚐 Company van — cost to us</label><input type="number" step="0.05" id="fuelCo" value="'+(cfg.fuelCompanyPerMile!=null?cfg.fuelCompanyPerMile:0.50)+'" style="width:90px"> £ / mile</div>'+
+      '<div class="srow"><label>💷 Fuel allowance — paid to them</label><input type="number" step="0.01" id="fuelAl" value="'+(cfg.fuelAllowancePerMile!=null?cfg.fuelAllowancePerMile:0.45)+'" style="width:90px"> £ / mile</div>'+
+      '<div class="srow"><button class="btn sm" id="saveFuel">Save fuel rates</button> <span class="savestate" id="cfgState2"></span></div>';
+    var sf=$("#saveFuel"); if(sf) sf.onclick=function(){
+      var body={ fuelCompanyPerMile:parseFloat($("#fuelCo").value)||0.50, fuelAllowancePerMile:parseFloat($("#fuelAl").value)||0.45 };
+      authFetch("/labour/config",{method:"POST",body:JSON.stringify(body)}).then(function(r){return r.json();}).then(function(j){ if(j&&j.config)CFG=j.config; $("#cfgState2").textContent="Saved ✓"; $("#cfgState2").className="savestate ok"; });
+    };
+  }
+  function setPayRule(username,rule){
+    CFG=CFG||{}; CFG.payRules=CFG.payRules||{}; CFG.payRules[username]=rule;
+    var d=DAYS.filter(function(x){return x.username===username;})[0]; if(d){ d.payRule=rule; }
+    authFetch("/labour/config",{method:"POST",body:JSON.stringify({payRules:CFG.payRules})}).then(function(){ renderDay(); });
+  }
+
+  // ── boot ──
+  setDayLabel();
+  $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
+  loadCfg().then(loadDay);
+})();
+</script>
+</body>
+</html>

@@ -67,6 +67,7 @@ import * as programmes from "./routes/programmes.js"; // DONE (job programmes: b
 import * as valuations from "./routes/valuations.js"; // DONE (valuation sheets: line-item applications for payment + AI draft + PDF)
 import * as projects from "./routes/projects-api.js"; // DONE (projects: wizard record + project-site link + docs + costing spine)
 import * as health from "./routes/health.js";      // DONE  (self-monitoring watchdog: probes, error capture, slow-endpoint tracking, alerts)
+import * as labour from "./routes/labour.js";      // daily labour log → job costing → weekly payroll (capture=LabourLog, money=FullAccess)
 import * as tuya from "./routes/tuya.js";          // DONE  (yard gate: Tuya Cloud open command + left-open watch)
 import * as coopsheet from "./lib/coopsheet.js";
 import * as intakecheck from "./lib/intakecheck.js"; // daily "anything to fix?" email   // Co-op spreadsheet feed: retry queued rows
@@ -145,6 +146,7 @@ const ROUTES = [
   ["*", "/tasks",      tasks.handle],    // recurring admin task list (deadlines, auto-complete, per-user stat)
   ["*", "/email-tasks", emailtasks.handle], // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc",        fbc.handle],      // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
+  ["*", "/labour",     labour.handle],   // daily labour log (capture/confirm days), job costing + weekly payroll
   ["*", "/eicr",       eicr.handle],     // EICR tracker
   ["*", "/concerto",   concerto.handle], // Concerto PPM list (import the client's export, reconcile against the compliance chart)
   ["*", "/certs",      certs.handle],    // portal-native EM/PAT certificates (draft → office review → file to compliance)
