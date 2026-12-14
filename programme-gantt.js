@@ -301,8 +301,9 @@
         <button type="button" data-op="addrow">＋ Add a task</button></td></tr>`;
     }
 
+    const sumWeeks = sum.start ? Math.round(sum.days / 7 * 10) / 10 : 0;
     const sumLine = sum.start
-      ? `<div class="mlp-sum"><b>Start</b> ${fmtFull(sum.start)} · <b>End</b> ${fmtFull(sum.end)} · <b>${sum.days} days on programme</b></div>`
+      ? `<div class="mlp-sum"><b>Start</b> ${fmtFull(sum.start)} · <b>End</b> ${fmtFull(sum.end)} · <b>${sum.days} days on programme</b> · <b>${sumWeeks} ${sumWeeks === 1 ? "week" : "weeks"}</b></div>`
       : "";
     // Small key — only shown when the programme actually has extra works marked.
     const keyLine = (tasks.some(t => t.extra))
