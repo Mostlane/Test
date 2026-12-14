@@ -2701,9 +2701,11 @@ Each morning the office CONFIRMS the PREVIOUS day's labour per engineer, cross-c
 against what the portal already holds — never self-reported. The confirmed day
 (`labour_days`) is the source of truth for job costing + the weekly payroll sheet the
 DIRECTORS approve, then hand (locked) to the office to run. **Still behind the
-`["__fullOnly"]` gate** (main.html tile + the page's own client gate) while it's built;
-at launch flip to `["LabourLog"]`, add the LabourLog toggle to users-admin.html, and add
-a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
+`["__fullOnly"]` gate** (main.html tile + **a Full-Access-only desktop sidebar NAV entry
+in portal-config "Time & HR"** + the page's own client gate) while it's built;
+at launch flip to `["LabourLog"]` (both the tile AND the NAV entry), add the LabourLog
+toggle to users-admin.html, add LabourLog to the portal-config slim list + login PERM_KEYS
++ labour-log.html to `_headers` (needs a `?v=` bump).
 - **Roles (server-gated in `handle`):** `canCapture` = FullAccess|**LabourLog** (log +
   confirm days, calendar, people — NO money); `isDirector`/`canMoney` = **FullAccess only**
   (costs, weekly review/approve, payroll). Money is DIRECTORS-only here — deliberately
@@ -2779,9 +2781,12 @@ a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
   small **category `<select>`** per site-stop (`catSelect`, wired in `wireCard`, autosaves
   `stop.cat`) so the by-category split fills in. Fuel still shows £0 until the deferred
   travel/fuel layer lands (gated on the pencePerMile fix). **Still Full-Access-only**
-  (`["__fullOnly"]`) while in build — at launch flip to `["LabourLog"]`, add the toggle to
-  users-admin.html, and add a portal-config NAV entry + slim list + login PERM_KEYS (needs a
-  `?v=` bump) + labour-log.html to `_headers`. Verify a page change by serving the repo
+  (`["__fullOnly"]`) while in build — reachable from the main.html tile AND a
+  **Full-Access-only desktop sidebar entry** (portal-config "Time & HR", added 14 Dec
+  with portal-config `?v=59` / SW `mostlane-v166` so Jamie can open it on desktop). At
+  launch flip BOTH gates to `["LabourLog"]`, add the toggle to users-admin.html, add
+  LabourLog to the slim list + login PERM_KEYS + labour-log.html to `_headers` (needs a
+  `?v=` bump). Verify a page change by serving the repo
   (`python3 -m http.server`) + a headless Playwright render (scratchpad `caltest.cjs` /
   `wktest.cjs` / `rpttest.cjs` / `costtest.cjs` mock the API).
 
