@@ -1246,6 +1246,8 @@
           { label: "Holiday", href: "holiday.html", icon: "holiday", perms: ["Holiday"] },
           { label: "Holiday Admin", href: "holiday-admin.html", icon: "holidayAdmin", perms: ["HolidayAdmin"], match: ["holiday-admin.html", "holiday-config.html"] },
           { label: "Hours Dashboard", href: "hours-dashboard-simple-v2.html", icon: "gauge", perms: ["HoursDashboard"] },
+          // Daily Labour — Full-Access only during build (main.html tile id LabourLog); flip to perms:["LabourLog"] at launch.
+          { label: "Daily Labour", href: "labour-log.html", icon: "clock", perms: ["__fullOnly"], match: ["labour-log.html"] },
           // Labour Planning unlinked on request (legacy, unused) — page file kept.
           { label: "Vehicles", href: "vehicles.html", icon: "vehicles", perms: ["Vehicles"], match: ["vehicles.html", "fleet-report.html", "van-checks.html", "van-timesheet.html"] },
           { label: "Live Map", href: "fleet-map.html", icon: "map", officeOnly: true, match: ["fleet-map.html"] },
