@@ -4639,6 +4639,52 @@ async function matchSameIncident(env, tenantId, reference) {
   if (!sibs.length) return null;
   return { prev: newest(sibs), kind: "reassigned" };
 }
+
+/* Attach client photos that arrived on an inbound email (e.g. Concerto zips a
+   store's RAM-RAID photos into "Verwood.zip" on the job alert / a "G01 add a
+   photo" email) to the matching job's photo grid — the SAME R2 layout the office
+   upload uses (jobs/<id>/photos/), so they show on the job exactly like a hand
+   upload. Resolves the job by exact id/reference, else the OPEN job of the
+   incident; does nothing if none is found. Deduped by a content hash of each
+   image, so the same photo arriving on two emails (the alert AND the note) —
+   or a re-delivered email — lands once. Called from the email intake. */
+export async function attachInboundPhotos(env, tenantId, ref, images, opts = {}) {
+  if (!env || !env.JOB_FILES || !Array.isArray(images) || !images.length) return { attached: 0, jobId: null };
+  let job = null;
+  try { job = await getJob(env, tenantId, ref); } catch {}
+  if (!job || job.fallbackTemplate) {
+    try { const m = await matchSameIncident(env, tenantId, ref); if (m && m.open) job = m.open; } catch {}
+  }
+  if (!job || !job.id) return { attached: 0, jobId: null };
+  let n = 0;
+  const seen = new Set();
+  for (const img of images) {
+    if (!img || !img.bytes || !img.bytes.length) continue;
+    let h = "";
+    try {
+      const d = await crypto.subtle.digest("SHA-256", img.bytes);
+      h = [...new Uint8Array(d)].slice(0, 6).map(x => x.toString(16).padStart(2, "0")).join("");
+    } catch { h = "x" + img.bytes.length; }
+    if (seen.has(h)) continue;
+    seen.add(h);
+    const base = String(img.name || "photo.jpg").split(/[\\/]/).pop().replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_").slice(-50) || "photo.jpg";
+    const key = `jobs/${job.id}/photos/${h}-${base}`;
+    try { if (await env.JOB_FILES.head(key)) continue; } catch {}   // already there → idempotent, no dup
+    try {
+      await env.JOB_FILES.put(key, img.bytes, { httpMetadata: { contentType: img.type || "image/jpeg" }, customMetadata: { source: "email" } });
+      n++;
+    } catch {}
+  }
+  if (n) {
+    try {
+      job.events = Array.isArray(job.events) ? job.events : [];
+      job.events.push({ type: "note", at: new Date().toISOString(), by: opts.by || "Client email", text: `📷 ${n} photo${n > 1 ? "s" : ""} added from the client’s email` });
+      job.updatedAt = new Date().toISOString();
+      await saveJob(env, tenantId, job);
+    } catch {}
+  }
+  return { attached: n, jobId: job.id, reference: job.helpdeskRef || ref };
+}
 /* Stamp the root's visitGroupId + every member's visitCount for a re-visit chain
    (the board/scheduler ×N badge). Best-effort. */
 async function stampVisitGroup(env, tenantId, groupId) {

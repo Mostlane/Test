@@ -30,6 +30,7 @@ import { runIntakeCheck, sendIntakeCheck, getIntakeCheckConfig, setIntakeCheckCo
 import { canSeeMoney } from "../lib/auth.js";
 import { sendToPermission, resolveNotificationsByTag } from "./push.js";
 import { onceMigration } from "../lib/once.js";
+import { unzipImages } from "../lib/unzip.js";
 
 /* ── Intake log + config ──────────────────────────────────────────────────────
    Every email the worker receives is logged (what came in, what we made of it,
@@ -162,6 +163,78 @@ function extractText(raw) {
   const html = parts.find(p => p.type === "text/html" && p.text.trim());
   if (html) return stripHtml(html.text);
   return parts.map(p => p.text).join("\n");
+}
+
+/* ── Image / zip attachments → job photos ─────────────────────────────────────
+   Clients often send the site photos as attachments: Concerto zips them into a
+   "<Site>.zip" on the job alert or a "G01 add a note/photo" email; others attach
+   loose images, sometimes on the original job email. Walk the MIME tree for image
+   parts and zip parts (unzip → images) and hand them to sla.attachInboundPhotos,
+   which stores them on the matching job exactly like an office upload. Inline
+   images (a logo/signature in the HTML body) and tiny images are skipped — only
+   real photo attachments count. */
+function b64ToBytes(s) {
+  try {
+    const bin = atob(String(s).replace(/\s+/g, ""));
+    const a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  } catch { return null; }
+}
+function partFilename(headers) {
+  const cd = headers["content-disposition"] || "";
+  let m = /filename\*?=(?:[^']*'')?"?([^";]+)"?/i.exec(cd);
+  if (m) { try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); } }
+  const ct = headers["content-type"] || "";
+  m = /name="?([^";]+)"?/i.exec(ct);
+  return m ? m[1].trim() : "";
+}
+const MEDIA_IMG_RE = /\.(jpe?g|png|gif|webp|hei[cf]|bmp|tiff?)$/i;
+async function collectMediaParts(section, depth, out) {
+  if (depth > 8 || out.length >= 80) return;
+  const { headers, body } = splitSection(section);
+  const ct = headers["content-type"] || "text/plain";
+  const type = (ct.split(";")[0] || "").trim().toLowerCase();
+  const cte = (headers["content-transfer-encoding"] || "").toLowerCase();
+  if (/^multipart\//i.test(ct)) {
+    const m = /boundary="?([^";]+)"?/i.exec(ct);
+    if (!m) return;
+    for (let p of body.split("--" + m[1]).slice(1)) {
+      if (/^--/.test(p.replace(/^\r?\n/, ""))) break;        // closing boundary
+      await collectMediaParts(p.replace(/^\r?\n/, ""), depth + 1, out);
+    }
+    return;
+  }
+  if (type === "message/rfc822") { await collectMediaParts(cte === "base64" ? decodeB64(body) : body, depth + 1, out); return; }
+  const fname = partFilename(headers);
+  const disp = (headers["content-disposition"] || "").toLowerCase();
+  const inline = /inline/.test(disp) || !!headers["content-id"];
+  const isZip = type === "application/zip" || type === "application/x-zip-compressed" || /\.zip$/i.test(fname) || (type === "application/octet-stream" && /\.zip$/i.test(fname));
+  const isImg = /^image\//.test(type) || MEDIA_IMG_RE.test(fname);
+  if (!isZip && !isImg) return;
+  if (cte !== "base64") return;                              // real binary attachments are base64
+  const bytes = b64ToBytes(body);
+  if (!bytes || !bytes.length) return;
+  if (isZip) {
+    try { const imgs = await unzipImages(bytes); for (const im of imgs) if (out.length < 80) out.push(im); } catch {}
+  } else {
+    if (inline) return;                                      // a logo/signature in the body, not a job photo
+    if (bytes.length < 8000) return;                         // skip tiny decoration
+    out.push({ name: fname || ("photo" + (out.length + 1) + ".jpg"), type: type || "image/jpeg", bytes });
+  }
+}
+async function collectMedia(raw) { const out = []; try { await collectMediaParts(String(raw || ""), 0, out); } catch {} return out; }
+/* Attach any image/zip attachments from the raw email to `ref`'s job
+   (sla.attachInboundPhotos — dynamic import to avoid a static cycle). No raw
+   (the test box / re-run carry only text) or no media → a no-op. */
+async function attachEmailPhotos(env, tid, msg, ref) {
+  if (!msg || !msg.raw || !ref) return null;
+  const media = await collectMedia(msg.raw);
+  if (!media.length) return null;
+  try {
+    const { attachInboundPhotos } = await import("./sla.js");
+    return await attachInboundPhotos(env, Number(tid) || 1, ref, media, { idToken: msg.messageId || "", by: "Southern Co-op (Concerto)" });
+  } catch { return null; }
 }
 
 /* An INLINE forward ("FW: New Job Alert…") carries the original sender in a
@@ -400,6 +473,9 @@ export async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
       if (opts.dryRun) return { ...out, outcome: "dryrun", reference: inc, reason: "Would add this " + who + " note to job " + (what || "?") + "’s card quietly" + (urgent ? " + alert the office (reads as urgent) — no task" : " — no task, no notification") };
       let noted = null;
       try { noted = await appendJobNote(env, ctx, fetchSelf, { incident: inc, reference: inc, text: n.text || "", noteAction: n.action || "", at: msg.receivedAt, by: n.by, property: n.property, client: n.client }); } catch {}
+      // Photos on this note email (e.g. Concerto's "<Site>.zip") → onto the job's grid.
+      let notePhotos = 0;
+      if (!opts.dryRun && noted && noted.jobId) { try { const pr = await attachEmailPhotos(env, tid, msg, noted.jobId); if (pr && pr.attached) notePhotos = pr.attached; } catch {} }
       // Urgent/escalation note → one office alert (no task). A routine note is silent.
       if (urgent) {
         try {
@@ -412,9 +488,10 @@ export async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
         } catch {}
       }
       return { ...out, outcome: "note", reference: (noted && noted.reference) || inc, jobId: (noted && noted.jobId) || "",
-        reason: (noted && noted.jobId)
+        reason: ((noted && noted.jobId)
           ? who + " note added to job " + (noted.reference || inc) + "’s card" + (urgent ? " + the office was alerted (reads as urgent)" : " (quietly — no task, no notification)")
-          : who + " note on " + (what || "?") + " — no matching live job on the board" + (urgent ? ", so the office was alerted (reads as urgent)" : " (logged only — no task)") };
+          : who + " note on " + (what || "?") + " — no matching live job on the board" + (urgent ? ", so the office was alerted (reads as urgent)" : " (logged only — no task)"))
+          + (notePhotos ? " · 📷 " + notePhotos + " photo" + (notePhotos > 1 ? "s" : "") + " attached" : "") };
     }
     if (r.kind === "cancel") {
       const c = { ...(r.cancel || {}), action: "cancel", isJob: false };
@@ -436,6 +513,10 @@ export async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
     }
     if (opts.dryRun) return { ...out, fields, outcome: "dryrun", reason: "Would " + (fields.reference ? "create/update job " + fields.reference : "create a job") + (r.siteLookup ? (fields.siteMatched ? " at site " + fields.siteCode : " (property not matched to a site — the office links it)") : "") + (r.fbc ? " · FBC tracker" + (r.fbc.quoteRequired ? " (quote required)" : "") : ""), reference: fields.reference || "", payload: jobPayload(fields, sender) };
     const made = await createJob(env, ctx, fetchSelf, fields, sender);
+    // Photos on the job email itself (some clients attach them to the alert) → the job's grid.
+    if (!opts.dryRun && made.jobId && (made.outcome === "created" || made.outcome === "updated")) {
+      try { const pr = await attachEmailPhotos(env, tid, msg, made.jobId || made.reference); if (pr && pr.attached) made.reason = (made.reason || "") + " · 📷 " + pr.attached + " photo" + (pr.attached > 1 ? "s" : "") + " attached"; } catch {}
+    }
     // FBC layer: stamp the tracker row + log the email as the first conversation
     // entry (both fail-soft; never block the job that was just created).
     if (r.fbc && made.jobId && (made.outcome === "created" || made.outcome === "updated")) {
@@ -496,7 +577,7 @@ export async function handleInboundEmail(message, env, ctx, fetchSelf) {
   const tid = "1";
   await ensureTable(env);
   const receivedAt = new Date().toISOString();
-  const res = await processEmail(env, ctx, fetchSelf, { tid, from, subject, text, messageId, receivedAt });
+  const res = await processEmail(env, ctx, fetchSelf, { tid, from, subject, text, messageId, receivedAt, raw });
   const id = await logIntake(env, tid, { messageId, receivedAt, from, origFrom: res.origFrom, subject, outcome: res.outcome, reason: res.reason, reference: res.reference, jobId: res.jobId, status: res.status, fields: res.fields, text });
   if (res.outcome === "review" || res.outcome === "failed") await pushReview(env, tid, id, subject, res.reason);
   console.log("email intake:", res.outcome, "—", subject, "—", res.reason);

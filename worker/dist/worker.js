@@ -5911,18 +5911,18 @@ async function decodePngToRgb(bytes, opts = {}) {
   try {
     const v = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (v.length < 8 || v[0] !== 137 || v[1] !== 80 || v[2] !== 78 || v[3] !== 71) return null;
-    const u32 = (o2) => (v[o2] << 24 | v[o2 + 1] << 16 | v[o2 + 2] << 8 | v[o2 + 3]) >>> 0;
+    const u322 = (o2) => (v[o2] << 24 | v[o2 + 1] << 16 | v[o2 + 2] << 8 | v[o2 + 3]) >>> 0;
     let width = 0, height = 0, bitDepth = 0, colorType = 0, interlace = 0;
     let palette = null, trns = null;
     const idat = [];
     let p = 8;
     while (p + 8 <= v.length) {
-      const len = u32(p);
+      const len = u322(p);
       const type = String.fromCharCode(v[p + 4], v[p + 5], v[p + 6], v[p + 7]);
       const d = p + 8;
       if (type === "IHDR") {
-        width = u32(d);
-        height = u32(d + 4);
+        width = u322(d);
+        height = u322(d + 4);
         bitDepth = v[d + 8];
         colorType = v[d + 9];
         interlace = v[d + 12];
@@ -23205,6 +23205,7 @@ __export(sla_exports, {
   SUBCON_STATUS: () => SUBCON_STATUS,
   activeSetOn: () => activeSetOn,
   applyOrderToJob: () => applyOrderToJob,
+  attachInboundPhotos: () => attachInboundPhotos,
   badScheduleDate: () => badScheduleDate,
   badScheduleIn: () => badScheduleIn,
   buildMetroRodEmail: () => buildMetroRodEmail,
@@ -27547,6 +27548,57 @@ async function matchSameIncident(env, tenantId, reference) {
   sibs = sibs.filter((j) => new RegExp("^" + m[1] + "/\\d{1,3}$").test(String(j.helpdeskRef || "")));
   if (!sibs.length) return null;
   return { prev: newest(sibs), kind: "reassigned" };
+}
+async function attachInboundPhotos(env, tenantId, ref, images, opts = {}) {
+  if (!env || !env.JOB_FILES || !Array.isArray(images) || !images.length) return { attached: 0, jobId: null };
+  let job = null;
+  try {
+    job = await getJob(env, tenantId, ref);
+  } catch {
+  }
+  if (!job || job.fallbackTemplate) {
+    try {
+      const m = await matchSameIncident(env, tenantId, ref);
+      if (m && m.open) job = m.open;
+    } catch {
+    }
+  }
+  if (!job || !job.id) return { attached: 0, jobId: null };
+  let n = 0;
+  const seen = /* @__PURE__ */ new Set();
+  for (const img of images) {
+    if (!img || !img.bytes || !img.bytes.length) continue;
+    let h = "";
+    try {
+      const d = await crypto.subtle.digest("SHA-256", img.bytes);
+      h = [...new Uint8Array(d)].slice(0, 6).map((x) => x.toString(16).padStart(2, "0")).join("");
+    } catch {
+      h = "x" + img.bytes.length;
+    }
+    if (seen.has(h)) continue;
+    seen.add(h);
+    const base = String(img.name || "photo.jpg").split(/[\\/]/).pop().replace(/[^a-zA-Z0-9._-]/g, "_").replace(/_+/g, "_").slice(-50) || "photo.jpg";
+    const key = `jobs/${job.id}/photos/${h}-${base}`;
+    try {
+      if (await env.JOB_FILES.head(key)) continue;
+    } catch {
+    }
+    try {
+      await env.JOB_FILES.put(key, img.bytes, { httpMetadata: { contentType: img.type || "image/jpeg" }, customMetadata: { source: "email" } });
+      n++;
+    } catch {
+    }
+  }
+  if (n) {
+    try {
+      job.events = Array.isArray(job.events) ? job.events : [];
+      job.events.push({ type: "note", at: (/* @__PURE__ */ new Date()).toISOString(), by: opts.by || "Client email", text: `\u{1F4F7} ${n} photo${n > 1 ? "s" : ""} added from the client\u2019s email` });
+      job.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      await saveJob(env, tenantId, job);
+    } catch {
+    }
+  }
+  return { attached: n, jobId: job.id, reference: job.helpdeskRef || ref };
 }
 async function stampVisitGroup(env, tenantId, groupId) {
   if (!groupId) return;
@@ -36212,6 +36264,88 @@ async function sweepLiveIssues(env, tid = 1) {
 init_auth();
 init_push();
 init_once();
+
+// src/lib/unzip.js
+var IMG_RE = /\.(jpe?g|png|gif|webp|hei[cf]|bmp|tiff?)$/i;
+function u16(b, o) {
+  return b[o] | b[o + 1] << 8;
+}
+function u32(b, o) {
+  return (b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24) >>> 0;
+}
+function typeFor(name) {
+  const n = String(name).toLowerCase();
+  if (/\.png$/.test(n)) return "image/png";
+  if (/\.gif$/.test(n)) return "image/gif";
+  if (/\.webp$/.test(n)) return "image/webp";
+  if (/\.hei[cf]$/.test(n)) return "image/heic";
+  if (/\.bmp$/.test(n)) return "image/bmp";
+  if (/\.tiff?$/.test(n)) return "image/tiff";
+  return "image/jpeg";
+}
+async function inflateRaw(bytes) {
+  const ds = new DecompressionStream("deflate-raw");
+  const ab = await new Response(new Response(bytes).body.pipeThrough(ds)).arrayBuffer();
+  return new Uint8Array(ab);
+}
+async function unzipImages(input, opts = {}) {
+  const maxFiles = opts.maxFiles || 60;
+  const maxBytes = opts.maxBytes || 80 * 1024 * 1024;
+  const b = input instanceof Uint8Array ? input : new Uint8Array(input || []);
+  if (b.length < 22 || b[0] !== 80 || b[1] !== 75) return [];
+  let eocd = -1;
+  const floor = Math.max(0, b.length - 65557);
+  for (let i = b.length - 22; i >= floor; i--) {
+    if (u32(b, i) === 101010256) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return [];
+  const count = u16(b, eocd + 10);
+  let cd = u32(b, eocd + 16);
+  const out = [];
+  let total = 0;
+  for (let i = 0; i < count && cd + 46 <= b.length; i++) {
+    if (u32(b, cd) !== 33639248) break;
+    const method = u16(b, cd + 10);
+    const compSize = u32(b, cd + 20);
+    const nameLen = u16(b, cd + 28);
+    const extraLen = u16(b, cd + 30);
+    const commentLen = u16(b, cd + 32);
+    const lho = u32(b, cd + 42);
+    let name = "";
+    try {
+      name = new TextDecoder().decode(b.subarray(cd + 46, cd + 46 + nameLen));
+    } catch {
+    }
+    cd += 46 + nameLen + extraLen + commentLen;
+    const base = name.split("/").pop();
+    if (!base || /^__MACOSX/i.test(name) || !IMG_RE.test(base)) continue;
+    if (out.length >= maxFiles) break;
+    if (lho + 30 > b.length || u32(b, lho) !== 67324752) continue;
+    const lNameLen = u16(b, lho + 26), lExtraLen = u16(b, lho + 28);
+    const dataStart = lho + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > b.length) continue;
+    const comp = b.subarray(dataStart, dataStart + compSize);
+    let data;
+    if (method === 0) data = comp.slice();
+    else if (method === 8) {
+      try {
+        data = await inflateRaw(comp);
+      } catch {
+        continue;
+      }
+    } else continue;
+    if (!data || !data.length) continue;
+    total += data.length;
+    if (total > maxBytes) break;
+    out.push({ name: base, bytes: data, type: typeFor(base) });
+  }
+  return out;
+}
+
+// src/routes/emailjob.js
 var T2 = "inbound_emails";
 async function ensureTable__raw2(env) {
   try {
@@ -36352,6 +36486,90 @@ function extractText(raw) {
   const html = parts.find((p) => p.type === "text/html" && p.text.trim());
   if (html) return stripHtml2(html.text);
   return parts.map((p) => p.text).join("\n");
+}
+function b64ToBytes(s) {
+  try {
+    const bin = atob(String(s).replace(/\s+/g, ""));
+    const a = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return a;
+  } catch {
+    return null;
+  }
+}
+function partFilename(headers) {
+  const cd = headers["content-disposition"] || "";
+  let m = /filename\*?=(?:[^']*'')?"?([^";]+)"?/i.exec(cd);
+  if (m) {
+    try {
+      return decodeURIComponent(m[1].trim());
+    } catch {
+      return m[1].trim();
+    }
+  }
+  const ct = headers["content-type"] || "";
+  m = /name="?([^";]+)"?/i.exec(ct);
+  return m ? m[1].trim() : "";
+}
+var MEDIA_IMG_RE = /\.(jpe?g|png|gif|webp|hei[cf]|bmp|tiff?)$/i;
+async function collectMediaParts(section, depth, out) {
+  if (depth > 8 || out.length >= 80) return;
+  const { headers, body } = splitSection(section);
+  const ct = headers["content-type"] || "text/plain";
+  const type = (ct.split(";")[0] || "").trim().toLowerCase();
+  const cte = (headers["content-transfer-encoding"] || "").toLowerCase();
+  if (/^multipart\//i.test(ct)) {
+    const m = /boundary="?([^";]+)"?/i.exec(ct);
+    if (!m) return;
+    for (let p of body.split("--" + m[1]).slice(1)) {
+      if (/^--/.test(p.replace(/^\r?\n/, ""))) break;
+      await collectMediaParts(p.replace(/^\r?\n/, ""), depth + 1, out);
+    }
+    return;
+  }
+  if (type === "message/rfc822") {
+    await collectMediaParts(cte === "base64" ? decodeB64(body) : body, depth + 1, out);
+    return;
+  }
+  const fname = partFilename(headers);
+  const disp = (headers["content-disposition"] || "").toLowerCase();
+  const inline = /inline/.test(disp) || !!headers["content-id"];
+  const isZip = type === "application/zip" || type === "application/x-zip-compressed" || /\.zip$/i.test(fname) || type === "application/octet-stream" && /\.zip$/i.test(fname);
+  const isImg = /^image\//.test(type) || MEDIA_IMG_RE.test(fname);
+  if (!isZip && !isImg) return;
+  if (cte !== "base64") return;
+  const bytes = b64ToBytes(body);
+  if (!bytes || !bytes.length) return;
+  if (isZip) {
+    try {
+      const imgs = await unzipImages(bytes);
+      for (const im of imgs) if (out.length < 80) out.push(im);
+    } catch {
+    }
+  } else {
+    if (inline) return;
+    if (bytes.length < 8e3) return;
+    out.push({ name: fname || "photo" + (out.length + 1) + ".jpg", type: type || "image/jpeg", bytes });
+  }
+}
+async function collectMedia(raw) {
+  const out = [];
+  try {
+    await collectMediaParts(String(raw || ""), 0, out);
+  } catch {
+  }
+  return out;
+}
+async function attachEmailPhotos(env, tid, msg, ref) {
+  if (!msg || !msg.raw || !ref) return null;
+  const media = await collectMedia(msg.raw);
+  if (!media.length) return null;
+  try {
+    const { attachInboundPhotos: attachInboundPhotos2 } = await Promise.resolve().then(() => (init_sla(), sla_exports));
+    return await attachInboundPhotos2(env, Number(tid) || 1, ref, media, { idToken: msg.messageId || "", by: "Southern Co-op (Concerto)" });
+  } catch {
+    return null;
+  }
 }
 function unwrapForward(subject, text) {
   const subj = String(subject || "").replace(/^\s*(?:fwd?|fw)\s*:\s*/i, "").trim();
@@ -36592,6 +36810,14 @@ async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
         noted = await appendJobNote(env, ctx, fetchSelf, { incident: inc, reference: inc, text: n.text || "", noteAction: n.action || "", at: msg.receivedAt, by: n.by, property: n.property, client: n.client });
       } catch {
       }
+      let notePhotos = 0;
+      if (!opts.dryRun && noted && noted.jobId) {
+        try {
+          const pr = await attachEmailPhotos(env, tid, msg, noted.jobId);
+          if (pr && pr.attached) notePhotos = pr.attached;
+        } catch {
+        }
+      }
       if (urgent) {
         try {
           await sendToPermission(env, Number(tid) || 1, ["FullAccess", "SLAAdmin"], {
@@ -36608,7 +36834,7 @@ async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
         outcome: "note",
         reference: noted && noted.reference || inc,
         jobId: noted && noted.jobId || "",
-        reason: noted && noted.jobId ? who + " note added to job " + (noted.reference || inc) + "\u2019s card" + (urgent ? " + the office was alerted (reads as urgent)" : " (quietly \u2014 no task, no notification)") : who + " note on " + (what || "?") + " \u2014 no matching live job on the board" + (urgent ? ", so the office was alerted (reads as urgent)" : " (logged only \u2014 no task)")
+        reason: (noted && noted.jobId ? who + " note added to job " + (noted.reference || inc) + "\u2019s card" + (urgent ? " + the office was alerted (reads as urgent)" : " (quietly \u2014 no task, no notification)") : who + " note on " + (what || "?") + " \u2014 no matching live job on the board" + (urgent ? ", so the office was alerted (reads as urgent)" : " (logged only \u2014 no task)")) + (notePhotos ? " \xB7 \u{1F4F7} " + notePhotos + " photo" + (notePhotos > 1 ? "s" : "") + " attached" : "")
       };
     }
     if (r.kind === "cancel") {
@@ -36634,6 +36860,13 @@ async function processEmail(env, ctx, fetchSelf, msg, opts = {}) {
     }
     if (opts.dryRun) return { ...out2, fields: fields2, outcome: "dryrun", reason: "Would " + (fields2.reference ? "create/update job " + fields2.reference : "create a job") + (r.siteLookup ? fields2.siteMatched ? " at site " + fields2.siteCode : " (property not matched to a site \u2014 the office links it)" : "") + (r.fbc ? " \xB7 FBC tracker" + (r.fbc.quoteRequired ? " (quote required)" : "") : ""), reference: fields2.reference || "", payload: jobPayload(fields2, sender) };
     const made = await createJob(env, ctx, fetchSelf, fields2, sender);
+    if (!opts.dryRun && made.jobId && (made.outcome === "created" || made.outcome === "updated")) {
+      try {
+        const pr = await attachEmailPhotos(env, tid, msg, made.jobId || made.reference);
+        if (pr && pr.attached) made.reason = (made.reason || "") + " \xB7 \u{1F4F7} " + pr.attached + " photo" + (pr.attached > 1 ? "s" : "") + " attached";
+      } catch {
+      }
+    }
     if (r.fbc && made.jobId && (made.outcome === "created" || made.outcome === "updated")) {
       try {
         await recordFbcJob(env, tid, made.jobId, { ...r.fbc, siteCode: fields2.siteCode, siteName: fields2.siteName || r.fbc.siteName, reference: made.reference || fields2.reference });
@@ -36690,7 +36923,7 @@ async function handleInboundEmail(message, env, ctx, fetchSelf) {
   const tid = "1";
   await ensureTable2(env);
   const receivedAt = (/* @__PURE__ */ new Date()).toISOString();
-  const res = await processEmail(env, ctx, fetchSelf, { tid, from, subject, text, messageId, receivedAt });
+  const res = await processEmail(env, ctx, fetchSelf, { tid, from, subject, text, messageId, receivedAt, raw });
   const id = await logIntake(env, tid, { messageId, receivedAt, from, origFrom: res.origFrom, subject, outcome: res.outcome, reason: res.reason, reference: res.reference, jobId: res.jobId, status: res.status, fields: res.fields, text });
   if (res.outcome === "review" || res.outcome === "failed") await pushReview(env, tid, id, subject, res.reason);
   console.log("email intake:", res.outcome, "\u2014", subject, "\u2014", res.reason);

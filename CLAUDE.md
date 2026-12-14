@@ -6208,6 +6208,29 @@ handler that calls **`handleInboundEmail`** (`worker/src/routes/emailjob.js`).
   copes with ANY client's format and survives template tweaks. A deterministic
   **`concertoRegex`** is the no-key / AI-error fallback. `isJob=false` (replies,
   chases, quotes, POs, invoices, status updates, newsletters) is dropped.
+- **Client PHOTOS auto-attach to the job (14 Dec 2026):** attachments are dropped
+  from the TEXT/AI parse (above), but **image + zip attachments are now extracted
+  and attached to the matched job's photo grid** (R2 `jobs/<id>/photos/` — exactly
+  like an office upload, so they show on job-view straight away). Concerto zips a
+  store's photos into a `<Site>.zip` on the job alert OR a "G01. Add a note, photo
+  or document" email (both arrive from `noreply@concerto.co.uk`; the G01 one is a
+  `kind:"note"`); some clients attach loose images, sometimes on the original job
+  email. `emailjob.js collectMedia()` walks the MIME tree for image/* parts and zip
+  parts (`lib/unzip.js unzipImages` — dependency-free zip reader, stored + deflate
+  via `DecompressionStream("deflate-raw")`, reads the central directory, image
+  entries only, caps files/bytes, skips `__MACOSX`); **inline images (logo/
+  signature, Content-ID/inline) and anything <8 KB are skipped** so decoration
+  never lands as a job photo. `sla.js attachInboundPhotos(env,tid,ref,images,opts)`
+  (exported) resolves the job by exact id/ref else the OPEN job of the incident
+  (`matchSameIncident`), stores each image **keyed by a SHA-256 content hash** (so
+  the same photo on BOTH the alert and the note email — or a re-delivered email —
+  lands ONCE; `JOB_FILES.head` skips an existing key), and adds a `📷 N photos
+  added from the client's email` job event. Wired into processEmail's note branch
+  (→ `noted.jobId`) AND create branch (→ `made.jobId`); the intake log reason gets
+  a `· 📷 N photos attached` suffix. No office step — straight on (Jamie's call).
+  Before this, the office downloaded the zip and uploaded by hand (e.g. Chloe,
+  00035644/1 Verwood on 14 Dec). Test vectors: scratchpad `media-test.mjs` +
+  the zip round-trip. The test box / re-run carry only text (no raw MIME) → no-op.
 - **Creation**: reuses `/sla/inbound` **verbatim** via an in-process self-request
   (`fetchSelf` = the worker's own `fetch`, Bearer `JOBS_INBOUND_TOKEN`) — so the
   dedupe-by-reference, forgiving priority/date parsing and assignment push are all
