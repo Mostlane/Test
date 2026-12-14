@@ -2741,8 +2741,11 @@ a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
   approved), approvedBy/At, runBy/At}`), POST **`/week/approve`** (director — freezes the
   passed `sheet` into `labour_week.data` + status `approved`; TODO Phase 5: notify the office),
   GET `/payroll` (NOT money-gated — the office sees the approved/run sheet; `open`→no sheet),
-  POST `/payroll/run` (marks an approved week `run`). Tables `labour_days` + `labour_week`
-  (self-migrating, `ensureTables` via onceMigration).
+  POST `/payroll/run` (marks an approved week `run`), GET **`/report?from=&to=`** (director —
+  per-person totals over any range ≤92 days, for export; defaults to this week). The weekly
+  sheet + the range report share **`aggregateDays(rows,cfg,rates)`** (one row per person:
+  ok/matched paid via computeDay, off→leave, else pending; each row keeps a `perDay` breakdown).
+  Tables `labour_days` + `labour_week` (self-migrating, `ensureTables` via onceMigration).
 - **Page labour-log.html** (6 tabs): **📋 Daily entry** (LIVE — collapse-on-complete with a
   ✓, needs-attention-first ordering, "Confirm N ready days", off line, suggestion chips,
   add-anyone), **📅 Calendar** (LIVE — month grid, each day tinted green=all confirmed /
@@ -2753,12 +2756,17 @@ a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
   `pending`, a drift note when the live pay differs from the frozen sheet, and director-only
   actions **✓ Approve** [open] / **↻ Re-approve** + **💷 Mark payroll run** [approved];
   `loadWeek`/`renderWeek`/`approveWeek`/`runPayroll`, `mondayOfDate`; shows the frozen sheet
-  once a week is approved, else the live build). **Stubs / next:** 📊 Job costing (Phase 4 —
-  wire to costing.js, per site/engineer by category, weekly split), 📈 Reports (per person/job/
-  week + CSV). Fuel still shows £0 until the deferred travel/fuel layer lands (gated on the
-  pencePerMile fix). Verify a page change by serving the repo (`python3 -m http.server`) + a
-  headless Playwright render (scratchpad `caltest.cjs` / `wktest.cjs` mock the API). `_headers`
-  should get labour-log.html at launch.
+  once a week is approved, else the live build), **📈 Reports** (LIVE — a date-range report:
+  quick chips This/Last week · This/Last month + from/to pickers, a per-person table
+  Name·Days·Hours·[Miles·Fuel·Pay when director] + Total, and two client-side CSV exports —
+  **Summary** (per-person totals) and **Detailed** (per-person-per-day: date·status·pay rule·
+  hours·miles·fuel·pay; unconfirmed days blank/unpaid); `loadReport`/`renderReport`/`setRange`,
+  `GET /labour/report`, Blob download via `dl()`). **Stubs / next:** 📊 Job costing (Phase 4 —
+  wire to costing.js, per site/engineer by category, weekly split). Fuel still shows £0 until
+  the deferred travel/fuel layer lands (gated on the pencePerMile fix). Verify a page change by
+  serving the repo (`python3 -m http.server`) + a headless Playwright render (scratchpad
+  `caltest.cjs` / `wktest.cjs` / `rpttest.cjs` mock the API). `_headers` should get
+  labour-log.html at launch.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

@@ -56974,10 +56974,7 @@ function weekDays3(weekStart) {
   for (let i = 0; i < 7; i++) out.push(new Date(base + i * 864e5).toISOString().slice(0, 10));
   return out;
 }
-async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
-  const db = tenantDB(env, tid);
-  const days = weekDays3(weekStart);
-  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+function aggregateDays(rows, cfg, rates) {
   const people = /* @__PURE__ */ new Map();
   for (const r of rows) {
     const d = shapeDay(r);
@@ -56997,7 +56994,7 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
       if (c.pay != null) p.pay += c.pay;
       p.fuel += c.fuel || 0;
       p.miles += c.miles || 0;
-      p.perDay[d.day] = { status: d.status, paid: c.paid, pay: c.pay };
+      p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, pay: c.pay, fuel: c.fuel || 0, miles: c.miles || 0 };
     } else if (d.status === "off") {
       p.leave++;
       p.perDay[d.day] = { status: "off" };
@@ -57015,7 +57012,13 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
     miles: t.miles + p.miles,
     pending: t.pending + p.pending
   }), { worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0 });
-  return { days, sheet, totals };
+  return { sheet, totals };
+}
+async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
+  const db = tenantDB(env, tid);
+  const days = weekDays3(weekStart);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+  return { days, ...aggregateDays(rows, cfg, rates) };
 }
 async function listAllActive(env, tid) {
   const db = tenantDB(env, tid);
@@ -57441,6 +57444,32 @@ async function handle48(request, env, ctx, url, sess) {
     const db = tenantDB(env, tid);
     await db.prepare("UPDATE labour_week SET status='run', run_by=?, run_at=?, updated_at=? WHERE tenant_id=? AND id=? AND status='approved'").bind(me, now2, now2, tid, weekStart).run();
     return reply({ ok: true, weekStart, status: "run" });
+  }
+  if (sub === "/report" && method === "GET") {
+    if (!canMoney2) return error("Directors only", 403, env, request);
+    let from = (q.get("from") || "").slice(0, 10), to = (q.get("to") || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      const d = weekDays3(mondayOf7(londonDay()));
+      from = d[0];
+      to = d[6];
+    }
+    if (from > to) {
+      const t = from;
+      from = to;
+      to = t;
+    }
+    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5);
+    if (span > 92) return error("Range too wide \u2014 pick 92 days or fewer.", 400, env, request);
+    const cfg = await getCfg2(env, tid);
+    let rates = {};
+    try {
+      rates = await ratesMap(env, tid);
+    } catch {
+    }
+    const db = tenantDB(env, tid);
+    const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
+    const agg = aggregateDays(rows, cfg, rates);
+    return reply({ ok: true, from, to, people: agg.sheet, totals: agg.totals });
   }
   return error("Not found: " + sub, 404, env, request);
 }

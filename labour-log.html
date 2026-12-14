@@ -179,6 +179,13 @@
   .wkbanner.warn{background:var(--warnbg);border:1px solid var(--warnln);color:#92400e}
   .wkbanner.warn b{color:#78350f}
   .wkact{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+  .rptbar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .rptchips{display:flex;gap:6px;flex-wrap:wrap}
+  .rptdates{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .rptdates label{font-size:12px;color:var(--soft);display:flex;gap:4px;align-items:center}
+  .rptdates input{padding:6px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:var(--fg)}
+  .qbtn.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .rptexp{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
 </style>
 </head>
 <body>
@@ -247,7 +254,21 @@
     <div id="wkState" class="savestate" style="margin-bottom:8px"></div>
     <div id="wkWrap"></div>
   </section>
-  <section data-pane="report" hidden><div class="building">📈 <b>Reports</b><br>Pull off anything — per person, job, week — building this next.</div></section>
+  <!-- REPORTS -->
+  <section data-pane="report" hidden>
+    <div class="note">Per-person totals over any date range, from the <b>confirmed</b> days only. Pick a range, then export for payroll or the accountant. Pending (unconfirmed) days are listed but never paid.</div>
+    <div class="rptbar">
+      <div class="rptchips">
+        <button class="qbtn" data-range="thisweek">This week</button>
+        <button class="qbtn" data-range="lastweek">Last week</button>
+        <button class="qbtn" data-range="thismonth">This month</button>
+        <button class="qbtn" data-range="lastmonth">Last month</button>
+      </div>
+      <div class="rptdates"><label>From <input type="date" id="rptFrom"></label><label>To <input type="date" id="rptTo"></label><button class="btn ghost" id="rptGo">Show</button></div>
+    </div>
+    <div id="rptState" class="savestate" style="margin-bottom:8px"></div>
+    <div id="rptWrap"></div>
+  </section>
 
   <!-- PEOPLE / CONFIG -->
   <section data-pane="people" hidden>
@@ -307,7 +328,7 @@
   // ── tabs ──
   function gotoTab(name){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.tab===name);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==name;}); }
   function openDay(ds){ selDate=new Date(ds+"T00:00:00"); setDayLabel(); gotoTab("day"); loadDay(); }
-  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); else if(b.dataset.tab==="week") loadWeek(); }; });
+  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); else if(b.dataset.tab==="week") loadWeek(); else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); } }; });
 
   // ── load config + day ──
   function loadCfg(){ return authFetch("/labour/config").then(function(r){return r.json();}).then(function(j){ if(j&&j.config){CFG=j.config; CANMONEY=!!j.canMoney;} }).catch(function(){}); }
@@ -547,6 +568,84 @@
     });
   }
 
+  // ── reports ──
+  var RPT=null, RPT_FROM=null, RPT_TO=null;
+  function startOfWeekIso(d){ var m=mondayOfDate(d); return iso(m); }
+  function endOfWeekIso(d){ var m=mondayOfDate(d); m.setDate(m.getDate()+6); return iso(m); }
+  function setRange(key){
+    var now=new Date(), f, t;
+    if(key==="thisweek"){ f=startOfWeekIso(now); t=endOfWeekIso(now); }
+    else if(key==="lastweek"){ var p=new Date(now); p.setDate(p.getDate()-7); f=startOfWeekIso(p); t=endOfWeekIso(p); }
+    else if(key==="thismonth"){ f=iso(new Date(now.getFullYear(),now.getMonth(),1)); t=iso(new Date(now.getFullYear(),now.getMonth()+1,0)); }
+    else if(key==="lastmonth"){ f=iso(new Date(now.getFullYear(),now.getMonth()-1,1)); t=iso(new Date(now.getFullYear(),now.getMonth(),0)); }
+    RPT_FROM=f; RPT_TO=t; $("#rptFrom").value=f; $("#rptTo").value=t;
+    $$(".rptchips .qbtn").forEach(function(b){ b.classList.toggle("on",b.dataset.range===key); });
+    loadReport();
+  }
+  function loadReport(){
+    var f=$("#rptFrom").value||RPT_FROM, t=$("#rptTo").value||RPT_TO;
+    if(!f||!t){ setRange("thisweek"); return; }
+    RPT_FROM=f; RPT_TO=t;
+    $("#rptWrap").innerHTML='<div class="building">Loading…</div>';
+    return authFetch("/labour/report?from="+f+"&to="+t).then(function(r){return r.json();}).then(function(j){
+      if(j&&j.ok){ RPT=j; renderReport(); }
+      else { $("#rptWrap").innerHTML='<div class="building">'+esc((j&&j.error)||"Couldn't load.")+'</div>'; }
+    }).catch(function(){ $("#rptWrap").innerHTML='<div class="building">Couldn\'t load — try again.</div>'; });
+  }
+  function fmtRangeLabel(f,t){ function dn(s){ var p=s.split("-"); return (+p[2])+" "+MON[(+p[1])-1].slice(0,3)+" "+p[0].slice(2); } return dn(f)+" → "+dn(t); }
+  function renderReport(){
+    if(!RPT) return;
+    var people=RPT.people||[], tot=RPT.totals||{worked:0,paidMins:0,pay:0,fuel:0,miles:0,pending:0};
+    var html='<div class="note" style="margin-bottom:10px">Range <b>'+esc(fmtRangeLabel(RPT.from,RPT.to))+'</b> · confirmed days only'+(tot.pending?(' · <span style="color:var(--warn)">'+tot.pending+' day'+(tot.pending>1?'s':'')+' still unconfirmed (not paid)</span>'):'')+'</div>';
+    html+='<table class="wktab"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Miles</th><th class="num">Fuel</th><th class="num">Pay</th>':'')+'</tr></thead><tbody>';
+    if(!people.length) html+='<tr><td colspan="'+(CANMONEY?6:3)+'" style="color:var(--soft)">No labour confirmed in this range.</td></tr>';
+    people.forEach(function(p){
+      html+='<tr'+(p.pending?' class="pend"':'')+'><td>'+esc(p.name||p.username)+(p.pending?' <span style="font-size:11px">('+p.pending+' unconfirmed)</span>':'')+(p.leave?' 🌴'+p.leave:'')+'</td>'+
+        '<td class="num">'+(p.worked||0)+'</td><td class="num">'+hm(p.paidMins)+'</td>'+
+        (CANMONEY?('<td class="num">'+(Math.round(p.miles||0))+'</td><td class="num">'+money(p.fuel)+'</td><td class="num">'+money(p.pay)+'</td>'):'')+'</tr>';
+    });
+    html+='<tr class="tot"><td>Total</td><td class="num">'+(tot.worked||0)+'</td><td class="num">'+hm(tot.paidMins)+'</td>'+
+      (CANMONEY?('<td class="num">'+(Math.round(tot.miles||0))+'</td><td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.pay)+'</td>'):'')+'</tr>';
+    html+='</tbody></table>';
+    html+='<div class="rptexp"><button class="btn ghost" id="rptCsvSum">⬇ Summary CSV</button><button class="btn ghost" id="rptCsvDet">⬇ Detailed CSV (per day)</button></div>';
+    $("#rptWrap").innerHTML=html;
+    $("#rptCsvSum").onclick=exportSummaryCsv;
+    $("#rptCsvDet").onclick=exportDetailCsv;
+  }
+  function csvCell(v){ v=String(v==null?"":v); return /[",\n]/.test(v)?('"'+v.replace(/"/g,'""')+'"'):v; }
+  function dl(name,text){
+    try{
+      var blob=new Blob([text],{type:"text/csv;charset=utf-8"}), url=URL.createObjectURL(blob);
+      var a=document.createElement("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click();
+      setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); },100);
+    }catch(e){ alert("Couldn't start the download."); }
+  }
+  function hrsDec(mins){ return mins==null?"":(mins/60).toFixed(2); }
+  function exportSummaryCsv(){
+    if(!RPT) return;
+    var head=["Name","Role","Days worked","Hours","Miles","Fuel (£)","Pay (£)","Unconfirmed days","Leave days"];
+    var lines=[head.map(csvCell).join(",")];
+    (RPT.people||[]).forEach(function(p){
+      lines.push([p.name||p.username,p.role||"",p.worked||0,hrsDec(p.paidMins),Math.round(p.miles||0),(p.fuel||0).toFixed(2),(p.pay||0).toFixed(2),p.pending||0,p.leave||0].map(csvCell).join(","));
+    });
+    var t=RPT.totals||{};
+    lines.push(["TOTAL","",t.worked||0,hrsDec(t.paidMins),Math.round(t.miles||0),(t.fuel||0).toFixed(2),(t.pay||0).toFixed(2),t.pending||0,""].map(csvCell).join(","));
+    dl("labour-summary-"+RPT.from+"_"+RPT.to+".csv", lines.join("\n"));
+  }
+  function exportDetailCsv(){
+    if(!RPT) return;
+    var head=["Date","Name","Status","Pay rule","Hours","Miles","Fuel (£)","Pay (£)"];
+    var lines=[head.map(csvCell).join(",")];
+    (RPT.people||[]).forEach(function(p){
+      var pd=p.perDay||{}, ds=Object.keys(pd).sort();
+      ds.forEach(function(d){
+        var c=pd[d];
+        lines.push([d,p.name||p.username,c.status||"",c.rule||"",hrsDec(c.paidMins),c.miles!=null?Math.round(c.miles):"",c.fuel!=null?Number(c.fuel).toFixed(2):"",c.pay!=null?Number(c.pay).toFixed(2):""].map(csvCell).join(","));
+      });
+    });
+    dl("labour-detail-"+RPT.from+"_"+RPT.to+".csv", lines.join("\n"));
+  }
+
   function bodyHtml(d,c){
     if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log. (From the holiday calendar.)</div>';
     var out="";
@@ -693,6 +792,8 @@
   $("#wkPrev").onclick=function(){ WKMON.setDate(WKMON.getDate()-7); loadWeek(); };
   $("#wkNext").onclick=function(){ WKMON.setDate(WKMON.getDate()+7); loadWeek(); };
   $("#wkThis").onclick=function(){ WKMON=mondayOfDate(new Date()); loadWeek(); };
+  $$(".rptchips .qbtn").forEach(function(b){ b.onclick=function(){ setRange(b.dataset.range); }; });
+  $("#rptGo").onclick=function(){ $$(".rptchips .qbtn").forEach(function(x){x.classList.remove("on");}); loadReport(); };
   setDayLabel();
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(loadDay);

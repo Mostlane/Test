@@ -197,13 +197,11 @@ function weekDays(weekStart) {
   return out;
 }
 
-// Build the weekly payroll sheet from CONFIRMED labour_days — one row per person.
-// Only ok/matched days are paid; open/est/held count as `pending` (not yet signed
-// off), off days are noted. Pay + fuel come from computeDay (directors-only figures).
-async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
-  const db = tenantDB(env, tid);
-  const days = weekDays(weekStart);
-  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+// Aggregate CONFIRMED labour_days rows into one row per person (shared by the
+// weekly sheet AND the range report). Only ok/matched days are paid; open/est/held
+// count as `pending` (not yet signed off), off days are noted. Pay + fuel come from
+// computeDay (directors-only figures). Each person keeps a perDay breakdown for CSV.
+function aggregateDays(rows, cfg, rates) {
   const people = new Map();
   for (const r of rows) {
     const d = shapeDay(r);
@@ -218,7 +216,7 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
       if (c.paid != null) p.paidMins += c.paid;
       if (c.pay != null) p.pay += c.pay;
       p.fuel += c.fuel || 0; p.miles += c.miles || 0;
-      p.perDay[d.day] = { status: d.status, paid: c.paid, pay: c.pay };
+      p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, pay: c.pay, fuel: c.fuel || 0, miles: c.miles || 0 };
     } else if (d.status === "off") { p.leave++; p.perDay[d.day] = { status: "off" }; }
     else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
   }
@@ -227,7 +225,15 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
     worked: t.worked + p.worked, paidMins: t.paidMins + p.paidMins, pay: t.pay + p.pay,
     fuel: t.fuel + p.fuel, miles: t.miles + p.miles, pending: t.pending + p.pending,
   }), { worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0 });
-  return { days, sheet, totals };
+  return { sheet, totals };
+}
+
+// Build the weekly payroll sheet from CONFIRMED labour_days — one row per person.
+async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
+  const db = tenantDB(env, tid);
+  const days = weekDays(weekStart);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+  return { days, ...aggregateDays(rows, cfg, rates) };
 }
 
 // Every active (non-client) user — the pool for the roster, suggestions, the
@@ -592,6 +598,24 @@ export async function handle(request, env, ctx, url, sess) {
     await db.prepare("UPDATE labour_week SET status='run', run_by=?, run_at=?, updated_at=? WHERE tenant_id=? AND id=? AND status='approved'")
       .bind(me, now, now, tid, weekStart).run();
     return reply({ ok: true, weekStart, status: "run" });
+  }
+
+  // ── range report (director) — per-person totals over any date range, for export ──
+  if (sub === "/report" && method === "GET") {
+    if (!canMoney) return error("Directors only", 403, env, request);
+    let from = (q.get("from") || "").slice(0, 10), to = (q.get("to") || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      const d = weekDays(mondayOf(londonDay())); from = d[0]; to = d[6];   // default: this week
+    }
+    if (from > to) { const t = from; from = to; to = t; }
+    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400e3);
+    if (span > 92) return error("Range too wide — pick 92 days or fewer.", 400, env, request);
+    const cfg = await getCfg(env, tid);
+    let rates = {}; try { rates = await ratesMap(env, tid); } catch {}
+    const db = tenantDB(env, tid);
+    const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
+    const agg = aggregateDays(rows, cfg, rates);
+    return reply({ ok: true, from, to, people: agg.sheet, totals: agg.totals });
   }
 
   return error("Not found: " + sub, 404, env, request);
