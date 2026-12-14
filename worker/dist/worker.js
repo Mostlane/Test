@@ -56886,6 +56886,19 @@ function dayWindowIso(dayStr) {
   const start = Date.parse(dayStr + "T00:00:00Z") - 2 * 36e5;
   return { startIso: new Date(start).toISOString(), endIso: new Date(start + 30 * 36e5).toISOString() };
 }
+function monthRange(monthStr) {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthStr || "");
+  const now2 = /* @__PURE__ */ new Date();
+  let y = m ? +m[1] : now2.getUTCFullYear();
+  let mo = m ? +m[2] - 1 : now2.getUTCMonth();
+  if (!(mo >= 0 && mo <= 11)) {
+    y = now2.getUTCFullYear();
+    mo = now2.getUTCMonth();
+  }
+  const mm = String(mo + 1).padStart(2, "0");
+  const dim = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+  return { first: `${y}-${mm}-01`, last: `${y}-${mm}-${String(dim).padStart(2, "0")}` };
+}
 function toMin2(t) {
   if (!t || !/^\d\d:\d\d$/.test(t)) return null;
   const [h, m] = t.split(":").map(Number);
@@ -57207,6 +57220,67 @@ async function handle48(request, env, ctx, url, sess) {
     }
     const out = days.map((d) => canMoney2 ? d : stripMoney2(d));
     return reply({ ok: true, date: dayStr, days: out, suggestions, allUsers: built.allUsers || [], canMoney: canMoney2 });
+  }
+  if (sub === "/month" && method === "GET") {
+    const monthStr = q.get("month") || londonDay().slice(0, 7);
+    const { first, last } = monthRange(monthStr);
+    const db = tenantDB(env, tid);
+    const { startIso } = dayWindowIso(first);
+    const { endIso } = dayWindowIso(last);
+    let srows = [], segRows = [], jobRows = [];
+    try {
+      srows = (await db.prepare("SELECT day, username, status FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || [];
+    } catch {
+    }
+    try {
+      segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    } catch {
+    }
+    try {
+      jobRows = (await db.prepare("SELECT assigned_to, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || [];
+    } catch {
+    }
+    const all = await listAllActive(env, tid);
+    const nameMap3 = nameMapFrom(all);
+    const map = {};
+    const cell = (d) => map[d] || (map[d] = { expected: /* @__PURE__ */ new Set(), confirmed: /* @__PURE__ */ new Set(), off: /* @__PURE__ */ new Set(), held: 0 });
+    for (const r of srows) {
+      const d = r.day;
+      if (!d) continue;
+      const lc4 = String(r.username || "").toLowerCase();
+      const g = cell(d);
+      g.expected.add(lc4);
+      if (r.status === "ok" || r.status === "matched") g.confirmed.add(lc4);
+      else if (r.status === "off") g.off.add(lc4);
+      else if (r.status === "held" || r.status === "chase") g.held++;
+    }
+    for (const r of segRows) {
+      const d = londonDateOf(r.started_at);
+      if (!d || d < first || d > last) continue;
+      const lc4 = String(r.username || "").toLowerCase();
+      if (lc4) cell(d).expected.add(lc4);
+    }
+    for (const r of jobRows) {
+      const d = londonDateOf(r.scheduled_at);
+      if (!d || d < first || d > last) continue;
+      let data = {};
+      try {
+        data = JSON.parse(r.data || "{}") || {};
+      } catch {
+      }
+      const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
+      for (const e of engs) {
+        const u = nameMap3[normId2(e)];
+        if (u) cell(d).expected.add(u.toLowerCase());
+      }
+    }
+    const days = {};
+    for (const d of Object.keys(map)) {
+      const g = map[d];
+      const expected = g.expected.size, confirmed = g.confirmed.size, off = g.off.size;
+      days[d] = { expected, confirmed, off, held: g.held, outstanding: Math.max(0, expected - confirmed - off) };
+    }
+    return reply({ ok: true, month: monthStr, days, canMoney: canMoney2 });
   }
   if (sub === "/day" && method === "POST") {
     const b = await request.json().catch(() => ({}));

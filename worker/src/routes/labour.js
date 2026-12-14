@@ -120,6 +120,17 @@ function dayWindowIso(dayStr) {
   const start = Date.parse(dayStr + "T00:00:00Z") - 2 * 3600e3;
   return { startIso: new Date(start).toISOString(), endIso: new Date(start + 30 * 3600e3).toISOString() };
 }
+// First/last yyyy-mm-dd of a YYYY-MM month (day is a sortable string, so a range works).
+function monthRange(monthStr) {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthStr || "");
+  const now = new Date();
+  let y = m ? +m[1] : now.getUTCFullYear();
+  let mo = m ? (+m[2] - 1) : now.getUTCMonth();
+  if (!(mo >= 0 && mo <= 11)) { y = now.getUTCFullYear(); mo = now.getUTCMonth(); }
+  const mm = String(mo + 1).padStart(2, "0");
+  const dim = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+  return { first: `${y}-${mm}-01`, last: `${y}-${mm}-${String(dim).padStart(2, "0")}` };
+}
 
 // ── Pay calculation from a confirmed day (used by costing + payroll later). ──
 // `day` = { stops:[{kind,site,code,cat,arrive,leave,legMi,legMin,siteLog}],
@@ -397,6 +408,48 @@ export async function handle(request, env, ctx, url, sess) {
     }
     const out = days.map(d => canMoney ? d : stripMoney(d));
     return reply({ ok: true, date: dayStr, days: out, suggestions, allUsers: built.allUsers || [], canMoney });
+  }
+
+  // ── month calendar: per-day tallies (confirmed / outstanding / held / off) ──
+  // Cheap: 3 month-wide queries, no per-day source build. "Expected" = anyone who
+  // worked (taps), was booked (scheduler) OR already has a stored row that day;
+  // "confirmed" = a stored ok/matched row; outstanding = expected − confirmed − off.
+  if (sub === "/month" && method === "GET") {
+    const monthStr = q.get("month") || londonDay().slice(0, 7);
+    const { first, last } = monthRange(monthStr);
+    const db = tenantDB(env, tid);
+    const { startIso } = dayWindowIso(first);
+    const { endIso } = dayWindowIso(last);
+    let srows = [], segRows = [], jobRows = [];
+    try { srows = (await db.prepare("SELECT day, username, status FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
+    try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
+    try { jobRows = (await db.prepare("SELECT assigned_to, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
+    const all = await listAllActive(env, tid);
+    const nameMap = nameMapFrom(all);
+    const map = {}; // day → { expected:Set, confirmed:Set, off:Set, held:Number }
+    const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), held: 0 }));
+    for (const r of srows) {
+      const d = r.day; if (!d) continue;
+      const lc = String(r.username || "").toLowerCase(); const g = cell(d);
+      g.expected.add(lc);
+      if (r.status === "ok" || r.status === "matched") g.confirmed.add(lc);
+      else if (r.status === "off") g.off.add(lc);
+      else if (r.status === "held" || r.status === "chase") g.held++;
+    }
+    for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const lc = String(r.username || "").toLowerCase(); if (lc) cell(d).expected.add(lc); }
+    for (const r of jobRows) {
+      const d = londonDateOf(r.scheduled_at); if (!d || d < first || d > last) continue;
+      let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
+      const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
+      for (const e of engs) { const u = nameMap[normId(e)]; if (u) cell(d).expected.add(u.toLowerCase()); }
+    }
+    const days = {};
+    for (const d of Object.keys(map)) {
+      const g = map[d];
+      const expected = g.expected.size, confirmed = g.confirmed.size, off = g.off.size;
+      days[d] = { expected, confirmed, off, held: g.held, outstanding: Math.max(0, expected - confirmed - off) };
+    }
+    return reply({ ok: true, month: monthStr, days, canMoney });
   }
 
   // ── confirm / edit one person's day ──

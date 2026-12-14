@@ -2696,6 +2696,59 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
+## Daily Labour (routes/labour.js + labour-log.html — Dec 2026, IN BUILD, Full-Access-only)
+Each morning the office CONFIRMS the PREVIOUS day's labour per engineer, cross-checked
+against what the portal already holds — never self-reported. The confirmed day
+(`labour_days`) is the source of truth for job costing + the weekly payroll sheet the
+DIRECTORS approve, then hand (locked) to the office to run. **Still behind the
+`["__fullOnly"]` gate** (main.html tile + the page's own client gate) while it's built;
+at launch flip to `["LabourLog"]`, add the LabourLog toggle to users-admin.html, and add
+a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
+- **Roles (server-gated in `handle`):** `canCapture` = FullAccess|**LabourLog** (log +
+  confirm days, calendar, people — NO money); `isDirector`/`canMoney` = **FullAccess only**
+  (costs, weekly review/approve, payroll). Money is DIRECTORS-only here — deliberately
+  stricter than portal `canSeeMoney` (which also lets office staff see money);
+  `stripMoney()` drops `computed.fuel`/`computed.pay`/`rate` for non-directors on every
+  day it serves.
+- **Rates are READ-ONLY from the engineer-timesheet config** (`ratesMap` from costing.js =
+  engts:cfg rate + profile) — this module is NEVER a second rate store. Its OWN config
+  `labour:cfg:<tid>` holds only fuel £/mile (company 0.50 / allowance 0.45 — correct £/mile,
+  NOT the broken engts pencePerMile=0.25), lunch rule, the per-leg cap, HQ postcode, the
+  job-costing categories, pins, and per-user pay rules.
+- **"Confirm by exception" roster** (`buildDaysFromSources`, cheap — reuses
+  `job_time_segments` + scheduled `sla_jobs` + `approvedLeaveInRange`): tiers = **off**
+  (field/pinned on approved leave), **worked today** (status-tap segments → prefilled
+  stops, `est`), **booked today** (scheduled jobs → a site+time to confirm), **pinned**
+  crew (always, blank). Everyone else who worked/was booked earlier THIS WEEK is a greyed
+  **suggestion** (one-tap add); `allUsers` feeds an "add anyone" search. A stored
+  (confirmed) day always wins over the auto build (merged in `/day` GET). An on-site
+  segment left open on a PAST day is BLANK (never invented — the office enters the finish).
+- **Pay rules** per person (`computeDay`): **door** (door-to-door), **capped** (on-site +
+  internal travel + `min(cap, each end leg)`), **onsite** (on site only); lunch deducted on
+  days ≥ `lunchAfterMins`. Fuel = miles × the day's fuel rate (company|allowance). **Miles
+  are 0 until the travel/fuel layer lands** (SiteLog verified in/out + van-tracker
+  door-to-home) — so fuel shows £0 for now, which is honest; that layer is DEFERRED and
+  gated on the pencePerMile fix (0.25→25/45) before anything drives real pay.
+- **Endpoints** (`/labour/*`): GET `/config` (capture) / POST (director); GET `/day?date=`
+  (built+overlaid, money-stripped for capture) / POST `/day` (confirm/edit one person);
+  POST `/day/match` (copy a lead's day onto a mate, paid on the mate's own rate) +
+  `/day/unmatch`; GET **`/month?month=YYYY-MM`** (calendar — 3 month-wide queries, per-day
+  `{expected,confirmed,off,held,outstanding}`: expected = worked∪booked∪any stored row,
+  confirmed = stored ok/matched, outstanding = expected−confirmed−off); GET `/week` +
+  POST `/week/approve` (director — aggregation is Phase 5, stub for now); GET `/payroll` +
+  POST `/payroll/run`. Tables `labour_days` + `labour_week` (self-migrating, `ensureTables`
+  via onceMigration).
+- **Page labour-log.html** (6 tabs): **📋 Daily entry** (LIVE — collapse-on-complete with a
+  ✓, needs-attention-first ordering, "Confirm N ready days", off line, suggestion chips,
+  add-anyone), **📅 Calendar** (LIVE — month grid, each day tinted green=all confirmed /
+  amber=to-do / red=held, tap a day → opens it on the Daily-entry tab; `openDay`/`gotoTab`),
+  **👷 People** (LIVE — per-person pay rule + pin + fuel rates). **Stubs / next:** 📊 Job
+  costing (Phase 4 — wire to costing.js, per site/engineer by category, weekly split),
+  💷 Weekly payroll (Phase 5 — field labour + the office clock via office.js, director
+  approve → locked sheet to the office), 📈 Reports (per person/job/week + CSV). Verify a
+  page change by serving the repo (`python3 -m http.server`) + a headless Playwright render
+  (scratchpad `caltest.cjs` mocks the API). `_headers` should get labour-log.html at launch.
+
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a
 "📝 Notes & items to discuss" card editing **`data.noteItems` = [{id,text,discuss}]**

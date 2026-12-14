@@ -135,6 +135,33 @@
   .schip .nm{color:var(--fg)} .schip .rz{font-weight:600;color:var(--soft)}
   .addsearch{display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap}
   .addsearch input{flex:1;min-width:190px}
+
+  /* calendar */
+  .calhdr{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:10px 12px;margin-bottom:12px}
+  .calhdr .calmid{flex:1;min-width:140px;text-align:center}
+  .calhdr .calbig{font-size:17px;font-weight:800;color:var(--brand)}
+  .calhdr .calsub{font-size:12px;color:var(--muted);font-weight:600}
+  .callegend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);font-weight:600;margin:0 0 10px;padding:0 2px}
+  .callegend .lg{display:inline-flex;align-items:center;gap:5px}
+  .callegend .dot{width:12px;height:12px;border-radius:3px;display:inline-block;border:1px solid}
+  .dot.done{background:var(--okbg);border-color:var(--okln)} .dot.todo{background:var(--warnbg);border-color:var(--warnln)} .dot.held{background:var(--badbg);border-color:var(--badln)} .dot.none{background:var(--bg);border-color:var(--line2)}
+  .caldow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:6px}
+  .caldow span{text-align:center;font-size:10.5px;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:var(--soft)}
+  .calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+  .cell{background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:68px;padding:6px 7px;cursor:pointer;display:flex;flex-direction:column;gap:4px;position:relative}
+  .cell:hover{border-color:var(--chipln);background:rgba(26,79,143,.05)}
+  .cell.blank{background:transparent;border:none;cursor:default}
+  .cell.weekend{background:var(--bg)}
+  .cell.future{opacity:.6}
+  .cell.today{outline:2px solid var(--accent);outline-offset:-1px}
+  .cell.done{background:var(--okbg);border-color:var(--okln)}
+  .cell.todo{background:var(--warnbg);border-color:var(--warnln)}
+  .cell.held{background:var(--badbg);border-color:var(--badln)}
+  .cell .cnum{font-weight:800;font-size:13px;color:var(--fg)}
+  .cell .cst{display:flex;flex-direction:column;gap:2px;margin-top:auto}
+  .cell .cst .ln{font-size:10.5px;font-weight:700;line-height:1.25}
+  .cell .cst .ln.ok{color:#166534} .cell .cst .ln.todo{color:#92400e} .cell .cst .ln.held{color:#b91c1c} .cell .cst .ln.off{color:var(--soft)}
+  @media(max-width:560px){.cell{min-height:58px;padding:5px;gap:3px} .cell .cnum{font-size:12px} .cell .cst .ln{font-size:9.5px} .caldow span{font-size:9px}}
 </style>
 </head>
 <body>
@@ -179,7 +206,18 @@
     <div class="hint">Worked today is pulled from the job app; booked from the scheduler. Pin someone (📌) to keep them on the log every day. Use “Add someone” for a day the portal didn’t spot.</div>
   </section>
 
-  <section data-pane="cal" hidden><div class="building">📅 <b>Calendar</b><br>Month / week drill-down into any day or engineer — building this next.</div></section>
+  <!-- CALENDAR -->
+  <section data-pane="cal" hidden>
+    <div class="calhdr">
+      <button class="dstep" id="calPrev" aria-label="Previous month">‹</button>
+      <div class="calmid"><div class="calbig" id="calBig">—</div><div class="calsub">Tap a day to open it</div></div>
+      <button class="dstep" id="calNext" aria-label="Next month">›</button>
+      <button class="qbtn" id="calThis">This month</button>
+    </div>
+    <div class="callegend"><span class="lg"><span class="dot done"></span>All confirmed</span><span class="lg"><span class="dot todo"></span>Still to do</span><span class="lg"><span class="dot held"></span>Held</span><span class="lg"><span class="dot none"></span>Nothing logged</span></div>
+    <div class="caldow" id="calDow"></div>
+    <div class="calgrid" id="calGrid"></div>
+  </section>
   <section data-pane="cost" hidden><div class="building">📊 <b>Job costing</b><br>Per site &amp; per engineer, by category, with the weekly split — building this next.</div></section>
   <section data-pane="week" hidden><div class="building">💷 <b>Weekly payroll</b><br>Field labour + the office clock, directors approve, locked sheet to Joanna — building this next.</div></section>
   <section data-pane="report" hidden><div class="building">📈 <b>Reports</b><br>Pull off anything — per person, job, week — building this next.</div></section>
@@ -226,6 +264,7 @@
 
   var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=true, selDate=new Date(), TODAY=new Date();
   selDate.setDate(selDate.getDate()-1); // default: yesterday
+  var CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1), CALDATA={}, CALKEY="";
 
   // ── Day switching ──
   function setDayLabel(){ $("#dayBig").textContent=fmtLong(selDate); var pk=$("#dayPick"); if(pk)pk.value=iso(selDate); }
@@ -237,7 +276,9 @@
   $("#dayToday").onclick=function(){ selDate=new Date(TODAY); setDayLabel(); loadDay(); };
 
   // ── tabs ──
-  $$("#tabs button").forEach(function(b){ b.onclick=function(){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x===b);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==b.dataset.tab;}); if(b.dataset.tab==="people") renderPeople(); }; });
+  function gotoTab(name){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.tab===name);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==name;}); }
+  function openDay(ds){ selDate=new Date(ds+"T00:00:00"); setDayLabel(); gotoTab("day"); loadDay(); }
+  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); }; });
 
   // ── load config + day ──
   function loadCfg(){ return authFetch("/labour/config").then(function(r){return r.json();}).then(function(j){ if(j&&j.config){CFG=j.config; CANMONEY=!!j.canMoney;} }).catch(function(){}); }
@@ -370,6 +411,45 @@
         day:{ stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", sources:d.sources||{}, matchTo:d.matchTo||null, ev:d.ev||{}, name:d.name } };
       return authFetch("/labour/day",{method:"POST",body:JSON.stringify(body)});
     })).then(function(){ loadDay(); }).catch(function(){ $("#dayState").textContent="Some didn't save — try again."; });
+  }
+
+  // ── calendar (month view → tap a day to open it) ──
+  function monthKey(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
+  function renderCalendar(){ loadMonth(); }
+  function loadMonth(){
+    var key=monthKey(CALMONTH);
+    $("#calBig").textContent=MON[CALMONTH.getMonth()]+" "+CALMONTH.getFullYear();
+    $("#calGrid").innerHTML='<div class="building" style="grid-column:1/-1">Loading…</div>';
+    return authFetch("/labour/month?month="+key).then(function(r){return r.json();}).then(function(j){
+      CALDATA=(j&&j.days)||{}; CALKEY=key; drawCalendar();
+    }).catch(function(){ $("#calGrid").innerHTML='<div class="building" style="grid-column:1/-1">Couldn\'t load — try again.</div>'; });
+  }
+  function drawCalendar(){
+    $("#calBig").textContent=MON[CALMONTH.getMonth()]+" "+CALMONTH.getFullYear();
+    var dow=$("#calDow"); if(dow&&!dow.dataset.done){ dow.innerHTML=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(function(x){return "<span>"+x+"</span>";}).join(""); dow.dataset.done="1"; }
+    var grid=$("#calGrid"); grid.innerHTML="";
+    var y=CALMONTH.getFullYear(), m=CALMONTH.getMonth();
+    var lead=(new Date(y,m,1).getDay()+6)%7;   // Mon=0
+    var dim=new Date(y,m+1,0).getDate();
+    var todayIso=iso(TODAY);
+    for(var i=0;i<lead;i++){ var bl=document.createElement("div"); bl.className="cell blank"; grid.appendChild(bl); }
+    for(var dn=1;dn<=dim;dn++){
+      var dateObj=new Date(y,m,dn), ds=iso(dateObj), jsDow=dateObj.getDay(), info=CALDATA[ds];
+      var cls="cell"; if(jsDow===0||jsDow===6)cls+=" weekend"; if(ds>todayIso)cls+=" future"; if(ds===todayIso)cls+=" today";
+      var lines="";
+      if(info&&info.expected>0){
+        if(info.held>0)cls+=" held"; else if(info.outstanding===0)cls+=" done"; else cls+=" todo";
+        if(info.confirmed>0) lines+='<div class="ln ok">✓ '+info.confirmed+'</div>';
+        if(info.outstanding>0) lines+='<div class="ln todo">• '+info.outstanding+' to do</div>';
+        if(info.held>0) lines+='<div class="ln held">⛔ '+info.held+' held</div>';
+        if(info.off>0) lines+='<div class="ln off">🌴 '+info.off+'</div>';
+      }
+      var cell=document.createElement("div");
+      cell.className=cls;
+      cell.innerHTML='<div class="cnum">'+dn+'</div><div class="cst">'+lines+'</div>';
+      (function(dd){ cell.onclick=function(){ openDay(dd); }; })(ds);
+      grid.appendChild(cell);
+    }
   }
 
   function bodyHtml(d,c){
@@ -512,6 +592,9 @@
   }
 
   // ── boot ──
+  $("#calPrev").onclick=function(){ CALMONTH=new Date(CALMONTH.getFullYear(),CALMONTH.getMonth()-1,1); loadMonth(); };
+  $("#calNext").onclick=function(){ CALMONTH=new Date(CALMONTH.getFullYear(),CALMONTH.getMonth()+1,1); loadMonth(); };
+  $("#calThis").onclick=function(){ CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1); loadMonth(); };
   setDayLabel();
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(loadDay);
