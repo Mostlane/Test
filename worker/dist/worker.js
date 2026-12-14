@@ -56968,6 +56968,55 @@ function shapeDay(row) {
     ...safeParse2(row.data) || {}
   };
 }
+function weekDays3(weekStart) {
+  const base = Date.parse(weekStart + "T12:00:00Z");
+  const out = [];
+  for (let i = 0; i < 7; i++) out.push(new Date(base + i * 864e5).toISOString().slice(0, 10));
+  return out;
+}
+async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
+  const db = tenantDB(env, tid);
+  const days = weekDays3(weekStart);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+  const people = /* @__PURE__ */ new Map();
+  for (const r of rows) {
+    const d = shapeDay(r);
+    const lc4 = String(d.username || "").toLowerCase();
+    if (!lc4) continue;
+    let p = people.get(lc4);
+    if (!p) {
+      p = { username: d.username, name: d.name || d.username, role: d.role || "Field", worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0, leave: 0, perDay: {} };
+      people.set(lc4, p);
+    }
+    if (d.name) p.name = d.name;
+    const rule = d.payRule || cfg.payRules[d.username] || "door";
+    const c = computeDay(d, rule, rates[d.username], cfg);
+    if (d.status === "ok" || d.status === "matched") {
+      p.worked++;
+      if (c.paid != null) p.paidMins += c.paid;
+      if (c.pay != null) p.pay += c.pay;
+      p.fuel += c.fuel || 0;
+      p.miles += c.miles || 0;
+      p.perDay[d.day] = { status: d.status, paid: c.paid, pay: c.pay };
+    } else if (d.status === "off") {
+      p.leave++;
+      p.perDay[d.day] = { status: "off" };
+    } else {
+      p.pending++;
+      p.perDay[d.day] = { status: d.status || "open" };
+    }
+  }
+  const sheet = [...people.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const totals = sheet.reduce((t, p) => ({
+    worked: t.worked + p.worked,
+    paidMins: t.paidMins + p.paidMins,
+    pay: t.pay + p.pay,
+    fuel: t.fuel + p.fuel,
+    miles: t.miles + p.miles,
+    pending: t.pending + p.pending
+  }), { worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0 });
+  return { days, sheet, totals };
+}
 async function listAllActive(env, tid) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT username, first_name, last_name, status, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
@@ -57345,9 +57394,27 @@ async function handle48(request, env, ctx, url, sess) {
   if (sub === "/week" && method === "GET") {
     if (!canMoney2) return error("Directors only", 403, env, request);
     const weekStart = mondayOf7(q.get("week") || londonDay());
+    const cfg = await getCfg2(env, tid);
+    let rates = {};
+    try {
+      rates = await ratesMap(env, tid);
+    } catch {
+    }
+    const live = await buildWeekSheet(env, tid, weekStart, cfg, rates);
     const db = tenantDB(env, tid);
     const wk = await db.prepare("SELECT * FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
-    return reply({ ok: true, weekStart, week: wk ? Object.assign({ status: wk.status }, safeParse2(wk.data) || {}) : { status: "open" } });
+    const frozen = wk ? safeParse2(wk.data) : null;
+    return reply({
+      ok: true,
+      weekStart,
+      status: wk ? wk.status : "open",
+      live,
+      frozen,
+      approvedBy: wk ? wk.approved_by : null,
+      approvedAt: wk ? wk.approved_at : null,
+      runBy: wk ? wk.run_by : null,
+      runAt: wk ? wk.run_at : null
+    });
   }
   if (sub === "/week/approve" && method === "POST") {
     if (!isDirector) return error("Directors only", 403, env, request);

@@ -162,6 +162,23 @@
   .cell .cst .ln{font-size:10.5px;font-weight:700;line-height:1.25}
   .cell .cst .ln.ok{color:#166534} .cell .cst .ln.todo{color:#92400e} .cell .cst .ln.held{color:#b91c1c} .cell .cst .ln.off{color:var(--soft)}
   @media(max-width:560px){.cell{min-height:58px;padding:5px;gap:3px} .cell .cnum{font-size:12px} .cell .cst .ln{font-size:9.5px} .caldow span{font-size:9px}}
+
+  /* weekly payroll */
+  .wktab{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);overflow:hidden}
+  .wktab th,.wktab td{padding:10px 12px;text-align:left;font-size:13px;border-bottom:1px solid var(--line)}
+  .wktab th{background:var(--brand);color:#fff;font-weight:700;font-size:11px;letter-spacing:.3px;text-transform:uppercase}
+  .wktab th.num,.wktab td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .wktab tr:last-child td{border-bottom:none}
+  .wktab tr.tot td{font-weight:800;background:var(--bg)}
+  .wktab tr.pend td:first-child{color:var(--warn)}
+  .wkbanner{border-radius:12px;padding:12px 14px;margin-bottom:12px;font-size:13px}
+  .wkbanner b{color:var(--fg)}
+  .wkbanner.open{background:var(--accentbg);border:1px solid var(--chipln)}
+  .wkbanner.appr{background:var(--okbg);border:1px solid var(--okln);color:#166534}
+  .wkbanner.appr b{color:#14532d}
+  .wkbanner.warn{background:var(--warnbg);border:1px solid var(--warnln);color:#92400e}
+  .wkbanner.warn b{color:#78350f}
+  .wkact{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
 </style>
 </head>
 <body>
@@ -219,7 +236,17 @@
     <div class="calgrid" id="calGrid"></div>
   </section>
   <section data-pane="cost" hidden><div class="building">📊 <b>Job costing</b><br>Per site &amp; per engineer, by category, with the weekly split — building this next.</div></section>
-  <section data-pane="week" hidden><div class="building">💷 <b>Weekly payroll</b><br>Field labour + the office clock, directors approve, locked sheet to Joanna — building this next.</div></section>
+  <!-- WEEKLY PAYROLL -->
+  <section data-pane="week" hidden>
+    <div class="dayhdr">
+      <button class="dstep" id="wkPrev" aria-label="Previous week">‹</button>
+      <div class="dmid"><div class="dbig" id="wkBig">—</div><div class="dsub">Confirmed labour for the week · approve for payroll</div></div>
+      <button class="dstep" id="wkNext" aria-label="Next week">›</button>
+      <button class="qbtn" id="wkThis">This week</button>
+    </div>
+    <div id="wkState" class="savestate" style="margin-bottom:8px"></div>
+    <div id="wkWrap"></div>
+  </section>
   <section data-pane="report" hidden><div class="building">📈 <b>Reports</b><br>Pull off anything — per person, job, week — building this next.</div></section>
 
   <!-- PEOPLE / CONFIG -->
@@ -265,6 +292,8 @@
   var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=true, selDate=new Date(), TODAY=new Date();
   selDate.setDate(selDate.getDate()-1); // default: yesterday
   var CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1), CALDATA={}, CALKEY="";
+  var WK=null, WKMON=mondayOfDate(TODAY);
+  function mondayOfDate(d){ var x=new Date(d); var dow=(x.getDay()+6)%7; x.setDate(x.getDate()-dow); x.setHours(12,0,0,0); return x; }
 
   // ── Day switching ──
   function setDayLabel(){ $("#dayBig").textContent=fmtLong(selDate); var pk=$("#dayPick"); if(pk)pk.value=iso(selDate); }
@@ -278,7 +307,7 @@
   // ── tabs ──
   function gotoTab(name){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.tab===name);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==name;}); }
   function openDay(ds){ selDate=new Date(ds+"T00:00:00"); setDayLabel(); gotoTab("day"); loadDay(); }
-  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); }; });
+  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); else if(b.dataset.tab==="week") loadWeek(); }; });
 
   // ── load config + day ──
   function loadCfg(){ return authFetch("/labour/config").then(function(r){return r.json();}).then(function(j){ if(j&&j.config){CFG=j.config; CANMONEY=!!j.canMoney;} }).catch(function(){}); }
@@ -452,6 +481,72 @@
     }
   }
 
+  // ── weekly payroll ──
+  function fmtWhen(s){ try{ var d=new Date(s); return d.getDate()+" "+MON[d.getMonth()]+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }catch(e){ return ""; } }
+  function loadWeek(){
+    $("#wkWrap").innerHTML='<div class="building">Loading…</div>';
+    return authFetch("/labour/week?week="+iso(WKMON)).then(function(r){return r.json();}).then(function(j){
+      if(j&&j.ok){ WK=j; renderWeek(); }
+      else { $("#wkWrap").innerHTML='<div class="building">'+esc((j&&j.error)||"Directors only.")+'</div>'; }
+    }).catch(function(){ $("#wkWrap").innerHTML='<div class="building">Couldn\'t load — try again.</div>'; });
+  }
+  function renderWeek(){
+    if(!WK) return;
+    $("#wkBig").textContent="Week of "+WKMON.getDate()+" "+MON[WKMON.getMonth()];
+    var status=WK.status||"open";
+    var data=(status!=="open" && WK.frozen && WK.frozen.sheet) ? WK.frozen : WK.live;
+    var sheet=(data&&data.sheet)||[], tot=(data&&data.totals)||{worked:0,paidMins:0,pay:0,fuel:0,miles:0,pending:0};
+    var liveTot=(WK.live&&WK.live.totals)||tot;
+    var cols=CANMONEY?5:3, html="";
+    if(status==="open") html+='<div class="wkbanner open">This week is <b>open</b>. Confirm every day on <b>Daily entry</b>, then approve the sheet for payroll.</div>';
+    else if(status==="approved") html+='<div class="wkbanner appr">✓ <b>Approved</b>'+(WK.approvedBy?(' by '+esc(WK.approvedBy)):'')+(WK.approvedAt?(' · '+esc(fmtWhen(WK.approvedAt))):'')+'. Ready for the office to run.</div>';
+    else if(status==="run") html+='<div class="wkbanner appr">💷 <b>Payroll run</b>'+(WK.runBy?(' by '+esc(WK.runBy)):'')+(WK.runAt?(' · '+esc(fmtWhen(WK.runAt))):'')+'.</div>';
+    if((liveTot.pending||0)>0) html+='<div class="wkbanner warn">⚠ '+liveTot.pending+' day'+(liveTot.pending>1?'s':'')+' still to confirm this week — finish those on <b>Daily entry</b> before approving.</div>';
+    if(status!=="open" && WK.live && WK.live.totals && Math.round(WK.live.totals.pay||0)!==Math.round(tot.pay||0))
+      html+='<div class="wkbanner warn">Days have changed since this was approved. <b>Re-approve</b> to update the payroll sheet.</div>';
+    html+='<table class="wktab"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Fuel</th><th class="num">Pay</th>':'')+'</tr></thead><tbody>';
+    if(!sheet.length) html+='<tr><td colspan="'+cols+'" style="color:var(--soft)">No labour logged this week.</td></tr>';
+    sheet.forEach(function(p){
+      html+='<tr'+(p.pending?' class="pend"':'')+'><td>'+esc(p.name||p.username)+
+        (p.pending?' <span style="font-size:11px">('+p.pending+' to confirm)</span>':'')+(p.leave?' 🌴':'')+'</td>'+
+        '<td class="num">'+(p.worked||0)+'</td><td class="num">'+hm(p.paidMins)+'</td>'+
+        (CANMONEY?('<td class="num">'+money(p.fuel)+'</td><td class="num">'+money(p.pay)+'</td>'):'')+'</tr>';
+    });
+    html+='<tr class="tot"><td>Total</td><td class="num">'+(tot.worked||0)+'</td><td class="num">'+hm(tot.paidMins)+'</td>'+
+      (CANMONEY?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.pay)+'</td>'):'')+'</tr>';
+    html+='</tbody></table>';
+    if(CANMONEY){
+      html+='<div class="wkact">';
+      if(status==="open") html+='<button class="btn" id="wkApprove">✓ Approve this week</button>';
+      else { html+='<button class="btn ghost" id="wkApprove">↻ Re-approve with latest</button>'; if(status!=="run") html+='<button class="btn" id="wkRun">💷 Mark payroll run</button>'; }
+      html+='</div>';
+    }
+    $("#wkWrap").innerHTML=html;
+    var ap=$("#wkApprove"); if(ap) ap.onclick=approveWeek;
+    var rn=$("#wkRun"); if(rn) rn.onclick=runPayroll;
+  }
+  function approveWeek(){
+    if(!WK||!WK.live) return;
+    var pend=(WK.live.totals&&WK.live.totals.pending)||0;
+    var msg=pend>0?("There are still "+pend+" day(s) to confirm this week. Approve anyway?"):"Approve this week's labour for payroll?";
+    (window.MLUI?MLUI.confirm(msg,{title:"Approve week",okLabel:"Approve",danger:pend>0}):Promise.resolve(confirm(msg))).then(function(ok){
+      if(!ok) return;
+      $("#wkState").textContent="Approving…"; $("#wkState").className="savestate";
+      authFetch("/labour/week/approve",{method:"POST",body:JSON.stringify({week:iso(WKMON),sheet:WK.live})}).then(function(r){return r.json();}).then(function(){
+        $("#wkState").textContent="Approved ✓"; $("#wkState").className="savestate ok"; loadWeek();
+      }).catch(function(){ $("#wkState").textContent="Couldn't approve — try again."; });
+    });
+  }
+  function runPayroll(){
+    (window.MLUI?MLUI.confirm("Mark this week's payroll as run?",{title:"Payroll run",okLabel:"Mark run"}):Promise.resolve(confirm("Mark run?"))).then(function(ok){
+      if(!ok) return;
+      $("#wkState").textContent="Saving…"; $("#wkState").className="savestate";
+      authFetch("/labour/payroll/run",{method:"POST",body:JSON.stringify({week:iso(WKMON)})}).then(function(r){return r.json();}).then(function(){
+        $("#wkState").textContent=""; loadWeek();
+      }).catch(function(){ $("#wkState").textContent="Couldn't save — try again."; });
+    });
+  }
+
   function bodyHtml(d,c){
     if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log. (From the holiday calendar.)</div>';
     var out="";
@@ -595,6 +690,9 @@
   $("#calPrev").onclick=function(){ CALMONTH=new Date(CALMONTH.getFullYear(),CALMONTH.getMonth()-1,1); loadMonth(); };
   $("#calNext").onclick=function(){ CALMONTH=new Date(CALMONTH.getFullYear(),CALMONTH.getMonth()+1,1); loadMonth(); };
   $("#calThis").onclick=function(){ CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1); loadMonth(); };
+  $("#wkPrev").onclick=function(){ WKMON.setDate(WKMON.getDate()-7); loadWeek(); };
+  $("#wkNext").onclick=function(){ WKMON.setDate(WKMON.getDate()+7); loadWeek(); };
+  $("#wkThis").onclick=function(){ WKMON=mondayOfDate(new Date()); loadWeek(); };
   setDayLabel();
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(loadDay);

@@ -189,6 +189,47 @@ function shapeDay(row) {
   };
 }
 
+// The 7 yyyy-mm-dd days (Mon→Sun) of the week a Monday starts.
+function weekDays(weekStart) {
+  const base = Date.parse(weekStart + "T12:00:00Z");
+  const out = [];
+  for (let i = 0; i < 7; i++) out.push(new Date(base + i * 86400e3).toISOString().slice(0, 10));
+  return out;
+}
+
+// Build the weekly payroll sheet from CONFIRMED labour_days — one row per person.
+// Only ok/matched days are paid; open/est/held count as `pending` (not yet signed
+// off), off days are noted. Pay + fuel come from computeDay (directors-only figures).
+async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
+  const db = tenantDB(env, tid);
+  const days = weekDays(weekStart);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
+  const people = new Map();
+  for (const r of rows) {
+    const d = shapeDay(r);
+    const lc = String(d.username || "").toLowerCase(); if (!lc) continue;
+    let p = people.get(lc);
+    if (!p) { p = { username: d.username, name: d.name || d.username, role: d.role || "Field", worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0, leave: 0, perDay: {} }; people.set(lc, p); }
+    if (d.name) p.name = d.name;
+    const rule = d.payRule || cfg.payRules[d.username] || "door";
+    const c = computeDay(d, rule, rates[d.username], cfg);
+    if (d.status === "ok" || d.status === "matched") {
+      p.worked++;
+      if (c.paid != null) p.paidMins += c.paid;
+      if (c.pay != null) p.pay += c.pay;
+      p.fuel += c.fuel || 0; p.miles += c.miles || 0;
+      p.perDay[d.day] = { status: d.status, paid: c.paid, pay: c.pay };
+    } else if (d.status === "off") { p.leave++; p.perDay[d.day] = { status: "off" }; }
+    else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
+  }
+  const sheet = [...people.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const totals = sheet.reduce((t, p) => ({
+    worked: t.worked + p.worked, paidMins: t.paidMins + p.paidMins, pay: t.pay + p.pay,
+    fuel: t.fuel + p.fuel, miles: t.miles + p.miles, pending: t.pending + p.pending,
+  }), { worked: 0, paidMins: 0, pay: 0, fuel: 0, miles: 0, pending: 0 });
+  return { days, sheet, totals };
+}
+
 // Every active (non-client) user — the pool for the roster, suggestions, the
 // "add anyone" picker, and the name→username map (segments/jobs use varied forms).
 async function listAllActive(env, tid) {
@@ -509,10 +550,17 @@ export async function handle(request, env, ctx, url, sess) {
   if (sub === "/week" && method === "GET") {
     if (!canMoney) return error("Directors only", 403, env, request);
     const weekStart = mondayOf(q.get("week") || londonDay());
+    const cfg = await getCfg(env, tid);
+    let rates = {}; try { rates = await ratesMap(env, tid); } catch {}
+    const live = await buildWeekSheet(env, tid, weekStart, cfg, rates);
     const db = tenantDB(env, tid);
     const wk = await db.prepare("SELECT * FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
-    // Aggregation of field + office figures is Phase 5 — return stored state for now.
-    return reply({ ok: true, weekStart, week: wk ? Object.assign({ status: wk.status }, safeParse(wk.data) || {}) : { status: "open" } });
+    const frozen = wk ? safeParse(wk.data) : null; // the sheet as it was approved
+    return reply({
+      ok: true, weekStart, status: wk ? wk.status : "open", live, frozen,
+      approvedBy: wk ? wk.approved_by : null, approvedAt: wk ? wk.approved_at : null,
+      runBy: wk ? wk.run_by : null, runAt: wk ? wk.run_at : null,
+    });
   }
   if (sub === "/week/approve" && method === "POST") {
     if (!isDirector) return error("Directors only", 403, env, request);
