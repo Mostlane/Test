@@ -2696,7 +2696,7 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour (routes/labour.js + labour-log.html — Dec 2026, IN BUILD, Full-Access-only)
+## Daily Labour (routes/labour.js + labour-log.html — Dec 2026, all 6 tabs LIVE, still Full-Access-only in build)
 Each morning the office CONFIRMS the PREVIOUS day's labour per engineer, cross-checked
 against what the portal already holds — never self-reported. The confirmed day
 (`labour_days`) is the source of truth for job costing + the weekly payroll sheet the
@@ -2742,10 +2742,19 @@ a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
   passed `sheet` into `labour_week.data` + status `approved`; TODO Phase 5: notify the office),
   GET `/payroll` (NOT money-gated — the office sees the approved/run sheet; `open`→no sheet),
   POST `/payroll/run` (marks an approved week `run`), GET **`/report?from=&to=`** (director —
-  per-person totals over any range ≤92 days, for export; defaults to this week). The weekly
-  sheet + the range report share **`aggregateDays(rows,cfg,rates)`** (one row per person:
-  ok/matched paid via computeDay, off→leave, else pending; each row keeps a `perDay` breakdown).
-  Tables `labour_days` + `labour_week` (self-migrating, `ensureTables` via onceMigration).
+  per-person totals over any range ≤92 days, for export; defaults to this week), GET
+  **`/costing?from=&to=`** (director — job costing from confirmed days, ≤92 days, defaults to
+  THIS MONTH). The weekly sheet + the range report share **`aggregateDays(rows,cfg,rates)`**
+  (one row per person: ok/matched paid via computeDay, off→leave, else pending; each row keeps
+  a `perDay` breakdown). Job costing uses **`buildCosting(rows,cfg,rates)`** — each confirmed
+  day's paid time + pay + fuel is split across its **site-stops by on-site-minutes share**
+  (a day with no on-site time lands in one bucket; travel/lunch ride in `paid` so they spread
+  pro-rata), grouped per **site** (`siteKeyOf` = code else normalised name — carries visits +
+  engineers + a dominant/`_mixed` category + a Monday-of-week split) AND per **category**
+  (`job.stops[].cat` = project|coopM|elsM|compliance|reactive|null). NB this is the
+  confirmed-labour-days view, DISTINCT from costing.js `/costing/summary` (which pulls live
+  job_time_segments + SiteLog + PO + materials) — don't conflate them. Tables `labour_days` +
+  `labour_week` (self-migrating, `ensureTables` via onceMigration).
 - **Page labour-log.html** (6 tabs): **📋 Daily entry** (LIVE — collapse-on-complete with a
   ✓, needs-attention-first ordering, "Confirm N ready days", off line, suggestion chips,
   add-anyone), **📅 Calendar** (LIVE — month grid, each day tinted green=all confirmed /
@@ -2761,12 +2770,20 @@ a portal-config NAV entry + slim list + login PERM_KEYS (needs a `?v=` bump).
   Name·Days·Hours·[Miles·Fuel·Pay when director] + Total, and two client-side CSV exports —
   **Summary** (per-person totals) and **Detailed** (per-person-per-day: date·status·pay rule·
   hours·miles·fuel·pay; unconfirmed days blank/unpaid); `loadReport`/`renderReport`/`setRange`,
-  `GET /labour/report`, Blob download via `dl()`). **Stubs / next:** 📊 Job costing (Phase 4 —
-  wire to costing.js, per site/engineer by category, weekly split). Fuel still shows £0 until
-  the deferred travel/fuel layer lands (gated on the pencePerMile fix). Verify a page change by
-  serving the repo (`python3 -m http.server`) + a headless Playwright render (scratchpad
-  `caltest.cjs` / `wktest.cjs` / `rpttest.cjs` mock the API). `_headers` should get
-  labour-log.html at launch.
+  `GET /labour/report`, Blob download via `dl()`), and **📊 Job costing** (LIVE — range chips
+  This/Last month · This/Last week [defaults This month] + from/to pickers; **by-category
+  tiles** [cost or hours, coloured by `CATS`], a **by-site table** Site·Category·Visits·Hours·
+  [Fuel·Cost when director] with each site's engineers, a **weekly-split** table, and a
+  **site-costs CSV** with per-week Hours columns; `loadCosting`/`renderCosting`/`setCostRange`,
+  `GET /labour/costing`). **All 6 tabs are LIVE.** The **Daily entry** stop row now has a
+  small **category `<select>`** per site-stop (`catSelect`, wired in `wireCard`, autosaves
+  `stop.cat`) so the by-category split fills in. Fuel still shows £0 until the deferred
+  travel/fuel layer lands (gated on the pencePerMile fix). **Still Full-Access-only**
+  (`["__fullOnly"]`) while in build — at launch flip to `["LabourLog"]`, add the toggle to
+  users-admin.html, and add a portal-config NAV entry + slim list + login PERM_KEYS (needs a
+  `?v=` bump) + labour-log.html to `_headers`. Verify a page change by serving the repo
+  (`python3 -m http.server`) + a headless Playwright render (scratchpad `caltest.cjs` /
+  `wktest.cjs` / `rpttest.cjs` / `costtest.cjs` mock the API).
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

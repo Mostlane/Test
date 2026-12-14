@@ -186,6 +186,16 @@
   .rptdates input{padding:6px 8px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:var(--fg)}
   .qbtn.on{background:var(--brand);color:#fff;border-color:var(--brand)}
   .rptexp{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+  .cattiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+  .cattile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow);border-left:5px solid var(--soft)}
+  .cattile .cn{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;color:var(--soft)}
+  .cattile .cv{font-size:19px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
+  .cattile .cs{font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+  .costh{font-size:13px;font-weight:800;color:var(--brand);margin:16px 0 8px}
+  .wktab td .eng{display:block;font-size:11px;color:var(--soft);margin-top:2px}
+  .catpill{display:inline-block;font-size:10px;font-weight:800;color:#fff;padding:1px 7px;border-radius:6px;vertical-align:middle}
+  .catpill.none{background:var(--soft)}.catpill.mixed{background:#64748b}
+  .stopcat{font:inherit;font-size:11px;padding:2px 6px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);margin-left:4px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -242,7 +252,21 @@
     <div class="caldow" id="calDow"></div>
     <div class="calgrid" id="calGrid"></div>
   </section>
-  <section data-pane="cost" hidden><div class="building">📊 <b>Job costing</b><br>Per site &amp; per engineer, by category, with the weekly split — building this next.</div></section>
+  <!-- JOB COSTING -->
+  <section data-pane="cost" hidden>
+    <div class="note">Where the <b>confirmed</b> labour went — each signed-off day's paid time, pay &amp; fuel split across its sites by on-site time. Pick a range; tag a stop's category on <b>Daily entry</b> to fill the split. Built from confirmed days, not the live job-costing page.</div>
+    <div class="rptbar">
+      <div class="rptchips" id="costChips">
+        <button class="qbtn" data-range="thismonth">This month</button>
+        <button class="qbtn" data-range="lastmonth">Last month</button>
+        <button class="qbtn" data-range="thisweek">This week</button>
+        <button class="qbtn" data-range="lastweek">Last week</button>
+      </div>
+      <div class="rptdates"><label>From <input type="date" id="costFrom"></label><label>To <input type="date" id="costTo"></label><button class="btn ghost" id="costGo">Show</button></div>
+    </div>
+    <div id="costState" class="savestate" style="margin-bottom:8px"></div>
+    <div id="costWrap"></div>
+  </section>
   <!-- WEEKLY PAYROLL -->
   <section data-pane="week" hidden>
     <div class="dayhdr">
@@ -328,7 +352,7 @@
   // ── tabs ──
   function gotoTab(name){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.tab===name);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==name;}); }
   function openDay(ds){ selDate=new Date(ds+"T00:00:00"); setDayLabel(); gotoTab("day"); loadDay(); }
-  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); else if(b.dataset.tab==="week") loadWeek(); else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); } }; });
+  $$("#tabs button").forEach(function(b){ b.onclick=function(){ gotoTab(b.dataset.tab); if(b.dataset.tab==="people") renderPeople(); else if(b.dataset.tab==="cal") renderCalendar(); else if(b.dataset.tab==="week") loadWeek(); else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); } else if(b.dataset.tab==="cost"){ if(!COST) setCostRange("thismonth"); } }; });
 
   // ── load config + day ──
   function loadCfg(){ return authFetch("/labour/config").then(function(r){return r.json();}).then(function(j){ if(j&&j.config){CFG=j.config; CANMONEY=!!j.canMoney;} }).catch(function(){}); }
@@ -579,7 +603,7 @@
     else if(key==="thismonth"){ f=iso(new Date(now.getFullYear(),now.getMonth(),1)); t=iso(new Date(now.getFullYear(),now.getMonth()+1,0)); }
     else if(key==="lastmonth"){ f=iso(new Date(now.getFullYear(),now.getMonth()-1,1)); t=iso(new Date(now.getFullYear(),now.getMonth(),0)); }
     RPT_FROM=f; RPT_TO=t; $("#rptFrom").value=f; $("#rptTo").value=t;
-    $$(".rptchips .qbtn").forEach(function(b){ b.classList.toggle("on",b.dataset.range===key); });
+    $$("[data-pane='report'] .rptchips .qbtn").forEach(function(b){ b.classList.toggle("on",b.dataset.range===key); });
     loadReport();
   }
   function loadReport(){
@@ -646,6 +670,85 @@
     dl("labour-detail-"+RPT.from+"_"+RPT.to+".csv", lines.join("\n"));
   }
 
+  // ── job costing ──
+  var COST=null;
+  function catName(c){ return c==="_mixed"?"Mixed":(c&&CATS[c]?CATS[c].n:"Uncategorised"); }
+  function catColour(c){ return c&&CATS[c]?CATS[c].c:"var(--soft)"; }
+  function catPill(c){ var cls=c==="_mixed"?"mixed":(c&&CATS[c]?"":"none"); var st=(c&&CATS[c])?(' style="background:'+CATS[c].c+'"'):""; return '<span class="catpill '+cls+'"'+st+'>'+esc(catName(c))+'</span>'; }
+  function wkShort(iso){ var p=iso.split("-"); return (+p[2])+"/"+p[1]; }
+  function setCostRange(key){
+    var now=new Date(), f, t;
+    if(key==="thismonth"){ f=iso(new Date(now.getFullYear(),now.getMonth(),1)); t=iso(new Date(now.getFullYear(),now.getMonth()+1,0)); }
+    else if(key==="lastmonth"){ f=iso(new Date(now.getFullYear(),now.getMonth()-1,1)); t=iso(new Date(now.getFullYear(),now.getMonth(),0)); }
+    else if(key==="thisweek"){ f=startOfWeekIso(now); t=endOfWeekIso(now); }
+    else if(key==="lastweek"){ var p=new Date(now); p.setDate(p.getDate()-7); f=startOfWeekIso(p); t=endOfWeekIso(p); }
+    $("#costFrom").value=f; $("#costTo").value=t;
+    $$("#costChips .qbtn").forEach(function(b){ b.classList.toggle("on",b.dataset.range===key); });
+    loadCosting();
+  }
+  function loadCosting(){
+    var f=$("#costFrom").value, t=$("#costTo").value;
+    if(!f||!t){ setCostRange("thismonth"); return; }
+    $("#costWrap").innerHTML='<div class="building">Loading…</div>';
+    return authFetch("/labour/costing?from="+f+"&to="+t).then(function(r){return r.json();}).then(function(j){
+      if(j&&j.ok){ COST=j; renderCosting(); }
+      else { $("#costWrap").innerHTML='<div class="building">'+esc((j&&j.error)||"Couldn't load.")+'</div>'; }
+    }).catch(function(){ $("#costWrap").innerHTML='<div class="building">Couldn\'t load — try again.</div>'; });
+  }
+  function renderCosting(){
+    if(!COST) return;
+    var sites=COST.sites||[], cats=COST.cats||[], weeks=COST.weeks||[], tot=COST.totals||{mins:0,pay:0,fuel:0,cost:0};
+    var html='<div class="note" style="margin-bottom:10px">Range <b>'+esc(fmtRangeLabel(COST.from,COST.to))+'</b> · '+(sites.length)+' site'+(sites.length===1?'':'s')+' · '+hm(tot.mins)+' total'+(CANMONEY?(' · '+money(tot.cost)+' labour+fuel'):'')+(COST.pending?(' · <span style="color:var(--warn)">'+COST.pending+' day'+(COST.pending>1?'s':'')+' unconfirmed (not costed)</span>'):'')+'</div>';
+    // by category tiles
+    html+='<div class="cattiles">';
+    if(!cats.length) html+='<div class="cattile"><div class="cn">No labour</div><div class="cv">—</div></div>';
+    cats.forEach(function(c){
+      html+='<div class="cattile" style="border-left-color:'+catColour(c.cat)+'"><div class="cn">'+esc(catName(c.cat))+'</div><div class="cv">'+(CANMONEY?money(c.cost):hm(c.mins))+'</div><div class="cs">'+hm(c.mins)+(CANMONEY?(' · '+money(c.pay)+' pay · '+money(c.fuel)+' fuel'):'')+'</div></div>';
+    });
+    html+='</div>';
+    // by site table
+    html+='<div class="costh">By site</div>';
+    html+='<table class="wktab"><thead><tr><th>Site</th><th>Category</th><th class="num">Visits</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Fuel</th><th class="num">Cost</th>':'')+'</tr></thead><tbody>';
+    if(!sites.length) html+='<tr><td colspan="'+(CANMONEY?6:4)+'" style="color:var(--soft)">No labour confirmed in this range.</td></tr>';
+    sites.forEach(function(s){
+      html+='<tr><td>'+esc(s.site||"—")+(s.code?' <span style="color:var(--soft);font-size:11px">'+esc(s.code)+'</span>':"")+
+        '<span class="eng">'+esc((s.engineers||[]).join(", "))+'</span></td>'+
+        '<td>'+catPill(s.cat)+'</td><td class="num">'+(s.visits||0)+'</td><td class="num">'+hm(s.mins)+'</td>'+
+        (CANMONEY?('<td class="num">'+money(s.fuel)+'</td><td class="num">'+money(s.cost)+'</td>'):'')+'</tr>';
+    });
+    html+='<tr class="tot"><td>Total</td><td></td><td class="num"></td><td class="num">'+hm(tot.mins)+'</td>'+
+      (CANMONEY?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.cost)+'</td>'):'')+'</tr>';
+    html+='</tbody></table>';
+    // weekly split
+    if(weeks.length>1){
+      html+='<div class="costh">Weekly split</div><table class="wktab"><thead><tr><th>Week of</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Cost</th>':'')+'</tr></thead><tbody>';
+      weeks.forEach(function(w){
+        var wm=0, wc=0; sites.forEach(function(s){ var m=(s.weeks&&s.weeks[w])||0; wm+=m; if(s.mins>0) wc+=s.cost*(m/s.mins); });
+        html+='<tr><td>'+esc(wkShort(w))+'</td><td class="num">'+hm(wm)+'</td>'+(CANMONEY?('<td class="num">'+money(wc)+'</td>'):'')+'</tr>';
+      });
+      html+='</tbody></table>';
+    }
+    html+='<div class="rptexp"><button class="btn ghost" id="costCsv">⬇ Site costs CSV</button></div>';
+    $("#costWrap").innerHTML=html;
+    $("#costCsv").onclick=exportCostCsv;
+  }
+  function exportCostCsv(){
+    if(!COST) return;
+    var weeks=COST.weeks||[];
+    var head=["Site","Code","Category","Engineers","Visits","Hours"].concat(CANMONEY?["Fuel (£)","Pay+Fuel (£)"]:[]).concat(weeks.map(function(w){return "Hrs wk "+wkShort(w);}));
+    var lines=[head.map(csvCell).join(",")];
+    (COST.sites||[]).forEach(function(s){
+      var row=[s.site||"",s.code||"",catName(s.cat),(s.engineers||[]).join("; "),s.visits||0,hrsDec(s.mins)];
+      if(CANMONEY) row=row.concat([(s.fuel||0).toFixed(2),(s.cost||0).toFixed(2)]);
+      row=row.concat(weeks.map(function(w){ return hrsDec((s.weeks&&s.weeks[w])||0); }));
+      lines.push(row.map(csvCell).join(","));
+    });
+    var t=COST.totals||{};
+    var trow=["TOTAL","","","","",hrsDec(t.mins)]; if(CANMONEY) trow=trow.concat([(t.fuel||0).toFixed(2),(t.cost||0).toFixed(2)]); trow=trow.concat(weeks.map(function(){return "";}));
+    lines.push(trow.map(csvCell).join(","));
+    dl("labour-costing-"+COST.from+"_"+COST.to+".csv", lines.join("\n"));
+  }
+
   function bodyHtml(d,c){
     if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log. (From the holiday calendar.)</div>';
     var out="";
@@ -692,14 +795,18 @@
     return '<div class="node home"><span class="ic">🏠</span><div class="body"><div class="title">'+title+(!val?' <span class="src miss">missing</span>':"")+'</div></div>'+
       '<div class="times"><span class="tlab">time</span><input type="time" step="300" value="'+esc(val||"")+'" data-k="'+field+'" class="'+(val?"":"miss")+'"></div></div>';
   }
+  function catSelect(cur,i){
+    var o='<option value="">Category…</option>';
+    Object.keys(CATS).forEach(function(k){ o+='<option value="'+k+'"'+(cur===k?" selected":"")+'>'+CATS[k].n+'</option>'; });
+    return '<select class="stopcat" data-k="cat" data-si="'+i+'">'+o+'</select>';
+  }
   function stopNode(s,i){
     var site=s.kind!=="supplier"; var ic=site?"📍":"🛒"; var cls=site?"site":"supp";
     var a=toMin(s.arrive),l=toMin(s.leave); var dur=(a!=null&&l!=null)?hm(Math.max(0,l-a)):"";
-    var catchip=s.cat&&CATS[s.cat]?'<span class="cat" style="background:'+CATS[s.cat].c+'">'+CATS[s.cat].n+'</span>':"";
     var src=site?(s.siteLog===false?' <span class="src" style="color:#92400e;background:var(--warnbg);border-color:var(--warnln)">🗺 job taps</span>':(s.leave?' <span class="src">sitelog</span>':' <span class="src miss">no sign-out</span>')):"";
     return '<div class="node '+cls+'"><span class="ic">'+ic+'</span><div class="body"><div class="title">'+
       '<input type="text" value="'+esc(s.name||"")+'" placeholder="'+(site?"Site or project…":"Supplier…")+'" data-k="name" data-si="'+i+'" style="max-width:220px">'+
-      (s.code?' <span class="src" style="color:var(--brand);background:var(--chip);border-color:var(--chipln)">'+esc(s.code)+'</span>':"")+" "+catchip+src+'</div>'+(dur?'<div class="dur">'+(site?"on site ":"stop ")+dur+'</div>':"")+'</div>'+
+      (s.code?' <span class="src" style="color:var(--brand);background:var(--chip);border-color:var(--chipln)">'+esc(s.code)+'</span>':"")+(site?" "+catSelect(s.cat,i):"")+src+'</div>'+(dur?'<div class="dur">'+(site?"on site ":"stop ")+dur+'</div>':"")+'</div>'+
       '<div class="times"><span class="tlab">in</span><input type="time" step="300" value="'+esc(s.arrive||"")+'" data-k="arrive" data-si="'+i+'"><span class="tlab">out</span><input type="time" step="300" value="'+esc(s.leave||"")+'" data-k="leave" data-si="'+i+'" class="'+(s.leave?"":"miss")+'"></div></div>';
   }
   function leg(min,mi,txt){ return '<div class="leg">🚗 <b>'+hm(min)+'</b> · '+(mi||0).toFixed(1)+' mi <span style="color:var(--soft)">'+txt+'</span></div>'; }
@@ -708,6 +815,7 @@
 
   function wireCard(card,d){
     card.querySelectorAll(".cbody input").forEach(function(inp){ inp.oninput=function(){ var k=inp.dataset.k,si=inp.dataset.si; if(si!=null){ d.stops[+si][k]=inp.value; } else { d[k]=inp.value; } markDirty(d); }; });
+    card.querySelectorAll(".cbody select.stopcat").forEach(function(sel){ sel.onchange=function(){ var si=sel.dataset.si; if(si!=null){ d.stops[+si].cat=sel.value||null; markDirty(d); } }; });
     var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.onclick=function(){ d.fuel=b.dataset.f; markDirty(d); renderDay(); }; });
     card.querySelectorAll("[data-act]").forEach(function(b){ b.onclick=function(e){
       var act=b.dataset.act;
@@ -792,8 +900,10 @@
   $("#wkPrev").onclick=function(){ WKMON.setDate(WKMON.getDate()-7); loadWeek(); };
   $("#wkNext").onclick=function(){ WKMON.setDate(WKMON.getDate()+7); loadWeek(); };
   $("#wkThis").onclick=function(){ WKMON=mondayOfDate(new Date()); loadWeek(); };
-  $$(".rptchips .qbtn").forEach(function(b){ b.onclick=function(){ setRange(b.dataset.range); }; });
-  $("#rptGo").onclick=function(){ $$(".rptchips .qbtn").forEach(function(x){x.classList.remove("on");}); loadReport(); };
+  $$("[data-pane='report'] .rptchips .qbtn").forEach(function(b){ b.onclick=function(){ setRange(b.dataset.range); }; });
+  $("#rptGo").onclick=function(){ $$("[data-pane='report'] .rptchips .qbtn").forEach(function(x){x.classList.remove("on");}); loadReport(); };
+  $$("#costChips .qbtn").forEach(function(b){ b.onclick=function(){ setCostRange(b.dataset.range); }; });
+  $("#costGo").onclick=function(){ $$("#costChips .qbtn").forEach(function(x){x.classList.remove("on");}); loadCosting(); };
   setDayLabel();
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(loadDay);

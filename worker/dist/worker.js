@@ -42377,7 +42377,7 @@ async function handle30(request, env, ctx, url, sess) {
     const canonEng = (n) => eAlias[normName(n)] || (n || "(unknown)");
     const projFin = await cfgGet(env, tid, "proj_fin", {});
     const bySite = {};
-    const siteKeyOf2 = (resolved, name) => resolved ? resolved.norm : "?" + normName(name || "(no site)");
+    const siteKeyOf3 = (resolved, name) => resolved ? resolved.norm : "?" + normName(name || "(no site)");
     const siteFor = (name, resolved) => {
       const key = resolved ? resolved.norm : "?" + normName(name || "(no site)");
       return bySite[key] || (bySite[key] = {
@@ -42423,7 +42423,7 @@ async function handle30(request, env, ctx, url, sess) {
         if (!name) continue;
         const resolved = resolveSite(reg, name);
         const s = siteFor(name, resolved);
-        const sKey = siteKeyOf2(resolved, name);
+        const sKey = siteKeyOf3(resolved, name);
         seededProjects[sKey] = { id: p.id, number: p.number };
       }
     } catch {
@@ -42434,7 +42434,7 @@ async function handle30(request, env, ctx, url, sess) {
       for (const slSite of slSites) {
         const resolved = resolveSiteCode(reg, slSite.siteCode);
         const s = siteFor(resolved ? resolved.name : slSite.siteCode || "(no site)", resolved);
-        const sKey = siteKeyOf2(resolved, slSite.siteCode);
+        const sKey = siteKeyOf3(resolved, slSite.siteCode);
         for (const p of slSite.people || []) {
           if (!p.costedVisits) continue;
           const portalUser = (p.portalUsername || "").trim();
@@ -42472,7 +42472,7 @@ async function handle30(request, env, ctx, url, sess) {
     for (const d of days) {
       for (const e of d.entries) {
         const s = siteFor(e.site, e.resolved);
-        const sKey = siteKeyOf2(e.resolved, e.site);
+        const sKey = siteKeyOf3(e.resolved, e.site);
         const cu = canonEng(e.user);
         if (slCovered.has(sKey + "::" + normName(cu))) continue;
         const bucket = e.kind === "travel" ? "travelMins" : e.src === "sitelog" ? "visitMins" : "onsiteMins";
@@ -42511,7 +42511,7 @@ async function handle30(request, env, ctx, url, sess) {
         if (!engList.length) continue;
         const siteLabel = j.siteName || j.siteCode || "(no site)";
         const resolved = resolveSite(reg, j.siteName || j.siteCode || "");
-        const sKey = siteKeyOf2(resolved, j.siteName || j.siteCode);
+        const sKey = siteKeyOf3(resolved, j.siteName || j.siteCode);
         let s = null;
         for (const rawEng of engList) {
           if (!rawEng) continue;
@@ -42582,7 +42582,7 @@ async function handle30(request, env, ctx, url, sess) {
         if (!v.check_in_at || !v.check_out_at) continue;
         const who = canonEng(String(v.portal_username || "").trim() || jcNameLike(v));
         const resolved = resolveSiteCode(reg, v.site_code);
-        const sKey = siteKeyOf2(resolved, v.site_code);
+        const sKey = siteKeyOf3(resolved, v.site_code);
         const rt = slRate[sKey + "::" + normName(who)];
         if (!rt) continue;
         const site = bySite[sKey];
@@ -57020,6 +57020,82 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
   const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, days[0], days[6]).all()).results || [];
   return { days, ...aggregateDays(rows, cfg, rates) };
 }
+function siteKeyOf2(name, code) {
+  const c = String(code || "").trim();
+  return c ? "c:" + c.toLowerCase() : "n:" + String(name || "").trim().toLowerCase();
+}
+function buildCosting(rows, cfg, rates) {
+  const sites = /* @__PURE__ */ new Map(), cats = /* @__PURE__ */ new Map(), weeks = /* @__PURE__ */ new Set();
+  let totMins = 0, totPay = 0, totFuel = 0, pending = 0;
+  for (const r of rows) {
+    const d = shapeDay(r);
+    if (!(d.status === "ok" || d.status === "matched")) {
+      if (d.status !== "off") pending++;
+      continue;
+    }
+    const rule = d.payRule || cfg.payRules[d.username] || "door";
+    const c = computeDay(d, rule, rates[d.username], cfg);
+    const wk = mondayOf7(d.day);
+    weeks.add(wk);
+    const paid = c.paid || 0, pay = c.pay || 0, fuel = c.fuel || 0;
+    totMins += paid;
+    totPay += pay;
+    totFuel += fuel;
+    const name = d.name || d.username;
+    const stops = (Array.isArray(d.stops) ? d.stops : []).filter((s) => s.kind !== "supplier");
+    const siteMins = stops.map((s) => {
+      const a = toMin2(s.arrive), l = toMin2(s.leave);
+      return a != null && l != null ? Math.max(0, l - a) : 0;
+    });
+    const totalOn = siteMins.reduce((x, y) => x + y, 0);
+    let allocs;
+    if (totalOn > 0) allocs = stops.map((s, i) => ({ site: s.name || "(unnamed site)", code: s.code || "", cat: s.cat || null, share: siteMins[i] / totalOn })).filter((a) => a.share > 0);
+    else {
+      const s0 = stops.find((s) => s.name) || {};
+      allocs = [{ site: s0.name || "(no site)", code: s0.code || "", cat: s0.cat || null, share: 1 }];
+    }
+    for (const a of allocs) {
+      const mins = paid * a.share, aPay = pay * a.share, aFuel = fuel * a.share, cost = aPay + aFuel;
+      const key = siteKeyOf2(a.site, a.code);
+      let sb = sites.get(key);
+      if (!sb) {
+        sb = { site: a.site, code: a.code, mins: 0, pay: 0, fuel: 0, cost: 0, visits: 0, engineers: /* @__PURE__ */ new Set(), catMins: {}, weeks: {} };
+        sites.set(key, sb);
+      }
+      sb.mins += mins;
+      sb.pay += aPay;
+      sb.fuel += aFuel;
+      sb.cost += cost;
+      sb.visits++;
+      sb.engineers.add(name);
+      const ck = a.cat || "_none";
+      sb.catMins[ck] = (sb.catMins[ck] || 0) + mins;
+      sb.weeks[wk] = (sb.weeks[wk] || 0) + mins;
+      let cb = cats.get(ck);
+      if (!cb) {
+        cb = { cat: a.cat || null, mins: 0, pay: 0, fuel: 0, cost: 0 };
+        cats.set(ck, cb);
+      }
+      cb.mins += mins;
+      cb.pay += aPay;
+      cb.fuel += aFuel;
+      cb.cost += cost;
+    }
+  }
+  const siteArr = [...sites.values()].map((s) => {
+    let domCat = null, domMin = -1, nCats = 0;
+    for (const k in s.catMins) {
+      if (k !== "_none") nCats++;
+      if (s.catMins[k] > domMin) {
+        domMin = s.catMins[k];
+        domCat = k === "_none" ? null : k;
+      }
+    }
+    return { site: s.site, code: s.code, cat: nCats > 1 ? "_mixed" : domCat, mins: s.mins, pay: s.pay, fuel: s.fuel, cost: s.cost, visits: s.visits, engineers: [...s.engineers].sort(), weeks: s.weeks };
+  }).sort((a, b) => b.cost - a.cost || b.mins - a.mins);
+  const catArr = [...cats.values()].sort((a, b) => b.cost - a.cost || b.mins - a.mins);
+  return { sites: siteArr, cats: catArr, weeks: [...weeks].sort(), totals: { mins: totMins, pay: totPay, fuel: totFuel, cost: totPay + totFuel }, pending };
+}
 async function listAllActive(env, tid) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT username, first_name, last_name, status, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
@@ -57470,6 +57546,31 @@ async function handle48(request, env, ctx, url, sess) {
     const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
     const agg = aggregateDays(rows, cfg, rates);
     return reply({ ok: true, from, to, people: agg.sheet, totals: agg.totals });
+  }
+  if (sub === "/costing" && method === "GET") {
+    if (!canMoney2) return error("Directors only", 403, env, request);
+    let from = (q.get("from") || "").slice(0, 10), to = (q.get("to") || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      const mr = monthRange(londonDay().slice(0, 7));
+      from = mr.first;
+      to = mr.last;
+    }
+    if (from > to) {
+      const t = from;
+      from = to;
+      to = t;
+    }
+    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 864e5);
+    if (span > 92) return error("Range too wide \u2014 pick 92 days or fewer.", 400, env, request);
+    const cfg = await getCfg2(env, tid);
+    let rates = {};
+    try {
+      rates = await ratesMap(env, tid);
+    } catch {
+    }
+    const db = tenantDB(env, tid);
+    const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
+    return reply({ ok: true, from, to, ...buildCosting(rows, cfg, rates) });
   }
   return error("Not found: " + sub, 404, env, request);
 }

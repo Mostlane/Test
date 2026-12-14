@@ -236,6 +236,53 @@ async function buildWeekSheet(env, tid, weekStart, cfg, rates) {
   return { days, ...aggregateDays(rows, cfg, rates) };
 }
 
+function siteKeyOf(name, code) {
+  const c = String(code || "").trim();
+  return c ? "c:" + c.toLowerCase() : "n:" + String(name || "").trim().toLowerCase();
+}
+// Job costing from CONFIRMED labour_days (NOT the live costing.js /summary — this is
+// "where did the signed-off labour go"). Each confirmed day's paid time + pay + fuel is
+// split across its site-stops by on-site-minutes share (a day with no on-site time lands
+// in one bucket). Grouped per site AND per category, with a Monday-of-week split for the
+// weekly view. Travel/lunch ride in `paid`, so they're spread across the sites pro-rata.
+function buildCosting(rows, cfg, rates) {
+  const sites = new Map(), cats = new Map(), weeks = new Set();
+  let totMins = 0, totPay = 0, totFuel = 0, pending = 0;
+  for (const r of rows) {
+    const d = shapeDay(r);
+    if (!(d.status === "ok" || d.status === "matched")) { if (d.status !== "off") pending++; continue; }
+    const rule = d.payRule || cfg.payRules[d.username] || "door";
+    const c = computeDay(d, rule, rates[d.username], cfg);
+    const wk = mondayOf(d.day); weeks.add(wk);
+    const paid = c.paid || 0, pay = c.pay || 0, fuel = c.fuel || 0;
+    totMins += paid; totPay += pay; totFuel += fuel;
+    const name = d.name || d.username;
+    const stops = (Array.isArray(d.stops) ? d.stops : []).filter(s => s.kind !== "supplier");
+    const siteMins = stops.map(s => { const a = toMin(s.arrive), l = toMin(s.leave); return (a != null && l != null) ? Math.max(0, l - a) : 0; });
+    const totalOn = siteMins.reduce((x, y) => x + y, 0);
+    let allocs;
+    if (totalOn > 0) allocs = stops.map((s, i) => ({ site: s.name || "(unnamed site)", code: s.code || "", cat: s.cat || null, share: siteMins[i] / totalOn })).filter(a => a.share > 0);
+    else { const s0 = stops.find(s => s.name) || {}; allocs = [{ site: s0.name || "(no site)", code: s0.code || "", cat: s0.cat || null, share: 1 }]; }
+    for (const a of allocs) {
+      const mins = paid * a.share, aPay = pay * a.share, aFuel = fuel * a.share, cost = aPay + aFuel;
+      const key = siteKeyOf(a.site, a.code);
+      let sb = sites.get(key);
+      if (!sb) { sb = { site: a.site, code: a.code, mins: 0, pay: 0, fuel: 0, cost: 0, visits: 0, engineers: new Set(), catMins: {}, weeks: {} }; sites.set(key, sb); }
+      sb.mins += mins; sb.pay += aPay; sb.fuel += aFuel; sb.cost += cost; sb.visits++; sb.engineers.add(name);
+      const ck = a.cat || "_none"; sb.catMins[ck] = (sb.catMins[ck] || 0) + mins; sb.weeks[wk] = (sb.weeks[wk] || 0) + mins;
+      let cb = cats.get(ck); if (!cb) { cb = { cat: a.cat || null, mins: 0, pay: 0, fuel: 0, cost: 0 }; cats.set(ck, cb); }
+      cb.mins += mins; cb.pay += aPay; cb.fuel += aFuel; cb.cost += cost;
+    }
+  }
+  const siteArr = [...sites.values()].map(s => {
+    let domCat = null, domMin = -1, nCats = 0;
+    for (const k in s.catMins) { if (k !== "_none") nCats++; if (s.catMins[k] > domMin) { domMin = s.catMins[k]; domCat = (k === "_none" ? null : k); } }
+    return { site: s.site, code: s.code, cat: nCats > 1 ? "_mixed" : domCat, mins: s.mins, pay: s.pay, fuel: s.fuel, cost: s.cost, visits: s.visits, engineers: [...s.engineers].sort(), weeks: s.weeks };
+  }).sort((a, b) => b.cost - a.cost || b.mins - a.mins);
+  const catArr = [...cats.values()].sort((a, b) => b.cost - a.cost || b.mins - a.mins);
+  return { sites: siteArr, cats: catArr, weeks: [...weeks].sort(), totals: { mins: totMins, pay: totPay, fuel: totFuel, cost: totPay + totFuel }, pending };
+}
+
 // Every active (non-client) user — the pool for the roster, suggestions, the
 // "add anyone" picker, and the name→username map (segments/jobs use varied forms).
 async function listAllActive(env, tid) {
@@ -616,6 +663,23 @@ export async function handle(request, env, ctx, url, sess) {
     const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
     const agg = aggregateDays(rows, cfg, rates);
     return reply({ ok: true, from, to, people: agg.sheet, totals: agg.totals });
+  }
+
+  // ── job costing (director) — confirmed labour allocated per site + category over a range ──
+  if (sub === "/costing" && method === "GET") {
+    if (!canMoney) return error("Directors only", 403, env, request);
+    let from = (q.get("from") || "").slice(0, 10), to = (q.get("to") || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      const mr = monthRange(londonDay().slice(0, 7)); from = mr.first; to = mr.last;   // default: this month
+    }
+    if (from > to) { const t = from; from = to; to = t; }
+    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400e3);
+    if (span > 92) return error("Range too wide — pick 92 days or fewer.", 400, env, request);
+    const cfg = await getCfg(env, tid);
+    let rates = {}; try { rates = await ratesMap(env, tid); } catch {}
+    const db = tenantDB(env, tid);
+    const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
+    return reply({ ok: true, from, to, ...buildCosting(rows, cfg, rates) });
   }
 
   return error("Not found: " + sub, 404, env, request);
