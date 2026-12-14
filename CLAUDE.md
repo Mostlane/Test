@@ -2731,7 +2731,13 @@ toggle to users-admin.html, add LabourLog to the portal-config slim list + login
   are 0 until the travel/fuel layer lands** (SiteLog verified in/out + van-tracker
   door-to-home) — so fuel shows £0 for now, which is honest; that layer is DEFERRED and
   gated on the pencePerMile fix (0.25→25/45) before anything drives real pay.
-- **Endpoints** (`/labour/*`): GET `/config` (capture) / POST (director); GET `/day?date=`
+- **Endpoints** (`/labour/*`): GET `/config` (capture) / POST (director); GET **`/sites?q=`**
+  (capture — the daily-entry site PICKER's search: ONE call over live/complete **projects**
+  [`code`=P-number, `projectId`], live **incidents** [`sla_jobs`, `code`=site_code, `jobId`,
+  `ref`; dormant `fallbackTemplate` jobs skipped], and the **sites register** [by number/name];
+  LIKE-escaped `ESCAPE '\\'`, scored exact100/startsWith70/word-start45/contains20 + a type
+  bias project+12/incident+6, a bare site already covered by a project/incident of the same
+  `code` dropped, capped 60; empty term → projects then 25 recent incidents); GET `/day?date=`
   (built+overlaid, money-stripped for capture) / POST `/day` (confirm/edit one person);
   POST `/day/match` (copy a lead's day onto a mate, paid on the mate's own rate) +
   `/day/unmatch`; GET **`/month?month=YYYY-MM`** (calendar — 3 month-wide queries, per-day
@@ -2777,9 +2783,20 @@ toggle to users-admin.html, add LabourLog to the portal-config slim list + login
   tiles** [cost or hours, coloured by `CATS`], a **by-site table** Site·Category·Visits·Hours·
   [Fuel·Cost when director] with each site's engineers, a **weekly-split** table, and a
   **site-costs CSV** with per-week Hours columns; `loadCosting`/`renderCosting`/`setCostRange`,
-  `GET /labour/costing`). **All 6 tabs are LIVE.** The **Daily entry** stop row now has a
+  `GET /labour/costing`). **All 6 tabs are LIVE.** The **Daily entry** stop row has a
   small **category `<select>`** per site-stop (`catSelect`, wired in `wireCard`, autosaves
-  `stop.cat`) so the by-category split fills in. Fuel still shows £0 until the deferred
+  `stop.cat`) so the by-category split fills in. **The site on a stop is a PICKER, never free
+  text (14 Dec 2026, Jamie):** a site stop renders a `🔎 Pick project / incident / site`
+  button (`stopNode` → `.sitepick`; a picked stop shows a `📍 name + code` chip + a
+  `📁 Project`/`🛠 Incident <ref>` tag + a `change` affordance) that opens a modal
+  (`injectPickCss`/`buildPicker`/`openSitePicker`/`runPickSearch`/`choosePick`, state `PICK`;
+  debounced 180ms, seq-guarded) hitting **GET /labour/sites?q=**. Choosing writes
+  `s.name/s.code/s.siteType/s.projectId/s.jobId/s.ref` and **defaults `s.cat="project"`** on a
+  project pick, so the time job-costs to the right project (`buildCosting`'s `siteKeyOf` keys
+  on `code` = the P-number) or store. There is **no `input[data-k="name"]` on a site stop** —
+  only SUPPLIER stops keep a free-text name box (merchants, not costing sites). Verify with
+  scratchpad `sitepick.cjs` (headless: picker opens, searches, a project pick writes the
+  P-number + defaults the category, zero site name inputs). Fuel still shows £0 until the deferred
   travel/fuel layer lands (gated on the pencePerMile fix). **Still Full-Access-only**
   (`["__fullOnly"]`) while in build — reachable from the main.html tile AND a
   **Full-Access-only desktop sidebar entry** (portal-config "Time & HR", added 14 Dec

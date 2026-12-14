@@ -57314,6 +57314,60 @@ async function handle48(request, env, ctx, url, sess) {
       return reply({ ok: true, config: next });
     }
   }
+  if (sub === "/sites" && method === "GET") {
+    const term = (q.get("q") || "").trim().slice(0, 80);
+    const db = tenantDB(env, tid);
+    const lc4 = term.toLowerCase();
+    const like = "%" + term.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
+    const scoreOne = (v) => {
+      const x = String(v || "").toLowerCase();
+      if (!x || !lc4) return 0;
+      if (x === lc4) return 100;
+      if (x.startsWith(lc4)) return 70;
+      if ((" " + x).includes(" " + lc4)) return 45;
+      if (x.includes(lc4)) return 20;
+      return 0;
+    };
+    const score = (...vs) => term ? Math.max(0, ...vs.map(scoreOne), 5) : 0;
+    const results = [];
+    try {
+      let rows;
+      if (term) rows = (await db.prepare(`SELECT id,number,name,status FROM projects WHERE tenant_id=? AND status IN ('live','complete') AND (number LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\') LIMIT 50`).bind(tid, like, like).all()).results;
+      else rows = (await db.prepare(`SELECT id,number,name,status FROM projects WHERE tenant_id=? AND status IN ('live','complete') ORDER BY (status='live') DESC, number DESC LIMIT 40`).bind(tid).all()).results;
+      for (const r of rows || []) results.push({ type: "project", projectId: r.id, code: r.number || "", name: r.name || r.number || "", sub: r.status === "complete" ? "Project \xB7 complete" : "Project", _s: score(r.number, r.name) + 12 });
+    } catch {
+    }
+    try {
+      let rows;
+      if (term) rows = (await db.prepare(`SELECT id,helpdesk_ref,site_code,status,data FROM sla_jobs WHERE tenant_id=? AND (helpdesk_ref LIKE ? ESCAPE '\\' OR site_code LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\') ORDER BY created_at DESC LIMIT 80`).bind(tid, like, like, like).all()).results;
+      else rows = (await db.prepare(`SELECT id,helpdesk_ref,site_code,status,data FROM sla_jobs WHERE tenant_id=? ORDER BY created_at DESC LIMIT 25`).bind(tid).all()).results;
+      for (const r of rows || []) {
+        let data = {};
+        try {
+          data = JSON.parse(r.data || "{}") || {};
+        } catch {
+        }
+        if (data.fallbackTemplate) continue;
+        const siteName = data.siteName || r.site_code || "";
+        results.push({ type: "incident", jobId: r.id, ref: r.helpdesk_ref || "", code: String(r.site_code || "").trim(), name: siteName || (r.helpdesk_ref || "Incident"), sub: "Incident" + (r.helpdesk_ref ? " " + r.helpdesk_ref : "") + (r.status ? " \xB7 " + r.status : ""), _s: score(r.helpdesk_ref, r.site_code, siteName) + 6 });
+      }
+    } catch {
+    }
+    if (term) {
+      try {
+        const rows = (await db.prepare(`SELECT site_number,site_name,client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0 AND (site_number LIKE ? ESCAPE '\\' OR site_name LIKE ? ESCAPE '\\') LIMIT 50`).bind(tid, like, like).all()).results;
+        for (const r of rows || []) results.push({ type: "site", code: String(r.site_number || "").trim(), name: r.site_name || r.site_number || "", sub: "Site" + (r.client ? " \xB7 " + r.client : ""), _s: score(r.site_number, r.site_name) });
+      } catch {
+      }
+    }
+    const covered = new Set(results.filter((r) => r.type !== "site" && r.code).map((r) => r.code.toLowerCase()));
+    let out = results.filter((r) => !(r.type === "site" && r.code && covered.has(r.code.toLowerCase())));
+    if (term) out.sort((a, b) => b._s - a._s || String(a.name).localeCompare(String(b.name)));
+    return reply({ ok: true, q: term, results: out.slice(0, 60).map((r) => {
+      const { _s, ...rest } = r;
+      return rest;
+    }) });
+  }
   if (sub === "/day" && method === "GET") {
     const dayStr = q.get("date") || londonDay();
     const cfg = await getCfg2(env, tid);
