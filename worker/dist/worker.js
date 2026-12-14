@@ -57123,6 +57123,96 @@ function nameMapFrom(all) {
   }
   return m;
 }
+var COOP_CLIENTS = /* @__PURE__ */ new Set(["retail", "cobra", "wenzels"]);
+var ELS_CLIENTS = /* @__PURE__ */ new Set(["els", "els_private"]);
+function numKey(code) {
+  const c = String(code || "").trim();
+  return /^\d+$/.test(c) ? String(Number(c)) : "";
+}
+function workCatFor(code, name, flags, byCode, byName) {
+  const c = String(code || "").trim();
+  if (/^p\d/i.test(c)) return "project";
+  if (flags) {
+    if (flags.projectId) return "project";
+    if (flags.emTest || flags.pat || flags.elecTest || flags.pumpMaintenance) return "compliance";
+  }
+  let client = byCode.get(c) || byCode.get(numKey(c)) || byName.get(String(name || "").trim().toLowerCase()) || "";
+  client = String(client).toLowerCase();
+  if (client === "projects") return "project";
+  if (COOP_CLIENTS.has(client)) return "coopM";
+  if (ELS_CLIENTS.has(client)) return "elsM";
+  return "reactive";
+}
+async function loadSiteClients(env, tid) {
+  const db = tenantDB(env, tid);
+  const byCode = /* @__PURE__ */ new Map(), byName = /* @__PURE__ */ new Map();
+  try {
+    const rows = (await db.prepare("SELECT site_number, site_name, client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all()).results || [];
+    for (const r of rows) {
+      const cl = r.client || "";
+      const code = String(r.site_number || "").trim();
+      if (code) {
+        byCode.set(code, cl);
+        const nk = numKey(code);
+        if (nk) byCode.set(nk, cl);
+      }
+      if (r.site_name) byName.set(String(r.site_name).trim().toLowerCase(), cl);
+    }
+  } catch {
+  }
+  return { byCode, byName };
+}
+async function loadJobFlags(env, tid, ids, refs) {
+  const out = /* @__PURE__ */ new Map();
+  const idList2 = [...new Set((ids || []).map((x) => String(x || "").trim()).filter(Boolean))];
+  const refList = [...new Set((refs || []).map((x) => String(x || "").trim()).filter(Boolean))];
+  if (!idList2.length && !refList.length) return out;
+  const db = tenantDB(env, tid);
+  const flagsOf = (data) => {
+    let d = {};
+    try {
+      d = JSON.parse(data || "{}") || {};
+    } catch {
+    }
+    return { projectId: d.projectId || null, emTest: !!d.emTest, pat: !!d.pat, elecTest: !!d.elecTest, pumpMaintenance: !!d.pumpMaintenance };
+  };
+  const run = async (col, vals) => {
+    for (let i = 0; i < vals.length; i += 90) {
+      const chunk = vals.slice(i, i + 90);
+      if (!chunk.length) continue;
+      const ph = chunk.map(() => "?").join(",");
+      try {
+        const rows = (await db.prepare(`SELECT id, helpdesk_ref, data FROM sla_jobs WHERE tenant_id=? AND ${col} IN (${ph})`).bind(tid, ...chunk).all()).results || [];
+        for (const r of rows) {
+          const f = flagsOf(r.data);
+          if (r.id) out.set(String(r.id), f);
+          if (r.helpdesk_ref) out.set(String(r.helpdesk_ref), f);
+        }
+      } catch {
+      }
+    }
+  };
+  await run("id", idList2);
+  await run("helpdesk_ref", refList);
+  return out;
+}
+async function autoCategoriseStops(env, tid, stopLists) {
+  const stops = [];
+  for (const list of stopLists) for (const s of list || []) if (s && s.kind !== "supplier") stops.push(s);
+  if (!stops.some((s) => !s.cat)) return;
+  const { byCode, byName } = await loadSiteClients(env, tid);
+  const ids = [], refs = [];
+  for (const s of stops) {
+    if (s.jobId) ids.push(s.jobId);
+    if (s.ref) refs.push(s.ref);
+  }
+  const flags = await loadJobFlags(env, tid, ids, refs);
+  for (const s of stops) {
+    if (s.cat) continue;
+    const f = s.jobId && flags.get(String(s.jobId)) || s.ref && flags.get(String(s.ref)) || null;
+    s.cat = workCatFor(s.code, s.name, f, byCode, byName);
+  }
+}
 async function segmentsByDay(env, tid, dayStr) {
   const db = tenantDB(env, tid);
   const { startIso, endIso } = dayWindowIso(dayStr);
@@ -57148,7 +57238,7 @@ async function segmentsByDay(env, tid, dayStr) {
     const adjacent = prev && prev.name === site && (!prev.leave || leave && toMin2(leave) - toMin2(prev.leave) <= 30);
     if (adjacent) {
       if (leave) prev.leave = leave;
-    } else g.stops.push({ kind: "site", name: site, code: "", cat: null, arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
+    } else g.stops.push({ kind: "site", name: site, code: "", cat: null, ref: s.job_ref || "", arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
   }
   return by;
 }
@@ -57181,7 +57271,7 @@ async function bookedByDay(env, tid, dayStr, nameMap3) {
       }
       const lc4 = u.toLowerCase();
       if (!by.has(lc4)) by.set(lc4, []);
-      by.get(lc4).push({ code: r.site_code || "", name: siteName, time: londonHM3(when) });
+      by.get(lc4).push({ code: r.site_code || "", name: siteName, time: londonHM3(when), jobId: r.id });
     }
   }
   return by;
@@ -57266,7 +57356,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg) {
     if (inDay.has(lc4) || offLeave[lc4]) continue;
     const u = byUser.get(lc4);
     if (!u) continue;
-    const stops = jobs.map((j) => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
+    const stops = jobs.map((j) => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, jobId: j.jobId || "", arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
     push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
   }
   for (const u of fieldOrPinned) {
@@ -57349,14 +57439,14 @@ async function handle48(request, env, ctx, url, sess) {
         }
         if (data.fallbackTemplate) continue;
         const siteName = data.siteName || r.site_code || "";
-        results.push({ type: "incident", jobId: r.id, ref: r.helpdesk_ref || "", code: String(r.site_code || "").trim(), name: siteName || (r.helpdesk_ref || "Incident"), sub: "Incident" + (r.helpdesk_ref ? " " + r.helpdesk_ref : "") + (r.status ? " \xB7 " + r.status : ""), _s: score(r.helpdesk_ref, r.site_code, siteName) + 6 });
+        results.push({ type: "incident", jobId: r.id, ref: r.helpdesk_ref || "", code: String(r.site_code || "").trim(), name: siteName || (r.helpdesk_ref || "Incident"), client: data.client || data.storeType || "", emTest: !!data.emTest, pat: !!data.pat, elecTest: !!data.elecTest, pumpMaintenance: !!data.pumpMaintenance, projectId: data.projectId || null, sub: "Incident" + (r.helpdesk_ref ? " " + r.helpdesk_ref : "") + (r.status ? " \xB7 " + r.status : ""), _s: score(r.helpdesk_ref, r.site_code, siteName) + 6 });
       }
     } catch {
     }
     if (term) {
       try {
         const rows = (await db.prepare(`SELECT site_number,site_name,client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0 AND (site_number LIKE ? ESCAPE '\\' OR site_name LIKE ? ESCAPE '\\') LIMIT 50`).bind(tid, like, like).all()).results;
-        for (const r of rows || []) results.push({ type: "site", code: String(r.site_number || "").trim(), name: r.site_name || r.site_number || "", sub: "Site" + (r.client ? " \xB7 " + r.client : ""), _s: score(r.site_number, r.site_name) });
+        for (const r of rows || []) results.push({ type: "site", code: String(r.site_number || "").trim(), name: r.site_name || r.site_number || "", client: r.client || "", sub: "Site" + (r.client ? " \xB7 " + r.client : ""), _s: score(r.site_number, r.site_name) });
       } catch {
       }
     }
@@ -57386,6 +57476,7 @@ async function handle48(request, env, ctx, url, sess) {
       days.push(s);
       seen.add(String(s.username).toLowerCase());
     }
+    await autoCategoriseStops(env, tid, days.map((d) => d.stops));
     const suggestions = (built.suggestions || []).filter((x) => !seen.has(String(x.username).toLowerCase()));
     let rates = {};
     try {
@@ -57484,6 +57575,7 @@ async function handle48(request, env, ctx, url, sess) {
       matchTo: dayData.matchTo || null,
       ev: dayData.ev || {}
     };
+    await autoCategoriseStops(env, tid, [payload.stops]);
     await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,

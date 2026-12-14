@@ -306,6 +306,87 @@ function nameMapFrom(all) {
   return m;
 }
 
+/* ── Auto work-category — the Job-costing bucket a stop falls in ──────────────
+   Jamie's rule: "Monthly is the same thing as reactive" — there is NO planned-vs-
+   reactive distinction to guess, so every stop's category is derived straight from
+   the SITE's client + the linked job's own flags. The office never picks it by hand
+   (the dropdown stays only as an override):
+     project   ← a P-number site / `projects` client / job.projectId
+     compliance← an EM / PAT / EICR / pump job (job flags)
+     coopM     ← Southern Co-op shop side: retail · cobra · wenzels
+     elsM      ← Co-op funeralcare: els · els_private
+     reactive  ← everything else (chapplins · fbc · generic site · unknown)         */
+const COOP_CLIENTS = new Set(["retail", "cobra", "wenzels"]);
+const ELS_CLIENTS = new Set(["els", "els_private"]);
+function numKey(code) { const c = String(code || "").trim(); return /^\d+$/.test(c) ? String(Number(c)) : ""; }
+function workCatFor(code, name, flags, byCode, byName) {
+  const c = String(code || "").trim();
+  if (/^p\d/i.test(c)) return "project";
+  if (flags) {
+    if (flags.projectId) return "project";
+    if (flags.emTest || flags.pat || flags.elecTest || flags.pumpMaintenance) return "compliance";
+  }
+  let client = byCode.get(c) || byCode.get(numKey(c)) || byName.get(String(name || "").trim().toLowerCase()) || "";
+  client = String(client).toLowerCase();
+  if (client === "projects") return "project";
+  if (COOP_CLIENTS.has(client)) return "coopM";
+  if (ELS_CLIENTS.has(client)) return "elsM";
+  return "reactive";
+}
+async function loadSiteClients(env, tid) {
+  const db = tenantDB(env, tid);
+  const byCode = new Map(), byName = new Map();
+  try {
+    const rows = (await db.prepare("SELECT site_number, site_name, client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all()).results || [];
+    for (const r of rows) {
+      const cl = r.client || "";
+      const code = String(r.site_number || "").trim();
+      if (code) { byCode.set(code, cl); const nk = numKey(code); if (nk) byCode.set(nk, cl); }
+      if (r.site_name) byName.set(String(r.site_name).trim().toLowerCase(), cl);
+    }
+  } catch {}
+  return { byCode, byName };
+}
+// Job flags (project / cert) keyed by BOTH job id and helpdesk_ref, for the stops'
+// jobId/ref — so a tapped or picked cert job buckets as `compliance`.
+async function loadJobFlags(env, tid, ids, refs) {
+  const out = new Map();
+  const idList = [...new Set((ids || []).map(x => String(x || "").trim()).filter(Boolean))];
+  const refList = [...new Set((refs || []).map(x => String(x || "").trim()).filter(Boolean))];
+  if (!idList.length && !refList.length) return out;
+  const db = tenantDB(env, tid);
+  const flagsOf = data => { let d = {}; try { d = JSON.parse(data || "{}") || {}; } catch {} return { projectId: d.projectId || null, emTest: !!d.emTest, pat: !!d.pat, elecTest: !!d.elecTest, pumpMaintenance: !!d.pumpMaintenance }; };
+  const run = async (col, vals) => {
+    for (let i = 0; i < vals.length; i += 90) {
+      const chunk = vals.slice(i, i + 90); if (!chunk.length) continue;
+      const ph = chunk.map(() => "?").join(",");
+      try {
+        const rows = (await db.prepare(`SELECT id, helpdesk_ref, data FROM sla_jobs WHERE tenant_id=? AND ${col} IN (${ph})`).bind(tid, ...chunk).all()).results || [];
+        for (const r of rows) { const f = flagsOf(r.data); if (r.id) out.set(String(r.id), f); if (r.helpdesk_ref) out.set(String(r.helpdesk_ref), f); }
+      } catch {}
+    }
+  };
+  await run("id", idList);
+  await run("helpdesk_ref", refList);
+  return out;
+}
+// Fill any SITE stop whose category is blank, from its site + linked job. Only
+// touches `null` cats, so an office override is never overwritten.
+async function autoCategoriseStops(env, tid, stopLists) {
+  const stops = [];
+  for (const list of stopLists) for (const s of (list || [])) if (s && s.kind !== "supplier") stops.push(s);
+  if (!stops.some(s => !s.cat)) return;
+  const { byCode, byName } = await loadSiteClients(env, tid);
+  const ids = [], refs = [];
+  for (const s of stops) { if (s.jobId) ids.push(s.jobId); if (s.ref) refs.push(s.ref); }
+  const flags = await loadJobFlags(env, tid, ids, refs);
+  for (const s of stops) {
+    if (s.cat) continue;
+    const f = (s.jobId && flags.get(String(s.jobId))) || (s.ref && flags.get(String(s.ref))) || null;
+    s.cat = workCatFor(s.code, s.name, f, byCode, byName);
+  }
+}
+
 // Who WORKED on `dayStr`, from job-app status taps (job_time_segments — keyed by
 // the portal username). Returns a Map(lcUsername → {username, stops[], first, last}).
 // On-site segments become stops; a finish left open on a PAST day is BLANK (never
@@ -333,7 +414,7 @@ async function segmentsByDay(env, tid, dayStr) {
     const prev = g.stops[g.stops.length - 1];
     const adjacent = prev && prev.name === site && (!prev.leave || (leave && toMin(leave) - toMin(prev.leave) <= 30));
     if (adjacent) { if (leave) prev.leave = leave; }
-    else g.stops.push({ kind: "site", name: site, code: "", cat: null, arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
+    else g.stops.push({ kind: "site", name: site, code: "", cat: null, ref: s.job_ref || "", arrive: sh, leave, legMi: 0, legMin: 0, siteLog: false });
   }
   return by;
 }
@@ -359,7 +440,7 @@ async function bookedByDay(env, tid, dayStr, nameMap) {
       try { const es = data.engSchedule && data.engSchedule[normId(e)]; if (es && es.scheduledAt) when = es.scheduledAt; } catch {}
       const lc = u.toLowerCase();
       if (!by.has(lc)) by.set(lc, []);
-      by.get(lc).push({ code: r.site_code || "", name: siteName, time: londonHM(when) });
+      by.get(lc).push({ code: r.site_code || "", name: siteName, time: londonHM(when), jobId: r.id });
     }
   }
   return by;
@@ -430,7 +511,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg) {
   // 3) Booked today (no taps yet) — a site + scheduled time to confirm.
   for (const [lc, jobs] of booked) {
     if (inDay.has(lc) || offLeave[lc]) continue; const u = byUser.get(lc); if (!u) continue;
-    const stops = jobs.map(j => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
+    const stops = jobs.map(j => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, jobId: j.jobId || "", arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true }));
     push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
   }
   // 4) Pinned crew with no signal — always on the log, blank to fill.
@@ -515,14 +596,14 @@ export async function handle(request, env, ctx, url, sess) {
         let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
         if (data.fallbackTemplate) continue;   // dormant standby pool — never a costing target
         const siteName = data.siteName || r.site_code || "";
-        results.push({ type: "incident", jobId: r.id, ref: r.helpdesk_ref || "", code: String(r.site_code || "").trim(), name: siteName || (r.helpdesk_ref || "Incident"), sub: "Incident" + (r.helpdesk_ref ? (" " + r.helpdesk_ref) : "") + (r.status ? (" · " + r.status) : ""), _s: score(r.helpdesk_ref, r.site_code, siteName) + 6 });
+        results.push({ type: "incident", jobId: r.id, ref: r.helpdesk_ref || "", code: String(r.site_code || "").trim(), name: siteName || (r.helpdesk_ref || "Incident"), client: data.client || data.storeType || "", emTest: !!data.emTest, pat: !!data.pat, elecTest: !!data.elecTest, pumpMaintenance: !!data.pumpMaintenance, projectId: data.projectId || null, sub: "Incident" + (r.helpdesk_ref ? (" " + r.helpdesk_ref) : "") + (r.status ? (" · " + r.status) : ""), _s: score(r.helpdesk_ref, r.site_code, siteName) + 6 });
       }
     } catch {}
     // Sites register — a plain store/place pickable by name or number too.
     if (term) {
       try {
         const rows = (await db.prepare(`SELECT site_number,site_name,client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0 AND (site_number LIKE ? ESCAPE '\\' OR site_name LIKE ? ESCAPE '\\') LIMIT 50`).bind(tid, like, like).all()).results;
-        for (const r of (rows || [])) results.push({ type: "site", code: String(r.site_number || "").trim(), name: r.site_name || r.site_number || "", sub: "Site" + (r.client ? (" · " + r.client) : ""), _s: score(r.site_number, r.site_name) });
+        for (const r of (rows || [])) results.push({ type: "site", code: String(r.site_number || "").trim(), name: r.site_name || r.site_number || "", client: r.client || "", sub: "Site" + (r.client ? (" · " + r.client) : ""), _s: score(r.site_number, r.site_name) });
       } catch {}
     }
     // Drop a bare site already represented by a project/incident of the same code.
@@ -542,6 +623,7 @@ export async function handle(request, env, ctx, url, sess) {
     const days = [], seen = new Set();
     for (const b of built.days) { const lc = String(b.username).toLowerCase(); const s = storedBy.get(lc); days.push(s || b); seen.add(lc); storedBy.delete(lc); }
     for (const s of storedBy.values()) { days.push(s); seen.add(String(s.username).toLowerCase()); } // confirmed days with no auto-build row
+    await autoCategoriseStops(env, tid, days.map(d => d.stops)); // fill blank site categories for display
     const suggestions = (built.suggestions || []).filter(x => !seen.has(String(x.username).toLowerCase()));
     let rates = {}; try { rates = await ratesMap(env, tid); } catch {}
     for (const d of days) {
@@ -613,6 +695,7 @@ export async function handle(request, env, ctx, url, sess) {
     const payload = { stops: dayData.stops || [], leftHome: dayData.leftHome || "", gotHome: dayData.gotHome || "",
       homeLeg: dayData.homeLeg || {}, fuel: dayData.fuel || "company", sources: dayData.sources || {},
       matchTo: dayData.matchTo || null, ev: dayData.ev || {} };
+    await autoCategoriseStops(env, tid, [payload.stops]); // never save a stop with no costing bucket
     await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
