@@ -2785,14 +2785,31 @@ toggle to users-admin.html, add LabourLog to the portal-config slim list + login
   **site-costs CSV** with per-week Hours columns; `loadCosting`/`renderCosting`/`setCostRange`,
   `GET /labour/costing`). **All 6 tabs are LIVE.** The **Daily entry** stop row has a
   small **category `<select>`** per site-stop (`catSelect`, wired in `wireCard`, autosaves
-  `stop.cat`) so the by-category split fills in. **The site on a stop is a PICKER, never free
+  `stop.cat`) so the by-category split fills in. **The category is now AUTO-FILLED, never typed
+  (14 Dec 2026, Jamie: "shouldn't this be filled out automatically depending on the job/site?" +
+  "Monthly is the same thing as reactive").** There is NO planned-vs-reactive guess to make —
+  every bucket is derived from the SITE's client + the linked job's flags by `workCatFor(code,
+  name,flags,byCode,byName)` (labour.js): **project** = a P-number site (`/^p\d/i`) / `projects`
+  client / `job.projectId`; **compliance** = an EM/PAT/EICR/pump job (`emTest|pat|elecTest|
+  pumpMaintenance`); **coopM** = Southern Co-op shop side `retail|cobra|wenzels`; **elsM** =
+  funeralcare `els|els_private`; **reactive** = everything else (chapplins/fbc/generic `site`/
+  unknown). `autoCategoriseStops(env,tid,stopLists)` (loads `sites.client` via `loadSiteClients`
+  + the jobs' flags via `loadJobFlags`, keyed by BOTH job id and helpdesk_ref) fills ONLY stops
+  whose `cat` is null — so an office override from the dropdown is never stomped — and runs on
+  **GET /day** (display) AND **POST /day** (so a stop is never SAVED with a null bucket; a day
+  confirmed before the picker was ever opened still job-costs right). The front-end mirrors it:
+  `catForPick(r)` sets `s.cat` on a pick when blank, and the server fills anything the client
+  couldn't resolve. The dropdown stays only as a manual override. `/labour/sites` results carry
+  the site `client` + cert flags so a tapped/picked cert job buckets as `compliance`. Verify with
+  scratchpad `catfill.cjs` (headless: project→project, retail/wenzels→coopM, els→elsM,
+  chapplins→reactive, EM job→compliance). **The site on a stop is a PICKER, never free
   text (14 Dec 2026, Jamie):** a site stop renders a `🔎 Pick project / incident / site`
   button (`stopNode` → `.sitepick`; a picked stop shows a `📍 name + code` chip + a
   `📁 Project`/`🛠 Incident <ref>` tag + a `change` affordance) that opens a modal
   (`injectPickCss`/`buildPicker`/`openSitePicker`/`runPickSearch`/`choosePick`, state `PICK`;
   debounced 180ms, seq-guarded) hitting **GET /labour/sites?q=**. Choosing writes
-  `s.name/s.code/s.siteType/s.projectId/s.jobId/s.ref` and **defaults `s.cat="project"`** on a
-  project pick, so the time job-costs to the right project (`buildCosting`'s `siteKeyOf` keys
+  `s.name/s.code/s.siteType/s.projectId/s.jobId/s.ref` and sets `s.cat` via `catForPick` (above)
+  when blank, so the time job-costs to the right project (`buildCosting`'s `siteKeyOf` keys
   on `code` = the P-number) or store. There is **no `input[data-k="name"]` on a site stop** —
   only SUPPLIER stops keep a free-text name box (merchants, not costing sites). Verify with
   scratchpad `sitepick.cjs` (headless: picker opens, searches, a project pick writes the
