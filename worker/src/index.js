@@ -421,6 +421,10 @@ let AUDIT_MIGRATED = false;
 async function ensureAuditCols(env) {
   if (AUDIT_MIGRATED) return;
   try { await env.DB.prepare("ALTER TABLE audit_log ADD COLUMN ref TEXT").run(); } catch { /* already there */ }
+  // Index the (tenant, user, time) lookup — the office clock's "last activity"
+  // finish-time suggestion (office.js lastActivityISO) and the activity-log
+  // viewer both filter audit_log by username + at, which otherwise table-scans.
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_audit_user_at ON audit_log(tenant_id, username, at)").run(); } catch { /* already there */ }
   AUDIT_MIGRATED = true;
 }
 

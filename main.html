@@ -847,6 +847,7 @@ const MAP = window.ML_PERM_MAP || {
       function hms(sec) { sec = Math.max(0, Math.floor(sec)); return `${pad(Math.floor(sec/3600))}:${pad(Math.floor(sec%3600/60))}:${pad(sec%60)}`; }
       function hm(sec) { sec = Math.max(0, Math.floor(sec)); const h = Math.floor(sec/3600), m = Math.floor(sec%3600/60); return h ? `${h}h ${m}m` : `${m}m`; }
       function niceDate(d) { try { return new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday:"short", day:"numeric", month:"short" }); } catch { return d; } }
+      const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 
       let tick = null, state = null;
       function stopTick() { if (tick) { clearInterval(tick); tick = null; } }
@@ -867,36 +868,54 @@ const MAP = window.ML_PERM_MAP || {
         const banked = state.todayClosedSeconds || 0;
         const actions = btn => `<div class="oc-actions">${btn}<a class="oc-link" href="office-my-hours.html">📋 My hours</a></div>`;
 
-        if (open && open.stale) {
-          bar.innerHTML =
-            `<div class="oc-card warn"><div class="oc-left"><span class="oc-dot on"></span>`
-            + `<div><div class="oc-time">Still clocked in</div>`
-            + `<div class="oc-sub">You didn't clock out on ${niceDate(open.date)}. Clock out to close it.</div></div></div>`
-            + actions(`<button class="oc-btn stop" id="ocStop">Clock out</button>`) + `</div>`;
-          document.getElementById("ocStop").onclick = doStop;
-          return;
+        // A forgotten clock-out awaiting confirmation — shown ABOVE the normal
+        // controls, finish pre-filled from their last portal activity so it's a
+        // one-tap confirm (or adjust). They can still start today underneath.
+        let pendingHtml = "";
+        const p = state.pendingAutoStop;
+        if (p) {
+          const line = p.source === "activity"
+            ? `We set your finish to <b>${esc(p.suggestHM)}</b> — your last activity in the portal that day. Confirm it, or set the right time.`
+            : `We couldn't tell when you finished — please set your finish time.`;
+          pendingHtml =
+            `<div class="oc-card warn" style="margin-bottom:8px;"><div class="oc-left"><span class="oc-dot on"></span>`
+            + `<div style="flex:1;min-width:0;"><div class="oc-time">Confirm your ${esc(niceDate(p.date))} finish</div>`
+            + `<div class="oc-sub">You didn't clock out (clocked in ${esc(p.clockInHM || "")}). ${line}</div>`
+            + `<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">`
+            + `<input type="time" step="60" id="ocFinish" value="${esc(p.suggestHM || "")}" style="padding:6px 8px;border:1px solid #cdd7e2;border-radius:8px;font-size:15px;">`
+            + `<button class="oc-btn stop" id="ocConfirm">Confirm finish</button></div>`
+            + `</div></div></div>`;
         }
 
-        if (open) {
+        let wire = null;
+        if (open && open.stale) {
+          bar.innerHTML = pendingHtml
+            + `<div class="oc-card warn"><div class="oc-left"><span class="oc-dot on"></span>`
+            + `<div><div class="oc-time">Still clocked in</div>`
+            + `<div class="oc-sub">You didn't clock out on ${esc(niceDate(open.date))}. Clock out to close it.</div></div></div>`
+            + actions(`<button class="oc-btn stop" id="ocStop">Clock out</button>`) + `</div>`;
+          wire = () => { document.getElementById("ocStop").onclick = doStop; };
+        } else if (open) {
           const started = Date.parse(open.clockIn);
-          bar.innerHTML =
-            `<div class="oc-card"><div class="oc-left"><span class="oc-dot on"></span>`
+          bar.innerHTML = pendingHtml
+            + `<div class="oc-card"><div class="oc-left"><span class="oc-dot on"></span>`
             + `<div><div class="oc-time" id="ocTime">00:00:00</div>`
             + `<div class="oc-sub">Clocked in at ${new Date(started).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})} · today's total</div></div></div>`
             + actions(`<button class="oc-btn stop" id="ocStop">Stop day</button>`) + `</div>`;
           const timeEl = document.getElementById("ocTime");
           const paint = () => { timeEl.textContent = hms(banked + (Date.now() - started) / 1000); };
           paint(); tick = setInterval(paint, 1000);
-          document.getElementById("ocStop").onclick = doStop;
-          return;
+          wire = () => { document.getElementById("ocStop").onclick = doStop; };
+        } else {
+          bar.innerHTML = pendingHtml
+            + `<div class="oc-card"><div class="oc-left"><span class="oc-dot"></span>`
+            + `<div><div class="oc-time">${banked ? hm(banked) : "Not started"}</div>`
+            + `<div class="oc-sub">${banked ? "Logged so far today — start again to add more" : "Start your day when you're ready"}</div></div></div>`
+            + actions(`<button class="oc-btn start" id="ocStart">Start day</button>`) + `</div>`;
+          wire = () => { document.getElementById("ocStart").onclick = doStart; };
         }
-
-        bar.innerHTML =
-          `<div class="oc-card"><div class="oc-left"><span class="oc-dot"></span>`
-          + `<div><div class="oc-time">${banked ? hm(banked) : "Not started"}</div>`
-          + `<div class="oc-sub">${banked ? "Logged so far today — start again to add more" : "Start your day when you're ready"}</div></div></div>`
-          + actions(`<button class="oc-btn start" id="ocStart">Start day</button>`) + `</div>`;
-        document.getElementById("ocStart").onclick = doStart;
+        if (wire) wire();
+        if (p) { const cb = document.getElementById("ocConfirm"); if (cb) cb.onclick = doConfirmFinish; }
       }
 
       async function doStart(e) {
@@ -913,6 +932,20 @@ const MAP = window.ML_PERM_MAP || {
           const r = await (await authFetch("/office/clock-out", { method:"POST", body: JSON.stringify({ deviceId }) })).json();
           if (!r.ok) { alert(r.error || "Couldn't stop the timer."); btn.disabled = false; return; }
         } catch (_) { alert("Network error — couldn't stop the timer."); btn.disabled = false; return; }
+        await refresh();
+      }
+      // Confirm (or adjust) the suggested finish for a forgotten clock-out.
+      async function doConfirmFinish(e) {
+        const btn = e.target;
+        const inp = document.getElementById("ocFinish");
+        const p = state && state.pendingAutoStop;
+        const time = inp ? inp.value : "";
+        if (!p || !time) { if (inp) inp.focus(); return; }
+        btn.disabled = true;
+        try {
+          const r = await (await authFetch("/office/confirm-finish", { method:"POST", body: JSON.stringify({ id: p.id, time }) })).json();
+          if (!r.ok) { alert(r.error || "Couldn't save that finish time."); btn.disabled = false; return; }
+        } catch (_) { alert("Network error — couldn't save your finish time."); btn.disabled = false; return; }
         await refresh();
       }
 

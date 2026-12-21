@@ -1104,6 +1104,30 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
   push to SiteLog), `sitelog.js` (HMAC launch + admin proxy), `office.js`
   (clock segments; edits keep originals struck-through; /office/my,
   /office/timesheet), `email.js` lib (Resend templates).
+  **Forgot-to-clock-out → finish SUGGESTED from last activity (21 Dec 2026, Jamie):**
+  `autoCloseOverdue` (the lazy 19:00 auto-stop) no longer parks an un-stopped office
+  timer bluntly at 19:00. It now sets the finish to the person's **last genuine
+  activity in the portal that day** (`lastActivityISO` = `MAX(at)` over `audit_log`
+  — page views [method 'VIEW'] + state-changing actions, both stamped
+  `new Date().toISOString()`; a background poll from a left-open tab is NOT logged, so
+  it never inflates it), capped at the 19:00/23:59 cutoff, and leaves the segment
+  **AWAITING CONFIRMATION** (`edited_out` stays NULL, `edited_by='auto-stop'`). Falls
+  back to the cutoff (flagged "please set your finish") when there's no activity after
+  clock-in. `pendingAutoStop` returns `suggestHM`/`clockInHM`/`source` (activity|cutoff);
+  **main.html's office-clock bar** now renders a confirm card (pre-filled `<input
+  type=time step=60>` + "Confirm finish" → the existing POST /office/confirm-finish,
+  which writes `edited_out`) ABOVE the normal Start/Stop controls — this is Jamie's
+  "suggest, they confirm" choice (NOT automatic; the confirm step is the pay safeguard).
+  Everything downstream (My Hours, the admin timesheet, the Monday email) reads the
+  effective time, so the corrected finish flows through automatically. **Real-data
+  caveat:** last-portal-activity is a good proxy for staff who work in the portal
+  (Tanya/Joanna) but can read HOURS early for someone who works mostly off-portal in the
+  afternoon (Chloe — confirmed finish ~16:30, last portal action often 11:49–15:30), so
+  their suggestion usually needs adjusting; a possible future upgrade is to suggest the
+  LATER of last-activity and the person's usual recent finish. Index
+  `idx_audit_user_at` on `audit_log(tenant_id,username,at)` added (ensureAuditCols +
+  created live) so the lookup + the activity-log viewer don't table-scan. HTML change is
+  network-first (no `?v=`/SW bump).
   **Approved leave shows on the office clock (Aug 2026):** a holiday used to
   read as a BLANK day on "My Hours" (office-my-hours.html) — as if the person
   never clocked in — and the week came up short. `weekDetail()` now overlays
