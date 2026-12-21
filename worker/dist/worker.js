@@ -37172,6 +37172,17 @@ function cutoffISOFor(row) {
   const cut = londonToISO(row.date, CUTOFF_HM);
   return Date.parse(row.clock_in) >= Date.parse(cut) ? londonToISO(row.date, "23:59") : cut;
 }
+async function lastActivityISO(env, tenantId, username, afterISO, untilISO) {
+  const db = tenantDB(env, tenantId);
+  try {
+    const r = await db.prepare(
+      "SELECT MAX(at) AS last FROM audit_log WHERE tenant_id=? AND username=? AND at > ? AND at <= ?"
+    ).bind(tenantId, username, afterISO, untilISO).first();
+    return r && r.last ? r.last : null;
+  } catch {
+    return null;
+  }
+}
 async function autoCloseOverdue(env, tenantId, username) {
   const db = tenantDB(env, tenantId);
   const stmt = username ? db.prepare("SELECT * FROM office_shifts WHERE tenant_id=? AND username=? AND clock_out IS NULL AND edited_out IS NULL AND (voided IS NULL OR voided=0)").bind(tenantId, username) : db.prepare("SELECT * FROM office_shifts WHERE tenant_id=? AND clock_out IS NULL AND edited_out IS NULL AND (voided IS NULL OR voided=0)").bind(tenantId);
@@ -37180,17 +37191,14 @@ async function autoCloseOverdue(env, tenantId, username) {
   for (const r of results || []) {
     const cut = cutoffISOFor(r);
     if (now2 <= Date.parse(cut)) continue;
+    const startISO = effIn(r);
+    const act = await lastActivityISO(env, tenantId, r.username, startISO, cut);
+    const fromActivity = !!(act && Date.parse(act) >= Date.parse(startISO) + 6e4);
+    const finish = fromActivity ? act : cut;
+    const note = fromActivity ? "Auto-stopped \u2014 you didn't clock out. Finish suggested from your last activity in the portal (" + londonHM(finish) + "). Please confirm or adjust it." : "Auto-stopped at " + londonHM(cut) + " (didn't clock out) \u2014 please set your real finish time.";
     await db.prepare(
       "UPDATE office_shifts SET clock_out=?, edited_by=?, edited_at=?, edit_note=?, updated_at=? WHERE id=? AND tenant_id=?"
-    ).bind(
-      cut,
-      AUTO_BY,
-      iso,
-      "Auto-stopped at " + londonHM(cut) + " (didn't clock out) \u2014 finish time awaiting the user's confirmation",
-      iso,
-      r.id,
-      tenantId
-    ).run();
+    ).bind(finish, AUTO_BY, iso, note, iso, r.id, tenantId).run();
   }
 }
 async function pendingAutoStop(env, tenantId, username) {
@@ -37198,7 +37206,19 @@ async function pendingAutoStop(env, tenantId, username) {
   const r = await db.prepare(
     "SELECT * FROM office_shifts WHERE tenant_id=? AND username=? AND edited_by=? AND edited_out IS NULL AND (voided IS NULL OR voided=0) ORDER BY date DESC LIMIT 1"
   ).bind(tenantId, username, AUTO_BY).first();
-  return r ? { id: r.id, date: r.date, clockIn: r.clock_in, stoppedAt: r.clock_out, stoppedAtHM: londonHM(r.clock_out) } : null;
+  if (!r) return null;
+  const cut = cutoffISOFor(r);
+  const fromActivity = Date.parse(r.clock_out) < Date.parse(cut) - 6e4;
+  return {
+    id: r.id,
+    date: r.date,
+    clockIn: effIn(r),
+    clockInHM: londonHM(effIn(r)),
+    stoppedAt: r.clock_out,
+    stoppedAtHM: londonHM(r.clock_out),
+    suggestHM: londonHM(r.clock_out),
+    source: fromActivity ? "activity" : "cutoff"
+  };
 }
 async function openSegmentRow(env, tenantId, username) {
   const db = tenantDB(env, tenantId);
@@ -59434,6 +59454,10 @@ async function ensureAuditCols(env) {
   if (AUDIT_MIGRATED) return;
   try {
     await env.DB.prepare("ALTER TABLE audit_log ADD COLUMN ref TEXT").run();
+  } catch {
+  }
+  try {
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_audit_user_at ON audit_log(tenant_id, username, at)").run();
   } catch {
   }
   AUDIT_MIGRATED = true;

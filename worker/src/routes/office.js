@@ -99,7 +99,30 @@ function cutoffISOFor(row) {
   const cut = londonToISO(row.date, CUTOFF_HM);
   return Date.parse(row.clock_in) >= Date.parse(cut) ? londonToISO(row.date, "23:59") : cut;
 }
+// The user's LAST genuine activity in the portal within (afterISO, untilISO].
+// audit_log holds both page views (POST /audit/pageview, method 'VIEW') and
+// every state-changing action, each stamped at = new Date().toISOString(), so
+// MAX(at) is a reliable "when were they last active" for that window. Chatty
+// housekeeping (device check, /prefs, token refresh…) is already excluded by the
+// audit middleware, so a background poll from a tab left open does NOT count —
+// only real page opens and actions do. Returns an ISO string or null.
+async function lastActivityISO(env, tenantId, username, afterISO, untilISO) {
+  const db = tenantDB(env, tenantId);
+  try {
+    const r = await db.prepare(
+      "SELECT MAX(at) AS last FROM audit_log WHERE tenant_id=? AND username=? AND at > ? AND at <= ?"
+    ).bind(tenantId, username, afterISO, untilISO).first();
+    return r && r.last ? r.last : null;
+  } catch { return null; }
+}
+
 // Close every overdue open segment (one user's, or the whole tenant's).
+// The finish is SUGGESTED from the person's last activity in the portal that day
+// (close to when they actually left) rather than the blunt cutoff — but the
+// segment is left AWAITING CONFIRMATION (edited_out stays NULL) so they confirm
+// or adjust it next time they open the clock. The suggestion is never later than
+// the cutoff, and falls back to the cutoff itself when we can't find any activity
+// after they clocked in (then it's flagged as "please set your finish").
 async function autoCloseOverdue(env, tenantId, username) {
   const db = tenantDB(env, tenantId);
   const stmt = username
@@ -110,20 +133,40 @@ async function autoCloseOverdue(env, tenantId, username) {
   for (const r of results || []) {
     const cut = cutoffISOFor(r);
     if (now <= Date.parse(cut)) continue;
+    const startISO = effIn(r);
+    // Prefer the last genuine activity (a page view or action) after clock-in,
+    // capped at the cutoff. Must be at least a minute after clock-in or it isn't
+    // a usable finish — then fall back to the cutoff.
+    const act = await lastActivityISO(env, tenantId, r.username, startISO, cut);
+    const fromActivity = !!(act && Date.parse(act) >= Date.parse(startISO) + 60000);
+    const finish = fromActivity ? act : cut;
+    const note = fromActivity
+      ? "Auto-stopped — you didn't clock out. Finish suggested from your last activity in the portal (" + londonHM(finish) + "). Please confirm or adjust it."
+      : "Auto-stopped at " + londonHM(cut) + " (didn't clock out) — please set your real finish time.";
     await db.prepare(
       "UPDATE office_shifts SET clock_out=?, edited_by=?, edited_at=?, edit_note=?, updated_at=? WHERE id=? AND tenant_id=?"
-    ).bind(cut, AUTO_BY, iso,
-      "Auto-stopped at " + londonHM(cut) + " (didn't clock out) — finish time awaiting the user's confirmation",
-      iso, r.id, tenantId).run();
+    ).bind(finish, AUTO_BY, iso, note, iso, r.id, tenantId).run();
   }
 }
-// The most recent auto-stopped segment the user hasn't confirmed yet.
+// The most recent auto-stopped segment the user hasn't confirmed yet — with the
+// suggested finish (from their last activity, or the cutoff as a fallback) so the
+// clock can pre-fill it for a one-tap confirm.
 async function pendingAutoStop(env, tenantId, username) {
   const db = tenantDB(env, tenantId);
   const r = await db.prepare(
     "SELECT * FROM office_shifts WHERE tenant_id=? AND username=? AND edited_by=? AND edited_out IS NULL AND (voided IS NULL OR voided=0) ORDER BY date DESC LIMIT 1"
   ).bind(tenantId, username, AUTO_BY).first();
-  return r ? { id: r.id, date: r.date, clockIn: r.clock_in, stoppedAt: r.clock_out, stoppedAtHM: londonHM(r.clock_out) } : null;
+  if (!r) return null;
+  const cut = cutoffISOFor(r);
+  // The suggestion came from activity when the recorded stop is before the cutoff.
+  const fromActivity = Date.parse(r.clock_out) < Date.parse(cut) - 60000;
+  return {
+    id: r.id, date: r.date,
+    clockIn: effIn(r), clockInHM: londonHM(effIn(r)),
+    stoppedAt: r.clock_out, stoppedAtHM: londonHM(r.clock_out),
+    suggestHM: londonHM(r.clock_out),
+    source: fromActivity ? "activity" : "cutoff",
+  };
 }
 // Most recent segment with no effective clock-out and not voided.
 async function openSegmentRow(env, tenantId, username) {
