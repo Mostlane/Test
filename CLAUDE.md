@@ -2727,7 +2727,7 @@ cross-checked against what the portal already holds. The confirmed day
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (208 cases, real SQLite +
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -3101,6 +3101,23 @@ spent").**
   lunch for labourers (none taken off).
 - Still true: nobody but Full Access has the Labour Log tick; no rate history (old days price at today's
   rate); the old Job Costing page still uses its own unconfirmed labour.
+
+**BOOKED OFF BUT SIGNED IN — recorded work beats a leave booking (27 Dec 2026, sixth fix).** A person with an
+approved holiday for a day used to be built as `off` even when they had a SiteLog scan or job-app time that
+day, so the scan was hidden and the office was never asked about it (found on a live project day).
+`buildDaysFromSources` now pushes `off` only when NOTHING was recorded (`hasWork(k)`); otherwise the person is a
+normal worked card carrying `leave` (card-only, never stored — POST /day re-attaches it to its reply). `warnFor`
+adds **`leave`** ("Booked off that day … but time was recorded — check they worked, and cancel the leave if they
+did") for a FULL-day booking only; a half day off with the other half worked is not flagged. Like every
+warning it keeps the day out of "Confirm N ready days"; a person's Confirm accepts it. The weekly sheet already
+pays a confirmed day as worked, not as leave (`workedOn`). Test cases "booked off, but signed in" (216 in all).
+- **Nothing reaches a job until a day is CONFIRMED.** A SiteLog sign-in with no sign-out is `held` and is never
+  stored or costed until someone types the finish — an engineer who never signs out has no labour on the job
+  however many mornings they scanned in. That is the rule as asked for, and the first thing to check when
+  "X's labour isn't on the job".
+- Known gap, not built: Daily Labour reads SiteLog **`visits`** only. A scan that was OFFERED and never
+  confirmed (`scan_log` kind `scan`, outcome `confirm_check_in`) makes no visit, so it shows on the SiteLog
+  timesheet ("scanned but not confirmed") but not in Daily Labour.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a
