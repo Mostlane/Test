@@ -910,3 +910,19 @@ CREATE TABLE IF NOT EXISTS fbc_messages (
   from_addr TEXT, subject TEXT, body TEXT, message_id TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_fbc_msg_job ON fbc_messages(tenant_id, job_id);
+
+-- ── Daily Labour (routes/labour.js — self-migrating; here for reference) ────
+-- One row per person per day. status: open (draft) | ok | matched | none | off.
+CREATE TABLE IF NOT EXISTS labour_days (
+  id TEXT PRIMARY KEY,            -- "<YYYY-MM-DD>:<lowercased username>"
+  tenant_id INTEGER, day TEXT, username TEXT,
+  status TEXT, pay_rule TEXT, data TEXT,
+  confirmed_by TEXT, confirmed_at TEXT, updated_at TEXT, updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_labour_days_day ON labour_days (tenant_id, day);
+-- One row per week (id = the Monday). status: approved | run. data = the frozen sheet.
+CREATE TABLE IF NOT EXISTS labour_week (
+  id TEXT PRIMARY KEY, tenant_id INTEGER, week_start TEXT,
+  status TEXT, data TEXT,
+  approved_by TEXT, approved_at TEXT, run_by TEXT, run_at TEXT, updated_at TEXT
+);

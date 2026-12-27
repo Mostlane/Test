@@ -615,7 +615,7 @@ async function hasEngTimesheet(env, tid, username) {
   try { const p = await permissionsFor(env, tid, username); return p.EngTimesheet === "Yes"; } catch { return false; }
 }
 const DOW_NAME = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-async function getCfg(env, tid) {
+export async function getCfg(env, tid) {
   let cfg = { defaults: { ...DEFAULTS }, byUser: {} };
   try {
     const row = await env.DB.prepare("SELECT value FROM app_config WHERE key=?").bind(CFG_KEY(tid)).first();
@@ -635,7 +635,7 @@ function displayName(u) { return u ? ((`${u.first_name || ""} ${u.last_name || "
 function isSelfEmployed(u) { return /self/i.test(String((u && u.employment_type) || "")); }
 
 // Effective settings for one user: shared defaults + their overrides + profile rates.
-function effectiveCfg(cfg, u) {
+export function effectiveCfg(cfg, u) {
   const mine = (cfg.byUser && cfg.byUser[u.username]) || {};
   let profile = {}; try { profile = u.profile ? JSON.parse(u.profile) : {}; } catch {}
   const num = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : null; };

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=59"></script>
+  <script src="/portal-config.js?v=60"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -481,7 +481,7 @@
       "HolidayAdmin","EngineersHoursMenu","HoursDashboard","PurchaseOrders","Sites","AddSite",
       "Assets","AssetAdmin","MyDocuments","Weekly","Forms","Compliance","Projects","ProjectsAdmin",
       "TimesheetAdmin","LabourPlanning","SLA","SLAAdmin","HSPlan","SiteLog","SiteLogAdmin","OfficeTimesheet",
-      "EngTimesheet","ThemeColour","ThemeBackground","YardGate","YardGateAnywhere","EicrCheck","Chapplins","WhereEveryone","StaffRecords","CPD"];
+      "EngTimesheet","ThemeColour","ThemeBackground","YardGate","YardGateAnywhere","EicrCheck","Chapplins","WhereEveryone","StaffRecords","CPD","LabourLog"];
     // Profile fields (ids prefixed p_) <-> Profile object keys
     const PROFILE_FIELDS = ["phone","jobTitle","startDate","address","homePostcode","emergencyName","emergencyPhone",
       "hourlyRate","overtimeRate","dayRate","travelRate","fuelCard","pencePerMile","fuelMethod","poUrl"];
@@ -496,7 +496,7 @@
       AssetAdmin:"P&E admin — all transfer documents", MyDocuments:"My documents",
       Weekly:"Weekly", Forms:"Forms", Compliance:"Compliance", Projects:"Projects",
       ProjectsAdmin:"Projects admin", TimesheetAdmin:"Timesheet admin",
-      LabourPlanning:"Labour planning", SLA:"SLA — My Jobs (engineer)", SLAAdmin:"SLA Admin — dashboard, scheduler, edit jobs", HSPlan:"H&S planner", SiteLog:"SiteLog — scanner tile (links their phone)",
+      LabourPlanning:"Labour planning", LabourLog:"Daily Labour — confirm each engineer's day (no pay shown until a director approves the week)", SLA:"SLA — My Jobs (engineer)", SLAAdmin:"SLA Admin — dashboard, scheduler, edit jobs", HSPlan:"H&S planner", SiteLog:"SiteLog — scanner tile (links their phone)",
       SiteLogAdmin:"Site Log admin — who's on site, timesheets, sites, scan log",
       OfficeClock:"Office clock in/out", OfficeTimesheet:"Office timesheet (view all)",
       EngTimesheet:"Engineer timesheet (times, jobs, invoices)",
@@ -516,7 +516,7 @@
       { title:"Administration",       perms:["Users","DeviceAdmin","StaffRecords"] },
       { title:"Sites & assets",       perms:["Sites","AddSite","Assets","AssetAdmin","SiteLog","SiteLogAdmin"] },
       { title:"Jobs & SLA",           perms:["SLA","SLAAdmin","WhereEveryone","Forms"] },
-      { title:"Time & hours",         perms:["CheckInOut","EngTimesheet","EngineersHoursMenu","HoursDashboard","TimesheetAdmin","OfficeTimesheet","Weekly"] },
+      { title:"Time & hours",         perms:["CheckInOut","EngTimesheet","EngineersHoursMenu","HoursDashboard","TimesheetAdmin","OfficeTimesheet","LabourLog","Weekly"] },
       { title:"Holidays",             perms:["Holiday","HolidayAdmin"] },
       { title:"Vehicles & purchasing",perms:["Vehicles","PurchaseOrders"] },
       { title:"Projects & labour",    perms:["Projects","ProjectsAdmin","LabourPlanning"] },

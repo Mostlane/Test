@@ -1164,7 +1164,7 @@ export function resolveSite(reg, name) {
 }
 // Resolve a SiteLog site_code (numeric store code, or a name) to a register
 // entry: by code first, then by name/alias (so a code OR a name both land).
-function resolveSiteCode(reg, code) {
+export function resolveSiteCode(reg, code) {
   const c = String(code || "").trim();
   if (!c) return null;
   const d = digitsOf(c);

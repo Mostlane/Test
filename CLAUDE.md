@@ -2720,133 +2720,140 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour (routes/labour.js + labour-log.html — Dec 2026, all 6 tabs LIVE, still Full-Access-only in build)
-Each morning the office CONFIRMS the PREVIOUS day's labour per engineer, cross-checked
-against what the portal already holds — never self-reported. The confirmed day
-(`labour_days`) is the source of truth for job costing + the weekly payroll sheet the
-DIRECTORS approve, then hand (locked) to the office to run. **Still behind the
-`["__fullOnly"]` gate** (main.html tile + **a Full-Access-only desktop sidebar NAV entry
-in portal-config "Time & HR"** + the page's own client gate) while it's built;
-at launch flip to `["LabourLog"]` (both the tile AND the NAV entry), add the LabourLog
-toggle to users-admin.html, add LabourLog to the portal-config slim list + login PERM_KEYS
-+ labour-log.html to `_headers` (needs a `?v=` bump).
-- **Roles (server-gated in `handle`):** `canCapture` = FullAccess|**LabourLog** (log +
-  confirm days, calendar, people — NO money); `isDirector`/`canMoney` = **FullAccess only**
-  (costs, weekly review/approve, payroll). Money is DIRECTORS-only here — deliberately
-  stricter than portal `canSeeMoney` (which also lets office staff see money);
-  `stripMoney()` drops `computed.fuel`/`computed.pay`/`rate` for non-directors on every
-  day it serves.
-- **Rates are READ-ONLY from the engineer-timesheet config** (`ratesMap` from costing.js =
-  engts:cfg rate + profile) — this module is NEVER a second rate store. Its OWN config
-  `labour:cfg:<tid>` holds only fuel £/mile (company 0.50 / allowance 0.45 — correct £/mile,
-  NOT the broken engts pencePerMile=0.25), lunch rule, the per-leg cap, HQ postcode, the
-  job-costing categories, pins, and per-user pay rules.
-- **"Confirm by exception" roster** (`buildDaysFromSources`, cheap — reuses
-  `job_time_segments` + scheduled `sla_jobs` + `approvedLeaveInRange`): tiers = **off**
-  (field/pinned on approved leave), **worked today** (status-tap segments → prefilled
-  stops, `est`), **booked today** (scheduled jobs → a site+time to confirm), **pinned**
-  crew (always, blank). Everyone else who worked/was booked earlier THIS WEEK is a greyed
-  **suggestion** (one-tap add); `allUsers` feeds an "add anyone" search. A stored
-  (confirmed) day always wins over the auto build (merged in `/day` GET). An on-site
-  segment left open on a PAST day is BLANK (never invented — the office enters the finish).
-- **Pay rules** per person (`computeDay`): **door** (door-to-door), **capped** (on-site +
-  internal travel + `min(cap, each end leg)`), **onsite** (on site only); lunch deducted on
-  days ≥ `lunchAfterMins`. Fuel = miles × the day's fuel rate (company|allowance). **Miles
-  are 0 until the travel/fuel layer lands** (SiteLog verified in/out + van-tracker
-  door-to-home) — so fuel shows £0 for now, which is honest; that layer is DEFERRED and
-  gated on the pencePerMile fix (0.25→25/45) before anything drives real pay.
-- **Endpoints** (`/labour/*`): GET `/config` (capture) / POST (director); GET **`/sites?q=`**
-  (capture — the daily-entry site PICKER's search: ONE call over live/complete **projects**
-  [`code`=P-number, `projectId`], live **incidents** [`sla_jobs`, `code`=site_code, `jobId`,
-  `ref`; dormant `fallbackTemplate` jobs skipped], and the **sites register** [by number/name];
-  LIKE-escaped `ESCAPE '\\'`, scored exact100/startsWith70/word-start45/contains20 + a type
-  bias project+12/incident+6, a bare site already covered by a project/incident of the same
-  `code` dropped, capped 60; empty term → projects then 25 recent incidents); GET `/day?date=`
-  (built+overlaid, money-stripped for capture) / POST `/day` (confirm/edit one person);
-  POST `/day/match` (copy a lead's day onto a mate, paid on the mate's own rate) +
-  `/day/unmatch`; GET **`/month?month=YYYY-MM`** (calendar — 3 month-wide queries, per-day
-  `{expected,confirmed,off,held,outstanding}`: expected = worked∪booked∪any stored row,
-  confirmed = stored ok/matched, outstanding = expected−confirmed−off); GET **`/week?week=`**
-  (director — builds the week sheet LIVE from confirmed `labour_days` via `buildWeekSheet`:
-  one row per person Mon→Sun, ok/matched days paid [worked++/paidMins/pay/fuel/miles via
-  computeDay], off→leave, anything else→pending; returns `{status, live, frozen (the sheet as
-  approved), approvedBy/At, runBy/At}`), POST **`/week/approve`** (director — freezes the
-  passed `sheet` into `labour_week.data` + status `approved`; TODO Phase 5: notify the office),
-  GET `/payroll` (NOT money-gated — the office sees the approved/run sheet; `open`→no sheet),
-  POST `/payroll/run` (marks an approved week `run`), GET **`/report?from=&to=`** (director —
-  per-person totals over any range ≤92 days, for export; defaults to this week), GET
-  **`/costing?from=&to=`** (director — job costing from confirmed days, ≤92 days, defaults to
-  THIS MONTH). The weekly sheet + the range report share **`aggregateDays(rows,cfg,rates)`**
-  (one row per person: ok/matched paid via computeDay, off→leave, else pending; each row keeps
-  a `perDay` breakdown). Job costing uses **`buildCosting(rows,cfg,rates)`** — each confirmed
-  day's paid time + pay + fuel is split across its **site-stops by on-site-minutes share**
-  (a day with no on-site time lands in one bucket; travel/lunch ride in `paid` so they spread
-  pro-rata), grouped per **site** (`siteKeyOf` = code else normalised name — carries visits +
-  engineers + a dominant/`_mixed` category + a Monday-of-week split) AND per **category**
-  (`job.stops[].cat` = project|coopM|elsM|compliance|reactive|null). NB this is the
-  confirmed-labour-days view, DISTINCT from costing.js `/costing/summary` (which pulls live
-  job_time_segments + SiteLog + PO + materials) — don't conflate them. Tables `labour_days` +
-  `labour_week` (self-migrating, `ensureTables` via onceMigration).
-- **Page labour-log.html** (6 tabs): **📋 Daily entry** (LIVE — collapse-on-complete with a
-  ✓, needs-attention-first ordering, "Confirm N ready days", off line, suggestion chips,
-  add-anyone), **📅 Calendar** (LIVE — month grid, each day tinted green=all confirmed /
-  amber=to-do / red=held, tap a day → opens it on the Daily-entry tab; `openDay`/`gotoTab`),
-  **👷 People** (LIVE — per-person pay rule + pin + fuel rates), **💷 Weekly payroll** (LIVE —
-  ‹ week › nav, status banner open/approved/run, a per-person table Name·Days·Hours·[Fuel·Pay
-  when director], a Total row, a "⚠ N days still to confirm" warning from the live sheet's
-  `pending`, a drift note when the live pay differs from the frozen sheet, and director-only
-  actions **✓ Approve** [open] / **↻ Re-approve** + **💷 Mark payroll run** [approved];
-  `loadWeek`/`renderWeek`/`approveWeek`/`runPayroll`, `mondayOfDate`; shows the frozen sheet
-  once a week is approved, else the live build), **📈 Reports** (LIVE — a date-range report:
-  quick chips This/Last week · This/Last month + from/to pickers, a per-person table
-  Name·Days·Hours·[Miles·Fuel·Pay when director] + Total, and two client-side CSV exports —
-  **Summary** (per-person totals) and **Detailed** (per-person-per-day: date·status·pay rule·
-  hours·miles·fuel·pay; unconfirmed days blank/unpaid); `loadReport`/`renderReport`/`setRange`,
-  `GET /labour/report`, Blob download via `dl()`), and **📊 Job costing** (LIVE — range chips
-  This/Last month · This/Last week [defaults This month] + from/to pickers; **by-category
-  tiles** [cost or hours, coloured by `CATS`], a **by-site table** Site·Category·Visits·Hours·
-  [Fuel·Cost when director] with each site's engineers, a **weekly-split** table, and a
-  **site-costs CSV** with per-week Hours columns; `loadCosting`/`renderCosting`/`setCostRange`,
-  `GET /labour/costing`). **All 6 tabs are LIVE.** The **Daily entry** stop row has a
-  small **category `<select>`** per site-stop (`catSelect`, wired in `wireCard`, autosaves
-  `stop.cat`) so the by-category split fills in. **The category is now AUTO-FILLED, never typed
-  (14 Dec 2026, Jamie: "shouldn't this be filled out automatically depending on the job/site?" +
-  "Monthly is the same thing as reactive").** There is NO planned-vs-reactive guess to make —
-  every bucket is derived from the SITE's client + the linked job's flags by `workCatFor(code,
-  name,flags,byCode,byName)` (labour.js): **project** = a P-number site (`/^p\d/i`) / `projects`
-  client / `job.projectId`; **compliance** = an EM/PAT/EICR/pump job (`emTest|pat|elecTest|
-  pumpMaintenance`); **coopM** = Southern Co-op shop side `retail|cobra|wenzels`; **elsM** =
-  funeralcare `els|els_private`; **reactive** = everything else (chapplins/fbc/generic `site`/
-  unknown). `autoCategoriseStops(env,tid,stopLists)` (loads `sites.client` via `loadSiteClients`
-  + the jobs' flags via `loadJobFlags`, keyed by BOTH job id and helpdesk_ref) fills ONLY stops
-  whose `cat` is null — so an office override from the dropdown is never stomped — and runs on
-  **GET /day** (display) AND **POST /day** (so a stop is never SAVED with a null bucket; a day
-  confirmed before the picker was ever opened still job-costs right). The front-end mirrors it:
-  `catForPick(r)` sets `s.cat` on a pick when blank, and the server fills anything the client
-  couldn't resolve. The dropdown stays only as a manual override. `/labour/sites` results carry
-  the site `client` + cert flags so a tapped/picked cert job buckets as `compliance`. Verify with
-  scratchpad `catfill.cjs` (headless: project→project, retail/wenzels→coopM, els→elsM,
-  chapplins→reactive, EM job→compliance). **The site on a stop is a PICKER, never free
-  text (14 Dec 2026, Jamie):** a site stop renders a `🔎 Pick project / incident / site`
-  button (`stopNode` → `.sitepick`; a picked stop shows a `📍 name + code` chip + a
-  `📁 Project`/`🛠 Incident <ref>` tag + a `change` affordance) that opens a modal
-  (`injectPickCss`/`buildPicker`/`openSitePicker`/`runPickSearch`/`choosePick`, state `PICK`;
-  debounced 180ms, seq-guarded) hitting **GET /labour/sites?q=**. Choosing writes
-  `s.name/s.code/s.siteType/s.projectId/s.jobId/s.ref` and sets `s.cat` via `catForPick` (above)
-  when blank, so the time job-costs to the right project (`buildCosting`'s `siteKeyOf` keys
-  on `code` = the P-number) or store. There is **no `input[data-k="name"]` on a site stop** —
-  only SUPPLIER stops keep a free-text name box (merchants, not costing sites). Verify with
-  scratchpad `sitepick.cjs` (headless: picker opens, searches, a project pick writes the
-  P-number + defaults the category, zero site name inputs). Fuel still shows £0 until the deferred
-  travel/fuel layer lands (gated on the pencePerMile fix). **Still Full-Access-only**
-  (`["__fullOnly"]`) while in build — reachable from the main.html tile AND a
-  **Full-Access-only desktop sidebar entry** (portal-config "Time & HR", added 14 Dec
-  with portal-config `?v=59` / SW `mostlane-v166` so Jamie can open it on desktop). At
-  launch flip BOTH gates to `["LabourLog"]`, add the toggle to users-admin.html, add
-  LabourLog to the slim list + login PERM_KEYS + labour-log.html to `_headers` (needs a
-  `?v=` bump). Verify a page change by serving the repo
-  (`python3 -m http.server`) + a headless Playwright render (scratchpad `caltest.cjs` /
-  `wktest.cjs` / `rpttest.cjs` / `costtest.cjs` mock the API).
+## Daily Labour (routes/labour.js + labour-log.html — Dec 2026; REVIEW FIXES 27 Dec 2026)
+Each morning the office CONFIRMS the PREVIOUS WORKING day's labour per engineer,
+cross-checked against what the portal already holds. The confirmed day
+(`labour_days`) is the source of truth for THIS module's job costing + the weekly
+payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
+**27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
+Everything below is the post-fix design — read it before touching the module.
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (81 cases, real SQLite +
+a second DB standing in for SiteLog; made-up names only — the repo is public).
+- **Access:** tile + sidebar + page gate are now `["LabourLog"]` (Full Access sees
+  all). The **LabourLog** tick-box is in Users Admin → "Time & hours"; it is in
+  login.html PERM_KEYS + the portal-config slim list (`?v=60`, SW `mostlane-v167`).
+  **Nobody but Full Access has it until Jamie ticks it** — that is the launch
+  switch. The header still says IN BUILD (fuel/miles are not live — see below).
+- **Roles (server-gated in `handle`):** `canCapture` = FullAccess|LabourLog (days,
+  calendar, pins, leave hours, mark payroll run — NO money on anything not yet
+  approved); `isDirector` = FullAccess only (pay, costing, reports, pay rules,
+  settings, approve). `stripMoney`/`stripSheetMoney` drop pay/fuel/rates for capture.
+  Hidden for capture in the page: Job costing + Reports tabs, pay-rule/vehicle
+  selects, settings.
+- **PAY — ONE SET OF RULES.** Rates AND rules are READ from the engineer-timesheet
+  settings via `timesheets.js` **`getCfg` + `effectiveCfg`** (now exported):
+  per-person **overtime** (`overtimeMult` × rate over the DAILY `overtimeThresholdH`),
+  **lunch** on/off, **commute** (first ≤30 min each way unpaid — the contract's
+  clause 5.4). `computeDay(day, rule, eff, cfg)`: the **door** rule calls
+  `timesheets.dayCalc` VERBATIM (span − commute − lunch) so the two systems cannot
+  disagree; `capped`/`onsite` remain as alternatives. Never add a rate or rule
+  store here. `labour:cfg:<tid>` holds only: `payRules` (which hours count),
+  `pins`, `fuelDefault` (per-person usual vehicle; default own-vehicle when the
+  timesheet "Fuel (mileage)" switch is on), fuel £/mile, `capMins`, `alerts`,
+  `emailDow`/`emailTime`. POST /config is whitelisted + type-checked.
+  - **Travel is DERIVED from the times** (home → first stop, gaps between stops,
+    last stop → home) — so `capped` pays real travel now. **Miles are still 0**
+    (van tracker / SiteLog miles not wired) so **fuel is £0** — still DEFERRED.
+  - **NB "Capped 30m each way" as coded pays AT MOST 30 min of each end leg — the
+    REVERSE of clause 5.4** (first 30 min unpaid). The contract rule is the door
+    rule + the person's timesheet commute switch. Flagged to Jamie 27 Dec; left
+    as written pending his call (rename, re-define or remove).
+  - Night work: a finish before its start rolls past midnight (stops AND home
+    times). Identical left/got-home times = a mis-press (no hours, can't confirm).
+    Overlapping stops count ONCE (interval union; `overlapMins` warns).
+    A day-rate person is paid the day rate per confirmed day.
+- **Statuses.** Stored: `open` (DRAFT — never paid), `ok` (confirmed), `matched`,
+  `none` ("didn't work" — resolves a booked/pinned person, unpaid), `off` (a
+  leave-only row holding `leaveHours`). Built-only: `est`, `held`.
+  **POST /day `mode`:** `save` (autosave → stays a draft; a confirmed day stays
+  confirmed ONLY while still complete, else `demoted` back to `open` — edits are
+  never lost), `confirm` (400 + `missing[]` unless `missingFor` is empty), `none`,
+  `reopen`. The reply carries the recomputed `day` (the page patches the card —
+  no client-side copy of the maths). Input is sanitised (`cleanDay`/`cleanStop`),
+  the username must be a real user, only a director can change a day's pay rule.
+- **`missingFor`** (what Confirm needs): ≥1 site, every stop picked, in+out (or an
+  hours figure) on every stop — except a DAY-RATE person on ONE site — and
+  left/got-home times unless the rule is `onsite` or the person is day-rate.
+  **`warnFor`** (one line per kind): `self` (engineer's own timesheet figures),
+  `short` (<5 min taps), `thin` (<1h on site all day), `long`, `overlap`, `auto`
+  (system auto-closed finish), `nosign`, `booked` (no time recorded), `norate`.
+  **`ready`** = unconfirmed + nothing missing + no warning except `norate` — ONLY
+  ready days are in "Confirm N ready days". A human Confirm accepts warnings.
+- **Prefill (`buildDaysFromSources`) — every stop labelled with its `src`:**
+  `taps` (job-app status taps, real clock times), `inferred` (completion-only
+  gap, source='shift'), `timesheet` (the engineer's per-job hours — a DURATION
+  `mins`/`claimMins`, NEVER the synthetic 09:00 clock times the timesheet
+  materialiser writes), `sitelog`, `booked`. An `auto_closed` tap has its finish
+  BLANKED (`autoOut` kept as a hint). **SiteLog is read LIVE from `env.SITELOG_DB`**
+  (`sitelogDay`; a scan keyed by store number OR site NAME is resolved through
+  costing.js `loadRegister` + `resolveSiteCode`, now exported); a visit with no
+  sign-out or `auto_checkout=1` has NO finish (`noSignOut`) and the day is
+  **`held`** until the office types it. `mergeSitelog` folds a scan into a
+  same-site tap stop (scan times win, job link kept). Left/got-home come from the
+  engineer's timesheet day (`homeSrc:"timesheet"` = self-reported, unless it
+  matches the Start/End-my-day presses within 5 min → `dayclock`) else the
+  `shifts` presses — never an estimate. `noLunch` follows the engineer's claim.
+  Cancelled / fallback-template / skipped-series bookings are ignored.
+- **Linker (`makeLinker`)** runs on every built AND saved stop: job id (or a
+  UNIQUE helpdesk ref — an ambiguous ref links nothing) → `code` (site_code),
+  `projectId`, `siteType`; a bare name → the sites-register number; then the
+  costing category (`workCatFor`, unchanged rules). So one site = one costing row
+  however the stop arrived. `buildCosting` keys on the code; two PROJECTS sharing
+  one number are split by project id (**live data has two: P0926 — one needs
+  renumbering, Jamie's call**).
+- **Lock + audit.** Once `labour_week` is `approved`/`run`, /day, /day/remove,
+  /day/match and /leave return 409 for anyone but a director; a director's edit
+  sets `drift` (GET /week compares a per-person fingerprint of hours+pay+leave)
+  → Re-approve. **POST /week/approve rebuilds the sheet SERVER-side** (a posted
+  sheet is ignored). /payroll/run 409s unless approved. Every write returns an
+  `X-Audit-Note` ("Confirmed X — Thu 17 Dec"), so the Activity Log is readable
+  (FRIENDLY entries added). `labour_days.updated_by` (self-migrating) = last
+  editor; `confirmed_by/at` are set only by a sign-off.
+- **Weekly sheet (`buildSheet`, shared by /week + /report):** one row per person,
+  **Employed first then Self-employed**, with Days · Hours · Overtime · Leave ·
+  [Fuel · Pay]. **Leave** = approved holiday + bank holidays (employed only)
+  overlaid for the range; paid hours come from POST **/leave** (stored as
+  `leaveHours` on the day row) else the engineer timesheet's `leaveHours`;
+  Unpaid + self-employed default 0; a paid-leave day with no hours counts in
+  `leaveMissing` (warned, never guessed). `totals.noRate` flags people with no
+  rate. GET /week also returns `office` = `office.js officeWeekSummary` (extracted
+  from GET /office/timesheet, which now calls it) — office-clock hours, read-only.
+  Capture sees the live sheet WITHOUT money while open, and the frozen sheet WITH
+  pay once approved (they run payroll from it).
+- **Alerts** (`cfg.alerts`): `approved` (default ON — pushes LabourLog holders
+  when a director approves), `exceptions` + `weekly` (**both OFF until a director
+  ticks them** in People): `sweepLabourAlerts` (every cron tick, self-gates on
+  London time within 3h of the set time, deduped per day in
+  `labour:alerted:<tid>`) emails FullAccess users via `sendSubconMail` — the
+  morning "who's still to confirm for the previous working day" list, and a
+  weekly summary. Hours + names only, never pay. (`env.__labourMail` /
+  `__labourPush` are test hooks.)
+- **Endpoints** (`/labour/*`): GET/POST /config · POST /pins (capture) · GET
+  /people (the whole workforce + their timesheet rules) · GET /sites?q= (picker;
+  now also matches an incident by its site NAME) · GET/POST /day · POST
+  /day/remove (alias /day/unmatch) · POST /day/match (lead must be CONFIRMED; the
+  mate gets fuel `none` and follows later edits to the lead) · POST /leave · GET
+  /month (none/off resolve a day; held from SiteLog; future bookings aren't
+  "to do") · GET /week · POST /week/approve · GET /payroll · POST /payroll/run ·
+  GET /report · GET /costing.
+- **Page labour-log.html:** opens on the previous WORKING day; `#day=` / `#week=`
+  deep links. Cards: needs-attention first; per-card flags ("Before this can be
+  confirmed it needs…", "Check before confirming"), source chips on every time,
+  ✕ remove stop, ＋ site / ＋ supplier stop, Passenger vehicle option, "No lunch
+  taken", **✓ Confirm day · 🚫 Didn't work · ↩ Reopen · ↺ start again**. There is
+  NO Save button — everything autosaves as a draft (Jamie's timesheet rule):
+  **one debounce timer + one promise chain PER PERSON** (`SAVE`), `flushAll()`
+  before any reload/navigation/bulk action, keepalive flush on pagehide, 8s retry
+  on network/5xx; a failed save shows the reason in red — never "Saved".
+  `api()` never throws. Time inputs are `step="60"` (taps are to the minute).
+  CSVs carry a BOM (Excel "£"). People tab = whole workforce via /people.
+- **Still open (not done 27 Dec, by design):** (1) the main Job Costing page +
+  project financials still read raw job_time_segments/SiteLog, NOT confirmed days
+  — switching them changes every job's labour figure, Jamie's decision;
+  (2) miles/fuel (van tracker); (3) Daily Labour and Engineer Timesheets are
+  still two separate sign-offs of the same hours; (4) the legacy test row
+  (Chris Freeman 14 Dec, confirmed with no finish) is still stored — it shows
+  "⚠ incomplete"; reopen or reset it from its card.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a
