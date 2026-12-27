@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=59"></script>
+  <script src="/portal-config.js?v=60"></script>
   <script src="auth.js"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -118,6 +118,14 @@
       [/^GET \/compliance\/stores/,       "📊 Client viewed a compliance chart"],
       [/^GET \/compliance\/file-url/,     "📄 Client opened a compliance certificate"],
       [/^GET \/compliance\/files/,        "🗂 Client viewed store documents"],
+      [/^POST \/labour\/day\/match/,       "👥 Daily Labour — matched a mate to a day"],
+      [/^POST \/labour\/day\/(remove|unmatch)/, "↺ Daily Labour — cleared a stored day"],
+      [/^POST \/labour\/day/,              "🧮 Daily Labour — saved a day"],
+      [/^POST \/labour\/leave/,            "🌴 Daily Labour — set paid leave hours"],
+      [/^POST \/labour\/week\/approve/,    "✅ Daily Labour — approved the payroll sheet"],
+      [/^POST \/labour\/payroll\/run/,     "💷 Daily Labour — marked payroll as run"],
+      [/^POST \/labour\/pins/,             "📌 Daily Labour — pinned / unpinned someone"],
+      [/^POST \/labour\/config/,           "⚙️ Daily Labour — changed settings"],
       [/^POST \/ts\/my/,                  "⏱️ Saved their weekly timesheet"],
       [/^POST \/ts\/me/,                  "⏱️ Updated their timesheet details"],
       [/^POST \/ts\/invoice\/next/,       "🔢 Set their next invoice number"],

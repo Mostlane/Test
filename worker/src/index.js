@@ -295,6 +295,10 @@ const worker = {
     // about field engineers with no job for the next working day, then auto-assign
     // each still-empty engineer their configured fallback at 19:00 (Fri covers Mon).
     ctx.waitUntil(sla.sweepFallbacks(env, 1).catch(e => console.error("scheduled fallback sweep:", e)));
+    // Daily Labour alerts — the morning "who's still to confirm" email and the
+    // weekly director summary. Self-gates on London time, deduped per day, and
+    // does nothing until a director switches them on (Daily Labour → People).
+    ctx.waitUntil(labour.sweepLabourAlerts(env, 1).catch(e => console.error("scheduled labour alerts:", e)));
     // One-time backfill: migrate the base64 RA signatures still in the jobs table
     // out to R2 (a small batch per tick, then it sets a done flag and stops). New
     // RA signatures are already offloaded on save; this clears the existing ones.

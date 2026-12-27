@@ -236,6 +236,67 @@ async function weekDetail(env, tenantId, username, week) {
   return { monday, sunday, days, byDay, weekTotal, holidayTotal, paidTotal: weekTotal + holidayTotal };
 }
 
+// The weekly office master sheet (clocked + approved leave per office-clock
+// holder). Shared by GET /office/timesheet and the Daily Labour weekly sheet.
+export async function officeWeekSummary(env, tenantId, monday) {
+  const db = tenantDB(env, tenantId);
+  const days = weekDays(monday);
+  const sunday = days[6];
+
+  const { results } = await db.prepare(
+    "SELECT * FROM office_shifts WHERE tenant_id=? AND date >= ? AND date <= ? ORDER BY username, clock_in"
+  ).bind(db.tenantId, monday, sunday).all();
+  const { results: permUsers } = await db.prepare(
+    "SELECT username FROM user_permissions WHERE tenant_id=? AND permission='OfficeClock' AND value=1"
+  ).bind(db.tenantId).all();
+  const { results: userRows } = await db.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(db.tenantId).all();
+  const nameOf = {};
+  for (const u of userRows || []) nameOf[u.username] = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.username;
+
+  const map = {};
+  const excluded = u => TIMESHEET_EXCLUDE.has(String(u || "").trim().toLowerCase())
+    || TIMESHEET_EXCLUDE.has(String(nameOf[u] || "").trim().toLowerCase());
+  const ensure = u => (map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false }));
+  for (const u of permUsers || []) { if (!excluded(u.username)) ensure(u.username); }
+  for (const r of results || []) {
+    if (excluded(r.username)) continue;
+    const e = ensure(r.username);
+    if (isOpenRow(r)) { e.open = true; e.openDays[r.date] = true; continue; }   // running — flagged per day, not counted
+    const sec = segSeconds(r);
+    e.days[r.date] = (e.days[r.date] || 0) + sec;
+    e.total += sec;
+  }
+  // Overlay approved leave, exactly as "My Hours" does — a holiday must not
+  // read as a blank day here either. `total` stays CLOCKED-only so existing
+  // consumers keep their meaning; `holidayTotal`/`paidTotal` carry the leave.
+  const leaveAll = await approvedLeaveInRange(env, tenantId, monday, sunday);
+  // Only office-clock staff belong on this sheet — a field engineer's holiday
+  // must not appear here just because it overlaps the week.
+  const officeUsers = new Set((permUsers || []).map(u => u.username));
+  for (const [uname, byDate] of Object.entries(leaveAll || {})) {
+    if (excluded(uname)) continue;
+    if (!officeUsers.has(uname) && !map[uname]) continue;
+    // Someone signed off all week has no clock rows at all — make sure they
+    // still get a line rather than vanishing from the sheet.
+    const e = ensure(uname);
+    for (const d of days) {
+      const h = byDate[d];
+      if (!h) continue;
+      const secs = leaveSeconds(h);
+      e.holidays = e.holidays || {};
+      e.holidays[d] = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
+      e.holidayTotal = (e.holidayTotal || 0) + secs;
+    }
+  }
+  for (const e of Object.values(map)) {
+    e.holidays = e.holidays || {};
+    e.holidayTotal = e.holidayTotal || 0;
+    e.paidTotal = e.total + e.holidayTotal;
+  }
+  const users = Object.values(map).sort((a, b) => a.name.localeCompare(b.name));
+  return { monday, sunday, days, users };
+}
+
 export async function handle(request, env, ctx, url, sess) {
   const path = url.pathname;
   if (!sess) return error("Not authenticated", 401, env, request);
@@ -375,61 +436,8 @@ export async function handle(request, env, ctx, url, sess) {
     if (!(await isTimesheetAdmin(env, tenantId, me))) return error("Forbidden", 403, env, request);
     await autoCloseOverdue(env, tenantId, null);   // whole tenant — the admin view applies any due 19:00 stops
     const monday = mondayOf(isDateStr(url.searchParams.get("week") || "") ? url.searchParams.get("week") : londonDate());
-    const days = weekDays(monday);
-    const sunday = days[6];
-
-    const { results } = await db.prepare(
-      "SELECT * FROM office_shifts WHERE tenant_id=? AND date >= ? AND date <= ? ORDER BY username, clock_in"
-    ).bind(db.tenantId, monday, sunday).all();
-    const { results: permUsers } = await db.prepare(
-      "SELECT username FROM user_permissions WHERE tenant_id=? AND permission='OfficeClock' AND value=1"
-    ).bind(db.tenantId).all();
-    const { results: userRows } = await db.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(db.tenantId).all();
-    const nameOf = {};
-    for (const u of userRows || []) nameOf[u.username] = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.username;
-
-    const map = {};
-    const excluded = u => TIMESHEET_EXCLUDE.has(String(u || "").trim().toLowerCase())
-      || TIMESHEET_EXCLUDE.has(String(nameOf[u] || "").trim().toLowerCase());
-    const ensure = u => (map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false }));
-    for (const u of permUsers || []) { if (!excluded(u.username)) ensure(u.username); }
-    for (const r of results || []) {
-      if (excluded(r.username)) continue;
-      const e = ensure(r.username);
-      if (isOpenRow(r)) { e.open = true; e.openDays[r.date] = true; continue; }   // running — flagged per day, not counted
-      const sec = segSeconds(r);
-      e.days[r.date] = (e.days[r.date] || 0) + sec;
-      e.total += sec;
-    }
-    // Overlay approved leave, exactly as "My Hours" does — a holiday must not
-    // read as a blank day here either. `total` stays CLOCKED-only so existing
-    // consumers keep their meaning; `holidayTotal`/`paidTotal` carry the leave.
-    const leaveAll = await approvedLeaveInRange(env, tenantId, monday, sunday);
-    // Only office-clock staff belong on this sheet — a field engineer's holiday
-    // must not appear here just because it overlaps the week.
-    const officeUsers = new Set((permUsers || []).map(u => u.username));
-    for (const [uname, byDate] of Object.entries(leaveAll || {})) {
-      if (excluded(uname)) continue;
-      if (!officeUsers.has(uname) && !map[uname]) continue;
-      // Someone signed off all week has no clock rows at all — make sure they
-      // still get a line rather than vanishing from the sheet.
-      const e = ensure(uname);
-      for (const d of days) {
-        const h = byDate[d];
-        if (!h) continue;
-        const secs = leaveSeconds(h);
-        e.holidays = e.holidays || {};
-        e.holidays[d] = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
-        e.holidayTotal = (e.holidayTotal || 0) + secs;
-      }
-    }
-    for (const e of Object.values(map)) {
-      e.holidays = e.holidays || {};
-      e.holidayTotal = e.holidayTotal || 0;
-      e.paidTotal = e.total + e.holidayTotal;
-    }
-    const users = Object.values(map).sort((a, b) => a.name.localeCompare(b.name));
-    return json({ ok: true, monday, sunday, days, users }, {}, env, request);
+    const sheet = await officeWeekSummary(env, tenantId, monday);
+    return json({ ok: true, ...sheet }, {}, env, request);
   }
 
   return error("Unknown office route", 404, env, request);
