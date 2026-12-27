@@ -214,6 +214,9 @@
     if(PENDING) notes+='<div class="note">'+PENDING+' day'+(PENDING>1?"s":"")+' of labour in this period '+(PENDING>1?"are":"is")+' not confirmed yet, so '+(PENDING>1?"they aren't":"it isn't")+' in these figures. Confirm '+(PENDING>1?"them":"it")+' in <a href="/labour-log.html">Daily Labour</a>.</div>';
     if(T.unpriced) notes+='<div class="note">'+T.unpriced+' purchase order'+(T.unpriced>1?"s have":" has")+' no price yet — materials will rise once '+(T.unpriced>1?"they are":"it is")+' priced.</div>';
     if(!POLINKED) notes+='<div class="note">The PO system could not be read, so materials are missing from these figures.</div>';
+    var nr=list.filter(function(r){ return r.noRate>0; }).length, so=list.reduce(function(t,r){ return t+(r.siteOnly||0); },0);
+    if(nr) notes+='<div class="note">'+nr+' '+(nr>1?"of these have":"of these has")+' people with no pay rate, so their hours are costed at £0. Set their rates in <a href="/labour-log.html#people">Daily Labour → People</a>.</div>';
+    if(so) notes+='<div class="note info">'+so+' day'+(so>1?"s are":" is")+' costed on site time only (from SiteLog scans) — no travel or fuel is included for '+(so>1?"them":"it")+'.</div>';
     $("#notes").innerHTML=notes;
     var tot=sumAreas(T);
     $("#summary").innerHTML = ROWS.length ? '<div class="card head"><div class="hero">'+money(tot)+'</div><div class="herosub">cost across '+list.length+' '+(list.length===1?"project or job":"projects and jobs")+' · '+esc(rangeLabel())+(filtered?" · filtered":"")+'</div>'+segBar(T)+
@@ -225,7 +228,7 @@
       var meta=[]; if(r.siteMins) meta.push(hm(r.siteMins)+" on site"); if(r.driveMins) meta.push(hm(r.driveMins)+" driving"); if(r.miles) meta.push(mi(r.miles));
       if((r.people||[]).length) meta.push(r.people.length===1?r.people[0]:r.people.length+" people");
       return '<button class="row" data-key="'+esc(r.key)+'"><div class="r1"><div class="nm">'+tagOf(r)+esc(titleOf(r))+(r.code?'<span class="code">'+esc(r.code)+'</span>':"")+'</div><div class="tot">'+money(r.total)+'</div></div>'+segBar(r)+
-        '<div class="r3">'+bits+(meta.length?'<span>'+esc(meta.join(" · "))+'</span>':"")+(r.unpriced?'<span class="wflag">⚠ '+r.unpriced+' PO'+(r.unpriced>1?"s":"")+' not priced</span>':"")+'</div></button>';
+        '<div class="r3">'+bits+(meta.length?'<span>'+esc(meta.join(" · "))+'</span>':"")+(r.unpriced?'<span class="wflag">⚠ '+r.unpriced+' PO'+(r.unpriced>1?"s":"")+' not priced</span>':"")+(r.noRate?'<span class="wflag">⚠ '+r.noRate+' with no pay rate</span>':"")+'</div></button>';
     }).join("");
     $$("#rows .row").forEach(function(b){ b.onclick=function(e){ if(e.target.closest(".s")) return; openOne("key="+encodeURIComponent(b.dataset.key)+"&"+rangeQs()); }; });
     $("#csv").hidden=false;
@@ -261,18 +264,20 @@
       (links.length?'<div class="links">'+links.join("")+'</div>':"")+'</div>';
     if(r.unpriced) h+='<div class="note">'+r.unpriced+' purchase order'+(r.unpriced>1?"s":"")+' on this '+(r.unpriced>1?"have":"has")+' no price yet — the total will rise.</div>';
     if(j.pending) h+='<div class="note info">Only confirmed days are costed. '+j.pending+' day'+(j.pending>1?"s":"")+' across all jobs in this period '+(j.pending>1?"are":"is")+' still to confirm.</div>';
+    if(r.noRate) h+='<div class="note">'+r.noRate+' '+(r.noRate>1?"people here have":"person here has")+' no pay rate, so their hours are costed at £0 — the total will rise once a rate is set in <a href="/labour-log.html#people">Daily Labour → People</a>.</div>';
+    if(r.siteOnly) h+='<div class="note info">'+r.siteOnly+' day'+(r.siteOnly>1?"s here are":" here is")+' costed on site time only (from SiteLog scans) — no travel or fuel is included for '+(r.siteOnly>1?"them":"it")+'.</div>';
 
     var ppl=r.people||[];
     h+='<h2 class="sec">By person</h2><div class="card tw"><table class="t"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">On site</th><th class="num">Driving</th><th class="num">Miles</th><th class="num">Wages</th><th class="num">Fuel</th><th class="num">Total</th></tr></thead><tbody>';
     if(!ppl.length) h+='<tr><td colspan="8" style="color:var(--soft)">No confirmed labour on this yet.</td></tr>';
-    ppl.forEach(function(p){ h+='<tr><td>'+esc(p.name)+'</td><td class="num">'+(p.days||0)+'</td><td class="num">'+hm(p.siteMins)+'</td><td class="num">'+hm(p.driveMins)+'</td><td class="num">'+mi(p.miles)+'</td><td class="num">'+money(p.wages)+'</td><td class="num">'+money(p.fuel)+'</td><td class="num">'+money((p.wages||0)+(p.fuel||0))+'</td></tr>'; });
+    ppl.forEach(function(p){ h+='<tr><td>'+esc(p.name)+'</td><td class="num">'+(p.days||0)+'</td><td class="num">'+hm(p.siteMins)+'</td><td class="num">'+hm(p.driveMins)+'</td><td class="num">'+mi(p.miles)+'</td><td class="num">'+(p.noRate?'<span class="wflag">no rate</span>':money(p.wages))+'</td><td class="num">'+money(p.fuel)+'</td><td class="num">'+money((p.wages||0)+(p.fuel||0))+'</td></tr>'; });
     if(ppl.length>1) h+='<tr class="totr"><td>Total</td><td></td><td class="num">'+hm(r.siteMins)+'</td><td class="num">'+hm(r.driveMins)+'</td><td class="num">'+mi(r.miles)+'</td><td class="num">'+money((r.wagesSite||0)+(r.wagesDrive||0))+'</td><td class="num">'+money(r.fuel)+'</td><td class="num">'+money((r.wagesSite||0)+(r.wagesDrive||0)+(r.fuel||0))+'</td></tr>';
     h+='</tbody></table></div>';
 
     var days=r.byDay||[];
     if(days.length){
       h+='<h2 class="sec">Day by day</h2><div class="card tw"><table class="t"><thead><tr><th>Day</th><th>Who</th><th class="num">On site</th><th class="num">Driving</th><th class="num">Miles</th><th class="num">On-site wages</th><th class="num">Driving wages</th><th class="num">Fuel</th></tr></thead><tbody>';
-      days.forEach(function(d){ h+='<tr><td style="white-space:nowrap">'+esc(nice(d.day))+'</td><td>'+esc(d.name)+'</td><td class="num">'+hm(d.siteMins)+'</td><td class="num">'+hm(d.driveMins)+'</td><td class="num">'+mi(d.miles)+'</td><td class="num">'+money(d.wagesSite)+'</td><td class="num">'+money(d.wagesDrive)+'</td><td class="num">'+money(d.fuel)+'</td></tr>'; });
+      days.forEach(function(d){ h+='<tr><td style="white-space:nowrap">'+esc(nice(d.day))+'</td><td>'+esc(d.name)+(d.siteOnly?' <span class="tag">site time only</span>':"")+'</td><td class="num">'+hm(d.siteMins)+'</td><td class="num">'+hm(d.driveMins)+'</td><td class="num">'+mi(d.miles)+'</td><td class="num">'+(d.noRate?'<span class="wflag">no rate</span>':money(d.wagesSite))+'</td><td class="num">'+money(d.wagesDrive)+'</td><td class="num">'+money(d.fuel)+'</td></tr>'; });
       h+='</tbody></table></div>';
     }
 

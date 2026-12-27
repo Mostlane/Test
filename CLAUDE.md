@@ -2720,14 +2720,14 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD + JOB PICKER 27 Dec 2026 — the picker is the "WHICH JOB WAS IT?" block at the end of this section)
+## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD + JOB PICKER + SITELOG BACK-LOAD 27 Dec 2026 — the picker and the back-load are the last two blocks of this section)
 Each morning the office CONFIRMS the PREVIOUS WORKING day's labour per engineer,
 cross-checked against what the portal already holds. The confirmed day
 (`labour_days`) is the source of truth for THIS module's job costing + the weekly
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (160 cases, real SQLite +
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (180 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -2986,6 +2986,57 @@ that engineer had scheduled that day… SiteLog also needs to feed into this").*
 - **Known gaps:** a job whose only link to a day is one engineer's `engSchedule` slice
   isn't in `dayJobsFor` (it still ranks first when the site is typed); jobs from before
   the portal live in `sla_jobs_archive` and are never offered.
+
+**SITELOG BACK-LOAD — old scans turned into labour (27 Dec 2026, fourth build — Jamie: "go back
+and load in SiteLog scans so we can add labour costs. Any you are not sure of, ask me"; then, asked:
+a missed sign-out must be "flagged with a warning… we have to manually put it in" — NEVER assume a
+finish; and his own engineers' scans load as "site time only").**
+- **A day can be costed on SITE TIME ONLY: `basis:"site"` in the day's data** (kept by `cleanDay`;
+  the page's `dayBody` sends it — drop it there and the first autosave wipes it). `ruleOfDay(d,cfg,P,u)`
+  = `"onsite"` for such a day, else the person's own rule (`defRule`) — used by finishDay, POST /day
+  (so `pay_rule` is stored `onsite`), buildSheet, buildJobCosts and /day/match (a mate copies the
+  lead's basis). No home times are asked for and no journey is paid. It is for a day that came from
+  SiteLog scans with no tracker data; **nothing sets it but the back-load** (there is no control to ADD
+  it — a current van engineer's day must still get its travel). The card shows "📍 Site time only…"
+  with **＋ Add travel from the tracker** (`addTravel` → basis off → back on the person's rule; a
+  confirmed day drops to a draft until its home times are typed). Day-rate people are unaffected (the
+  day rate is the pay) but carry the mark so no journey rows show.
+- **No sign-out = flagged, never guessed.** The live build already holds such a day (`held`); a SAVED
+  draft that still has a no-sign-out stop with no finish now reads the same way: `finishDay` sets
+  `d.noSign`, the page's `isHeld(d)` = `held || noSign` (red pill "⛔ No sign-out — enter the finish",
+  red box, hours "HELD"), /month counts it as held, and the warning says "type in the time they left".
+  **GET /labour/nosign[?from=]** (`noSignOutList`, capture role, no money) = every SiteLog sign-in with
+  no sign-out, to yesterday, for people Daily Labour costs (office-role people not on the everyday list
+  are left out — a director popping onto site), minus days confirmed / marked not worked / whose stops
+  all have a finish. The **Calendar tab** shows it as a red bar ("N days with no SiteLog sign-out"),
+  opening to a month-grouped list; a row opens that day.
+- **People who have LEFT keep their scans.** `loadPeople` builds `leftMap` (inactive portal users by
+  username + name; two old logins for one person → the one with a rate) → `P.leaver(v)`;
+  `sitelogWho(P, v)` (ONE mapping for sitelogDay, /month and /nosign) falls back to it, so an old scan
+  lands on the leaver's own record and rate instead of showing as an unknown name to "add".
+- **Job costs say when a total is LOW:** `row.noRate` (people with no pay rate — hours at £0; each
+  person/day row carries `noRate`) and `row.siteOnly` (person-days costed on site time only; people +
+  byDay rows carry `siteOnly`). job-costs.html shows both as notes (list + one job), "no rate" in the
+  wages cells and a "site time only" tag; `labour-log.html#people` opens the People tab.
+- **What the back-load wrote (live D1, 27 Dec 2026; audit label `SiteLog load 27 Dec 2026` in
+  `confirmed_by` / `updated_by` / `labour_people.created_by` — that label is how to find or undo it):**
+  the SiteLog-only labour (Mostlane's own labourers + the labour agency) became **Additional people**
+  tied to their SiteLog record (`sitelog_person_id`; a rate was carried over only where SiteLog held
+  one — the rest have NO rate until Jamie sets it); every person-day with a real sign-in AND sign-out at
+  a project site was **confirmed** (Additional people on their on-site rule; portal engineers and
+  leavers with `basis:"site"`; an engineer day that already had corroborated home times was confirmed in
+  full on their own rule); every engineer day with a missed sign-out or an odd scan was stored as a
+  site-time-only **draft** so the office only has to type the finish. It was produced by running the
+  REAL handler over a snapshot (scratch `labour4/loadlib.mjs`: the worker's own `ready` flag decided
+  what was confirmed) and inserting the resulting rows — never by hand-built JSON.
+  **Deliberately NOT loaded** (asked back to Jamie): other firms on the SiteLog (their cost is a
+  subcontractor PO — loading their hours would double count), visitors, directors and office staff;
+  scans at a SiteLog site with no portal site ("Lakeside Offices") or at Office / Home / Yard; days
+  mixed with job-app stops or the engineer's own timesheet times (normal days for the office);
+  sign-outs at or after 18:00 (never confirmed unasked — an engineer's is stored as a draft, an
+  Additional person's is left as the live card).
+- Old days are priced at TODAY's rate and rules (no rate history). Loaded days sit in old weekly
+  sheets as unapproved weeks — nobody is paid from them.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

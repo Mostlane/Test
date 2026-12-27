@@ -112,6 +112,20 @@ function makeEnv() {
   seg.run("Mo Mate", "K5", "00040005", "Harbour Store", "2026-11-18T10:00:00Z", "2026-11-18T12:00:00Z", "onsite", null, null, null);
   // The SiteLog-only labourer scans into that store on the day (no portal login, no booking).
   sl.prepare("INSERT INTO visits VALUES ('v6','p2','0300',?,?,0,NULL)").run("2026-11-18 08:00:00", "2026-11-18 15:30:00");
+  // Loading old SiteLog scans (the week of 23 Nov). Mo is a van engineer who also
+  // scans in: Monday in and out, Tuesday in but never out. Lee has since LEFT (his
+  // login is disabled) — his scan from back then is still his. And a director
+  // popped onto site and never signed out.
+  db.prepare("INSERT INTO users VALUES (1,'Lee Leaver','Lee','Leaver','lee@x.test','Disabled','Employed',?)").run(JSON.stringify({ staffType: "field" }));
+  { const row = db.prepare("SELECT value FROM app_config WHERE key='engts:cfg:1'").get(); const c = JSON.parse(row.value); c.byUser["Lee Leaver"] = { rate: 15, rateType: "hour" };
+    db.prepare("UPDATE app_config SET value=? WHERE key='engts:cfg:1'").run(JSON.stringify(c)); }
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p5','Mo Mate','Mo','Mate','Mostlane')").run();
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p6','Lee Leaver','Lee','Leaver','Mostlane')").run();
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p7','Dee Director','Dee','Director','Mostlane')").run();
+  sl.prepare("INSERT INTO visits VALUES ('v7','p5','P0922',?,?,0,NULL)").run("2026-11-23 08:00:00", "2026-11-23 16:30:00");
+  sl.prepare("INSERT INTO visits VALUES ('v8','p5','P0922',?,?,1,NULL)").run("2026-11-24 07:50:00", "2026-11-24 16:00:00");
+  sl.prepare("INSERT INTO visits VALUES ('v9','p6','P0922',?,?,0,NULL)").run("2026-11-23 08:00:00", "2026-11-23 12:00:00");
+  sl.prepare("INSERT INTO visits VALUES ('v10','p7','P0922',?,?,1,NULL)").run("2026-11-24 09:00:00", "2026-11-24 16:00:00");
   // Hal is on approved leave Tue–Wed.
   db.prepare("INSERT INTO holidays VALUES ('h1',1,'Hal Holiday',?,?,'Holiday','','Approved')").run(TUE, WED);
   // Olly's office clock, Monday.
@@ -490,6 +504,60 @@ ok("a project is never flagged — it runs for months", !fd.warn.some(w => w.k =
 tomD.stops[0] = stop("08:00", "12:00", { name: "Harbour Store", code: "0300" }); fd = await flag();
 ok("a typed stop at a site with jobs on that day gets the same prompt after saving", fd.warn.some(w => w.k === "nojob") && (fd.stops[0].sugg || []).map(x => x.jobId).join() === "K5,KD", [fd.warn, fd.stops[0]]);
 await call(env, OFF, "POST", "/labour/day/remove", { date: D, username: "Tom Taps" });
+
+// ── old SiteLog scans loaded as labour: site time only, leavers, no sign-out ─
+const M4 = "2026-11-23", T4 = "2026-11-24";
+r = await call(env, DIR, "GET", "/labour/day?date=" + M4);
+let moD = who(r, "Mo Mate");
+ok("a van engineer's SiteLog-only day can't be confirmed on its own — his rule wants home times", moD && moD.payRule === "door" && moD.missing.some(m => /home/.test(m)) && moD.ready === false, moD && [moD.payRule, moD.missing]);
+const bodyOf = (d, basis) => ({ stops: d.stops, leftHome: d.leftHome || "", gotHome: d.gotHome || "", homeLeg: {}, fuel: d.fuel, signal: d.signal, basis });
+r = await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Mo Mate", mode: "save", day: bodyOf(moD, "site") });
+ok("marked site-time-only, the same day needs nothing more and counts just the time on site", r.j.ok && r.j.day.payRule === "onsite" && r.j.day.basis === "site" && !r.j.day.missing.length && r.j.day.ready === true && r.j.day.computed.paid === 510 && r.j.day.computed.pay === 102, r.j.day && [r.j.day.payRule, r.j.day.missing, r.j.day.computed.paid, r.j.day.computed.pay]);
+r = await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Mo Mate", mode: "confirm", day: bodyOf(moD, "site") });
+const moRow = db.prepare("SELECT status, pay_rule, data FROM labour_days WHERE id=?").get(M4 + ":mo mate");
+ok("…it confirms, and the mark is stored with the day", r.j.ok && moRow.status === "ok" && moRow.pay_rule === "onsite" && JSON.parse(moRow.data).basis === "site", moRow);
+r = await call(env, DIR, "GET", "/labour/day?date=" + M4);
+ok("the confirmed day reads back complete (not 'confirmed but incomplete')", who(r, "Mo Mate").status === "ok" && !who(r, "Mo Mate").missing.length && who(r, "Mo Mate").basis === "site", who(r, "Mo Mate"));
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&from=" + M4 + "&to=" + M4);
+const moP = r.j.row && r.j.row.people.find(p => p.name === "Mo Mate");
+ok("job costs say which days are site time only", !!moP && moP.siteOnly === 1 && moP.wages === 102 && r.j.row.siteOnly === 1 && r.j.row.byDay.some(d => d.name === "Mo Mate" && d.siteOnly === true && d.wagesDrive === 0), r.j.row && [r.j.row.people, r.j.row.siteOnly]);
+r = await call(env, DIR, "GET", "/labour/week?week=" + M4);
+ok("the weekly sheet pays it on site time only too", (r.j.live.sheet || r.j.live.rows || []).some(p => p.username === "Mo Mate" && p.paidMins === 510 && p.pay === 102), (r.j.live.sheet || r.j.live.rows || []).filter(p => p.username === "Mo Mate"));
+r = await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Mo Mate", mode: "save", day: bodyOf(moD, null) });
+ok("taking the mark off puts the day back on his own rule (and back to a draft)", r.j.ok && r.j.demoted === true && r.j.status === "open" && r.j.day.payRule === "door" && r.j.day.missing.some(m => /home/.test(m)), [r.j.status, r.j.day && r.j.day.payRule]);
+r = await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Mo Mate", mode: "confirm", day: bodyOf(moD, "anything-else") });
+ok("only the one mark is recognised", r.status === 400 && r.j.missing.some(m => /home/.test(m)), [r.status, r.j]);
+await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Mo Mate", mode: "confirm", day: bodyOf(moD, "site") });
+// someone who has since left
+r = await call(env, DIR, "GET", "/labour/day?date=" + M4);
+const leeD = who(r, "Lee Leaver");
+ok("a scan by someone who has since left lands on their own record, not as an unknown name", !!leeD && leeD.name === "Lee Leaver" && leeD.stops.length === 1 && leeD.stops[0].code === "P0922" && !r.j.suggestions.some(x => x.sitelogId === "p6"), [leeD && leeD.stops, r.j.suggestions]);
+r = await call(env, DIR, "POST", "/labour/day", { date: M4, username: "Lee Leaver", mode: "confirm", day: bodyOf(leeD, "site") });
+ok("…and is costed on the rate they had", r.j.ok && r.j.day.computed.paid === 240 && r.j.day.computed.pay === 60, r.j.day && r.j.day.computed);
+// no sign-out: flagged until the finish is typed in
+r = await call(env, DIR, "GET", "/labour/day?date=" + T4);
+moD = who(r, "Mo Mate");
+ok("a sign-in with no sign-out is held, with no finish assumed", moD.status === "held" && moD.noSign === true && moD.stops[0].leave === "" && moD.stops[0].autoOut === "16:00", moD && [moD.status, moD.stops]);
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Mo Mate", mode: "save", day: bodyOf(moD, "site") });
+ok("saved as a site-time-only draft it is still flagged, and says what to do", r.j.ok && r.j.status === "open" && r.j.day.noSign === true && r.j.day.ready === false && r.j.day.warn.some(w => w.k === "nosign" && /type in the time they left/.test(w.msg)) && r.j.day.missing.join() === "in and out times for every stop", r.j.day && [r.j.day.warn, r.j.day.missing]);
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Mo Mate", mode: "confirm", day: bodyOf(moD, "site") });
+ok("…and it cannot be confirmed without the finish", r.status === 400, r.status);
+r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
+ok("the no-sign-out list shows it to the office, newest first, with where and when they signed in", r.j.ok && r.j.days.some(x => x.day === T4 && x.username === "Mo Mate" && x.in === "07:50" && x.sites.join() === "P0922") && r.j.days[0].day >= r.j.days[r.j.days.length - 1].day, r.j.days);
+ok("…a director popping onto site is not on it", !r.j.days.some(x => x.username === "Dee Director"), r.j.days.map(x => x.username));
+ok("…and nor is a day whose sign-out was real", !r.j.days.some(x => x.day === M4), r.j.days.map(x => x.day));
+r = await call(env, OFF, "GET", "/labour/month?month=2026-11");
+ok("the calendar keeps that day as held, even though a draft is saved", r.j.days[T4] && r.j.days[T4].held >= 1, r.j.days[T4]);
+moD.stops[0].leave = "16:10";
+r = await call(env, OFF, "POST", "/labour/day", { date: T4, username: "Mo Mate", mode: "confirm", day: bodyOf(moD, "site") });
+ok("typing the finish in lets the office confirm it", r.j.ok && r.j.status === "ok" && r.j.day.noSign === false, [r.status, r.j]);
+r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
+ok("…and it drops off the list", !r.j.days.some(x => x.day === T4 && x.username === "Mo Mate"), r.j.days);
+// someone with no rate
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Nia Norate", mode: "confirm", day: { stops: [stop("08:00", "12:00", { name: "Advice Centre", code: "P0922" })], fuel: "none", basis: "site" } });
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&from=" + T4 + "&to=" + T4);
+ok("job costs say when someone's hours are at £0 because they have no rate", r.j.row && r.j.row.noRate === 1 && r.j.row.people.some(p => p.name === "Nia Norate" && p.noRate === true && p.wages === 0 && p.siteMins === 240), r.j.row && r.j.row.people);
+for (const [d, u] of [[M4, "Mo Mate"], [T4, "Mo Mate"], [M4, "Lee Leaver"], [T4, "Nia Norate"]]) await call(env, DIR, "POST", "/labour/day/remove", { date: d, username: u });
 
 // ── alerts: nothing sends until switched on, then once a day ────────────────
 mails.length = 0;
