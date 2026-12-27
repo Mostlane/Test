@@ -470,12 +470,13 @@
   // A day needs a human (auto-expanded) unless it's done or the server says it's ready.
   function needsAttention(d){ return isHeld(d) || (!isDone(d) && !d.ready); }
   function sumHrs(d){ var c=d.computed||{}; return isHeld(d)?"HELD":(c.paid!=null?hm(c.paid):"—"); }
-  function sumPay(d){ var c=d.computed||{}; return (CANMONEY && c.pay!=null && !isHeld(d))?money(c.pay):""; }
+  function sumPay(d){ var c=d.computed||{}; if(d.noCost) return CANMONEY?"on a PO":""; return (CANMONEY && c.pay!=null && !isHeld(d))?money(c.pay):""; }
   function metaHtml(d){
     var rateTxt = (CANMONEY&&d.rate) ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
     return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+(d.company?'<span class="pill rate">'+esc(d.company)+'</span>':"")+
       (d.employment==="Self-employed"?'<span class="pill rate">Self-employed</span>':"")+
       (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
+      (d.noCost?'<span class="pill rate" title="Not paid by us — their cost is on a subcontractor\'s PO">🧾 On a PO</span>':"")+
       '<span class="pill rate" title="Which hours count">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span>'+
       statusPill(d);
   }
@@ -694,7 +695,7 @@
       if(p.pending) notes.push(p.pending+" to confirm");
       if(p.leaveMissing) notes.push(p.leaveMissing+" leave day"+(p.leaveMissing>1?"s":"")+" need hours");
       if(p.noRate&&(p.worked||p.leaveHours)) notes.push("no pay rate set");
-      html+='<tr'+(notes.length?' class="pend"':'')+'><td>'+esc(p.name||p.username)+(p.rateType==="day"?' <span class="mini">day rate</span>':'')+
+      html+='<tr'+(notes.length?' class="pend"':'')+'><td>'+esc(p.name||p.username)+(p.noCost?' <span class="mini">on a PO — not paid by us</span>':(p.rateType==="day"?' <span class="mini">day rate</span>':''))+
         (notes.length?' <span style="font-size:11px">('+esc(notes.join(" · "))+')</span>':'')+'</td>'+
         '<td class="num">'+(p.worked||0)+'</td><td class="num">'+hm(p.paidMins)+'</td><td class="num">'+(p.otMins?hm(p.otMins):"–")+'</td>'+
         '<td class="num">'+(p.leaveDays?(p.leaveDays+"d"+(p.leaveHours?" · "+p.leaveHours+"h":"")):"–")+'</td>'+
@@ -716,7 +717,7 @@
     else if(status==="run") html+='<div class="wkbanner appr">💷 <b>Payroll run</b>'+(WK.runBy?(' by '+esc(WK.runBy)):'')+(WK.runAt?(' · '+esc(fmtWhen(WK.runAt))):'')+'.</div>';
     if((lt.pending||0)>0) html+='<div class="wkbanner warn">⚠ '+lt.pending+' day'+(lt.pending>1?'s':'')+' still to confirm this week — finish those on <b>Daily entry</b> before approving.</div>';
     if((lt.leaveMissing||0)>0) html+='<div class="wkbanner warn">🌴 '+lt.leaveMissing+' leave day'+(lt.leaveMissing>1?'s have':' has')+' no paid hours yet — enter them under <b>Leave this week</b> below (0 if unpaid).</div>';
-    if((lt.noRate||0)>0) html+='<div class="wkbanner warn">💷 '+lt.noRate+' '+(lt.noRate>1?'people have':'person has')+' no pay rate set, so their pay shows as £0 — set it in Engineer Timesheets → Settings.</div>';
+    if((lt.noRate||0)>0) html+='<div class="wkbanner warn">💷 '+lt.noRate+' '+(lt.noRate>1?'people have':'person has')+' no pay rate set, so their pay shows as £0 — set it under <b>People</b> (or mark them as not paid by us).</div>';
     if(status!=="open" && WK.drift) html+='<div class="wkbanner warn">Days have changed since this was approved. '+(CANMONEY?'<b>Re-approve</b> to update the payroll sheet.':'A director needs to re-approve it.')+'</div>';
     html+=sheetTable(shown);
     // Leave this week — where paid hours for holiday / bank-holiday days are entered.
@@ -864,8 +865,13 @@
     if(d.status==="matched") out+='<div class="flagbox match">👥 <b>Matched to '+esc(d.matchTo||"—")+'\'s day.</b> Same sites and times, paid on this person\'s own rate, no second fuel.'+(LOCKED?'':' <button class="addstop" data-act="unmatch" style="margin-top:8px;border-color:#d9c7f5;color:#5b21b6">✕ Unmatch</button>')+'</div>';
     var done=isDone(d);
     if(d._err) out+='<div class="flagbox held">'+esc(d._err)+'</div>';
-    if(d.missing&&d.missing.length) out+='<div class="flagbox need">'+(done?'⚠ <b>Confirmed, but incomplete</b> — it has no ':'<b>Before this can be confirmed</b> it needs ')+esc(d.missing.join(", "))+'.'+(done?' Reopen it to fix.':'')+'</div>';
-    var w=(d.warn||[]).filter(function(x){ return (!done || x.k==="norate") && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
+    if(d.noCost) out+='<div class="flagbox off">🧾 <b>Not paid by us — on a subcontractor\'s PO.</b> The hours show on the job; no labour cost is added.</div>';
+    if(d.missing&&d.missing.length){
+      var onlyRate=d.needRate&&d.missing.length===1;
+      out+='<div class="flagbox need">'+(done?'⚠ <b>Confirmed, but incomplete</b> — it still needs ':'<b>Before this can be confirmed</b> it needs ')+esc(d.missing.join(", "))+'.'+((done&&!onlyRate)?' Reopen it to fix.':'')+
+        ((d.needRate&&!LOCKED)?' <button class="addstop" data-act="setrate" style="margin-top:8px">💷 '+(CANMONEY?'Set the pay rate':'Pay rate needed')+'</button>':'')+'</div>';
+    }
+    var w=(d.warn||[]).filter(function(x){ return !done && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
     if(w.length) out+='<div class="flagbox warnbox"><b>Check before confirming:</b><ul>'+w.map(function(x){return "<li>"+esc(x.msg)+"</li>";}).join("")+'</ul></div>';
     return out;
   }
@@ -878,7 +884,7 @@
     h+='<div class="r big"><span class="k">Paid hours</span><span class="v">'+(c.paid!=null?hm(c.paid):"—")+'</span></div>';
     if(c.otMins) h+=row("of which overtime",hm(c.otMins)+(r.ot?" @ "+r.ot.mult+"×":""));
     h+='<div class="r" style="border-top:1px solid var(--line);margin-top:4px;padding-top:6px"><span class="k">Hours that count</span><span class="v" style="font-size:11.5px;color:var(--accent)">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span></div>';
-    if(CANMONEY) h+='<div class="r"><span class="k">Fuel</span><span class="v">'+money(c.fuel)+'</span></div><div class="r big"><span class="k">Pay</span><span class="v">'+(c.pay!=null?money(c.pay):(c.noRate?"no rate":"—"))+'</span></div>';
+    if(CANMONEY) h+='<div class="r"><span class="k">Fuel</span><span class="v">'+money(c.fuel)+'</span></div><div class="r big"><span class="k">Pay</span><span class="v">'+(d.noCost?"on a PO":(c.pay!=null?money(c.pay):(c.noRate?"no rate":"—")))+'</span></div>';
     else h+='<div class="r big"><span class="k" style="font-style:italic;color:var(--soft)">💷 Costs &amp; pay</span><span class="v" style="font-size:11px;color:var(--soft)">directors only</span></div>';
     return h;
   }
@@ -1148,7 +1154,8 @@
       else if(act==="matchbtn"){ d._matchOpen=!d._matchOpen; renderDay(); }
       else if(act==="matchadd"){ var v=(card.querySelector("[data-matesearch]").value||"").trim().toLowerCase(); var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || lcU(x)===v; })[0]; if(u) matchMate(d.username,u.username); else toast("Pick a name from the list."); }
       else if(act==="unmatch"||act==="reset"){ removeStored(d.username); }
-      else if(act==="confirm"){ act1(d,"confirm"); }
+      else if(act==="confirm"){ if(d.needRate) openRatePrompt(d,function(){ act1(d,"confirm"); }); else act1(d,"confirm"); }
+      else if(act==="setrate"){ openRatePrompt(d,function(){ if(isDone(d)) loadDay(); else act1(d,"confirm"); }); }
       else if(act==="none"){ act1(d,"none"); }
       else if(act==="reopen"){ act1(d,"reopen"); }
       else if(act==="addtravel"){ addTravel(d); }
@@ -1158,6 +1165,49 @@
     card.querySelectorAll("[data-matchpick]").forEach(function(b){ b.onclick=function(){ matchMate(d.username, b.dataset.matchpick); }; });
     card.querySelectorAll("[data-pick]").forEach(function(b){ b.onclick=function(){ openSitePicker(d, +b.dataset.pick); }; });
     wireHints(card,d);
+  }
+  // ── the pay-rate prompt ──
+  // A day is never signed off at £0 by accident: it needs the person's rate, or
+  // the "not paid by us — on a subcontractor's PO" mark (hours count, no cost).
+  // A director can do either; the office can only mark an additional person.
+  function openRatePrompt(d,then){
+    injectPickCss();
+    var first=String(d.name||"").split(" ")[0]||"them", canPO=CANMONEY||!!d.extra;
+    var back=document.createElement("div"); back.className="spk-back";
+    var fld='padding:9px 10px;border:1px solid var(--chipln);border-radius:9px;font:inherit';
+    var h='<div class="spk" role="dialog" aria-modal="true" aria-label="Pay rate" style="max-width:420px;height:auto;max-height:none">'+
+      '<div class="spk-head"><b>Pay rate — '+esc(d.name||d.username)+'</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
+      '<div style="padding:14px 16px 16px;font-size:13.5px;line-height:1.5">';
+    if(CANMONEY) h+='<div>'+esc(first)+' has no pay rate. Enter it to sign this day off.</div>'+
+      '<div style="margin:12px 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap">£ <input type="number" min="0" step="0.01" inputmode="decimal" id="rpRate" style="width:110px;'+fld+'"> per <select id="rpType" style="'+fld+'"><option value="hour">hour</option><option value="day">day</option></select></div>'+
+      '<button class="btn" id="rpSave" style="width:100%">Save rate and confirm</button>';
+    else h+='<div>'+esc(first)+' has no pay rate, so this day can\'t be signed off yet. A director needs to add the rate under <b>People</b>.</div>';
+    if(canPO) h+='<div style="margin:14px 0 8px;border-top:1px solid var(--line);padding-top:12px">'+(CANMONEY?'Or, if':'If')+' we don\'t pay '+esc(first)+' ourselves:</div>'+
+      '<button class="btn ghost" id="rpPO" style="width:100%">Not paid by us — on a subcontractor\'s PO</button>'+
+      '<div class="mini" style="margin-top:8px">Their hours still show on the job. No labour cost is added — it is on the PO.</div>';
+    h+='<div class="mini" id="rpErr" style="color:var(--bad);margin-top:8px;min-height:14px"></div></div></div>';
+    back.innerHTML=h; document.body.appendChild(back);
+    var close=function(){ if(back.parentNode) back.parentNode.removeChild(back); };
+    back.addEventListener("click",function(e){ if(e.target===back) close(); });
+    back.querySelector(".spk-x").onclick=close;
+    var err=function(t){ back.querySelector("#rpErr").textContent=t||""; };
+    var send=function(body){
+      err(""); back.querySelectorAll("button.btn").forEach(function(b){ b.disabled=true; });
+      flushAll().then(function(){ return post("/labour/person",body); }).then(function(r){
+        if(!(r.ok&&r.j&&r.j.ok)){ back.querySelectorAll("button.btn").forEach(function(b){ b.disabled=false; }); err(errText(r,"Couldn't save that.")); return; }
+        PEOPLE=null; close();
+        // the same person's other days on screen are re-priced when the list reloads
+        d.needRate=false; d.noCost=!!body.noCost; d.missing=(d.missing||[]).filter(function(m){ return !/pay rate/.test(m); });
+        if(then) then();
+      });
+    };
+    var saveBtn=back.querySelector("#rpSave"); if(saveBtn) saveBtn.onclick=function(){
+      var v=parseFloat(back.querySelector("#rpRate").value);
+      if(!(isFinite(v)&&v>0)){ err("Enter the rate in pounds — or use the button below if we don't pay them."); return; }
+      send({username:d.username,rate:v,rateType:back.querySelector("#rpType").value,noCost:false});
+    };
+    var po=back.querySelector("#rpPO"); if(po) po.onclick=function(){ send({username:d.username,noCost:true}); };
+    var ri=back.querySelector("#rpRate"); if(ri){ ri.addEventListener("keydown",function(e){ if(e.key==="Enter") saveBtn.click(); }); setTimeout(function(){ try{ ri.focus(); }catch(e){} },30); }
   }
   // Take a site-time-only day back to the person's own rule, so travel can be typed in.
   function addTravel(d){ d.basis=null; d._open=true; flushAll().then(function(){ return saveDay(d,"save"); }).then(function(){ renderDay(); }); }
@@ -1214,7 +1264,7 @@
   // Take the server's view of the day (maths, what's missing, warnings, site links)
   // WITHOUT touching anything the person may still be typing.
   function applySaved(d,sd){
-    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
     d.basis=sd.basis||null;
     d.stored=true;
     var ss=sd.stops||[];
@@ -1237,6 +1287,7 @@
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
     var at=q("[data-act=addtravel]"); if(at) at.onclick=function(){ addTravel(d); };
+    var sr=q("[data-act=setrate]"); if(sr) sr.onclick=function(){ openRatePrompt(d,function(){ if(isDone(d)) loadDay(); else act1(d,"confirm"); }); };
     card.classList.toggle("done",d.status==="ok"||d.status==="matched");
     card.classList.toggle("held",isHeld(d));
     renderTools();
@@ -1284,7 +1335,8 @@
   function pChips(p){
     var s=p.set||{}, out=[];
     out.push(RULELAB[p.payRule]||"Door-to-door");
-    if(CANMONEY) out.push(p.rate?("£"+p.rate+(s.rateType==="day"?"/day":"/hr")):"⚠ no pay rate");
+    if(p.noCost) out.push("🧾 not paid by us — on a PO");
+    else if(CANMONEY) out.push(p.rate?("£"+p.rate+(s.rateType==="day"?"/day":"/hr")):"⚠ no pay rate");
     else if(p.noRate) out.push("⚠ no pay rate");
     if(s.rateType!=="day" && s.otMult) out.push("overtime "+s.otMult+"× after "+s.otAfterH+"h");
     if(s.travel && p.payRule==="door") out.push("first "+s.travelMins+"m each way unpaid");
@@ -1297,6 +1349,7 @@
     var h='<div class="pedit">';
     if(p.extra) h+='<div class="fld"><label>Name</label><input type="text" data-f="name" value="'+esc(p.name)+'"></div><div class="fld"><label>Company</label><input type="text" data-f="company" value="'+esc(p.company||"")+'" placeholder="e.g. their firm, or Agency"></div>';
     h+='<div class="fld"><label>Pay rate</label><div class="inl">£ <input type="number" min="0" step="0.01" data-f="rate" value="'+(p.rate||"")+'" placeholder="none"> per <select data-f="rateType">'+o("hour","hour",s.rateType)+o("day","day",s.rateType)+'</select></div></div>';
+    h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="noCost"'+(p.noCost?" checked":"")+'> Not paid by us — on a subcontractor\'s PO <span class="mini" style="font-weight:400">(hours still show on the job, no labour cost is added)</span></label></div>';
     h+='<div class="fld"><label>Hours that count</label><select data-f="payRule">'+o("door","Door to door (home to home)",p.payRule)+o("onsite","On site only (no travel paid)",p.payRule)+o("capped","Travel paid up to 30 min each way",p.payRule)+'</select></div>';
     h+='<div class="fld"><label>Travel rule</label><div class="inl"><input type="checkbox" data-f="travel"'+(s.travel?" checked":"")+'> first <input type="number" min="0" max="120" step="5" data-f="travelMins" value="'+(s.travelMins||30)+'"> min each way unpaid</div></div>';
     h+='<div class="fld"><label>Overtime</label><div class="inl"><input type="number" min="0" max="5" step="0.25" data-f="otMult" value="'+(s.otMult||"")+'" placeholder="none"> × rate after <input type="number" min="1" max="24" step="0.5" data-f="otAfterH" value="'+(s.otAfterH||8)+'"> h a day</div></div>';
@@ -1380,6 +1433,9 @@
       '<div class="srow"><label>🚐 Company van — cost to us</label><input type="number" step="0.01" min="0" id="fuelCo" value="'+(cfg.fuelCompanyPerMile!=null?cfg.fuelCompanyPerMile:0.50)+'" style="width:90px"> £ / mile</div>'+
       '<div class="srow"><label>💷 Own vehicle — allowance paid to them</label><input type="number" step="0.01" min="0" id="fuelAl" value="'+(cfg.fuelAllowancePerMile!=null?cfg.fuelAllowancePerMile:0.45)+'" style="width:90px"> £ / mile</div>'+
       '<div class="hint" style="text-align:left;margin:0">Fuel = the miles typed on each journey × the rate.</div>'+
+      '<div class="sectlabel" style="margin:8px 0 0">Start date <span class="mini">— days before this are not chased</span></div>'+
+      '<div class="srow"><label>Daily Labour starts from</label><input type="date" id="startDate" value="'+esc(cfg.startDate||"")+'"></div>'+
+      '<div class="hint" style="text-align:left;margin:0">Earlier days are never shown as "to do" and their missing SiteLog sign-outs are not flagged. Days already confirmed still count. Leave blank to chase everything.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Alerts</div>'+
       '<div class="srow"><label><input type="checkbox" id="alApproved"'+(a.approved!==false?" checked":"")+'> Tell the office when I approve a week</label></div>'+
       '<div class="srow"><label><input type="checkbox" id="alExc"'+(a.exceptions?" checked":"")+'> Email the directors each weekday: who is still to confirm</label> at <input type="time" step="300" id="alExcTime" value="'+esc(a.exceptionsTime||"10:00")+'"></div>'+
@@ -1388,8 +1444,8 @@
     var num=function(id,dflt){ var v=parseFloat($(id).value); return isFinite(v)&&v>=0?v:dflt; };
     var send=function(){ saveCfg({ fuelCompanyPerMile:num("#fuelCo",0.5), fuelAllowancePerMile:num("#fuelAl",0.45),
       alerts:{ approved:$("#alApproved").checked, exceptions:$("#alExc").checked, exceptionsTime:$("#alExcTime").value||"10:00", weekly:$("#alWeekly").checked },
-      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00" }); };
-    ["#fuelCo","#fuelAl","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime"].forEach(function(id){ $(id).onchange=send; });
+      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"" }); };
+    ["#fuelCo","#fuelAl","#startDate","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime"].forEach(function(id){ $(id).onchange=send; });
   }
 
   // ── boot ──
