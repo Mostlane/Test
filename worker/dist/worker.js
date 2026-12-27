@@ -56883,6 +56883,16 @@ async function ensureTables__raw13(env) {
     id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, company TEXT,
     rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
     active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT )`).run();
+  for (const sql of [
+    "CREATE INDEX IF NOT EXISTS idx_sla_jobs_sched ON sla_jobs (tenant_id, scheduled_at)",
+    "CREATE INDEX IF NOT EXISTS idx_jts_started ON job_time_segments (tenant_id, started_at)",
+    "CREATE INDEX IF NOT EXISTS idx_jts_job ON job_time_segments (tenant_id, job_id)"
+  ]) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch {
+    }
+  }
 }
 var ensureTables15 = onceMigration(ensureTables__raw13);
 function safeParse2(s) {
@@ -57297,7 +57307,7 @@ function missingFor(day, payRule, eff) {
 function warnFor(day, c) {
   const w = [];
   const stops = Array.isArray(day.stops) ? day.stops : [];
-  const self = [], short = [], long = [], auto = [], nosign = [], booked = [];
+  const self = [], short = [], long = [], auto = [], nosign = [], booked = [], far = [], nojob = [];
   for (const s of stops) {
     const a = toMin2(s.arrive), l = toMin2(s.leave);
     const timed = a != null && l != null;
@@ -57309,6 +57319,8 @@ function warnFor(day, c) {
     if (s.autoClosed && !s.leave) auto.push(nm);
     if (s.noSignOut && !s.leave) nosign.push(nm);
     if (s.src === "booked" && !s.leave && !(Number(s.mins) > 0)) booked.push(nm);
+    if (s.jobFar && s.jobFar.day) far.push({ nm, ref: s.ref || "", f: s.jobFar });
+    if (!s.jobId && Array.isArray(s.sugg) && s.sugg.length) nojob.push({ nm, refs: s.sugg.map((x) => x.ref || "a job") });
   }
   const few = (arr, f) => arr.slice(0, 2).map(f).join(", ") + (arr.length > 2 ? ` and ${arr.length - 2} more` : "");
   if (self.length) w.push({ k: "self", msg: self.length === 1 ? `${self[0].nm}: ${hmTxt(self[0].mins)} is the engineer's own timesheet figure` : `${self.length} stops (${hmTxt(self.reduce((t, x) => t + x.mins, 0))} in all) are the engineer's own timesheet figures` });
@@ -57317,6 +57329,8 @@ function warnFor(day, c) {
   if (auto.length) w.push({ k: "auto", msg: `${few(auto, (x) => x)}: never finished on the job app \u2014 enter the real finish` });
   if (nosign.length) w.push({ k: "nosign", msg: `${few(nosign, (x) => x)}: signed in on SiteLog but never signed out` });
   if (booked.length) w.push({ k: "booked", msg: booked.length === 1 ? `${booked[0]}: booked, but no time was recorded \u2014 check they attended` : `${booked.length} booked jobs with no time recorded \u2014 check they attended` });
+  for (const x of far) w.push({ k: "jobdate", msg: `${x.nm}: this job${x.ref && x.ref !== x.nm ? " (" + x.ref + ")" : ""} was ${x.f.kind === "booked" ? "booked for" : x.f.kind === "worked" ? "last worked on" : "raised on"} ${niceDay(x.f.day)}${x.f.kind === "raised" ? " and never booked" : ""} \u2014 check it is the right job for this day` });
+  for (const x of nojob) w.push({ k: "nojob", msg: `${x.nm}: no job picked \u2014 ${x.refs.length === 1 ? x.refs[0] + " was" : x.refs.length + " jobs were"} booked or worked there that day. Pick one, or leave it costed to the site.` });
   if (c.overlapMins > 0) w.push({ k: "overlap", msg: `Stops overlap by ${hmTxt(c.overlapMins)} \u2014 counted once` });
   const worked = c.onSite + c.other;
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
@@ -57465,7 +57479,10 @@ function makeLinker(env, tid) {
       emTest: !!d.emTest,
       pat: !!d.pat,
       elecTest: !!d.elecTest,
-      pumpMaintenance: !!d.pumpMaintenance
+      pumpMaintenance: !!d.pumpMaintenance,
+      desc: jobDesc(r.description || d.description),
+      sched: jobSchedDays(r, d),
+      created: londonDateOf(r.created_at)
     };
   };
   async function loadSites2() {
@@ -57501,7 +57518,7 @@ function makeLinker(env, tid) {
         const chunk = want.slice(i, i + 90);
         const ph = chunk.map(() => "?").join(",");
         try {
-          const rows = (await db.prepare(`SELECT id, helpdesk_ref, site_code, data FROM sla_jobs WHERE tenant_id=? AND ${col} IN (${ph})`).bind(tid, ...chunk).all()).results || [];
+          const rows = (await db.prepare(`SELECT id, helpdesk_ref, site_code, description, scheduled_at, created_at, data FROM sla_jobs WHERE tenant_id=? AND ${col} IN (${ph})`).bind(tid, ...chunk).all()).results || [];
           for (const r of rows) {
             const j = flagsOf(r);
             byId.set(j.id, j);
@@ -57537,7 +57554,403 @@ function makeLinker(env, tid) {
       if (!s.cat) s.cat = workCatFor(s.code, s.name, j, st.clientByCode, st.clientByName);
     }
   }
-  return { link, loadSites: loadSites2 };
+  async function annotate(dayStr, stopLists) {
+    const stops = [];
+    for (const list of stopLists) for (const s of list || []) {
+      if (!s) continue;
+      delete s.jobDesc;
+      delete s.jobFar;
+      if (s.kind !== "supplier" && s.jobId) stops.push(s);
+    }
+    if (!stops.length) return;
+    await loadJobs(stops.map((s) => s.jobId), []);
+    const far = [];
+    for (const s of stops) {
+      const j = byId.get(String(s.jobId));
+      if (!j) continue;
+      if (j.desc) s.jobDesc = j.desc;
+      if (!dayStr || j.projectId || isProjCode(j.code) || isProjCode(s.code) || s.siteType === "project") continue;
+      const n = nearestJobDay(j, null, dayStr);
+      if (n && n.gap > FAR_JOB_DAYS) far.push({ s, j, n });
+    }
+    if (!far.length) return;
+    const taps = await tapsNear(env, tid, far.map((x) => x.j.id), addDays5(dayStr, -FAR_JOB_DAYS), addDays5(dayStr, FAR_JOB_DAYS));
+    for (const x of far) if (!(taps.get(x.j.id) || []).length) x.s.jobFar = { day: x.n.day, kind: x.n.kind };
+  }
+  return { link, loadSites: loadSites2, annotate };
+}
+var NEAR_JOB_DAYS = 14;
+var FAR_JOB_DAYS = 7;
+var whoTxt = (names) => {
+  const u = [...new Set((names || []).filter(Boolean))];
+  return u.slice(0, 2).join(", ") + (u.length > 2 ? ` +${u.length - 2}` : "");
+};
+var sameCode = (a, b) => {
+  const x = lc4(a).trim(), y = lc4(b).trim();
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const nx = numKey(x);
+  return !!nx && nx === numKey(y);
+};
+var dayGap = (a, b) => Math.round(Math.abs(Date.parse(a + "T12:00:00Z") - Date.parse(b + "T12:00:00Z")) / 864e5);
+function jobDesc(text) {
+  let t = String(text || "").replace(/^[^\n]*EM\/PAT DAY PLAN \(auto\)[\s\S]*?— end of plan —/, "");
+  t = t.replace(/\s+/g, " ").trim();
+  return t.length > 110 ? t.slice(0, 107).trimEnd() + "\u2026" : t;
+}
+function jobSchedDays(r, data) {
+  const out = /* @__PURE__ */ new Set();
+  const a = londonDateOf(r.scheduled_at);
+  if (a) out.add(a);
+  const es = data && data.engSchedule;
+  if (es && typeof es === "object") for (const k of Object.keys(es)) {
+    const d = es[k] && londonDateOf(es[k].scheduledAt);
+    if (d) out.add(d);
+  }
+  return [...out];
+}
+function jobInfo(r, data, P) {
+  const code = String(r.site_code || "").trim();
+  const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
+  const users = /* @__PURE__ */ new Set(), names = [];
+  for (const e of engs) {
+    const u = P && P.nameMap[normId2(e)];
+    if (u) {
+      users.add(lc4(u));
+      const p = P.person(u);
+      names.push(p && p.name || u);
+    } else if (e) names.push(String(e));
+  }
+  return {
+    jobId: String(r.id),
+    id: String(r.id),
+    ref: r.helpdesk_ref || "",
+    code,
+    name: data.siteName || code || "",
+    desc: jobDesc(r.description || data.description),
+    status: r.status || "",
+    projectId: data.projectId || null,
+    emTest: !!data.emTest,
+    pat: !!data.pat,
+    elecTest: !!data.elecTest,
+    pumpMaintenance: !!data.pumpMaintenance,
+    sched: jobSchedDays(r, data),
+    created: londonDateOf(r.created_at),
+    users,
+    names,
+    tappedBy: /* @__PURE__ */ new Set(),
+    booked: false,
+    worked: false
+  };
+}
+function nearestJobDay(j, taps, dayStr) {
+  const c = [];
+  for (const t of taps || []) c.push({ day: t.day, kind: "worked" });
+  for (const d of j.sched || []) c.push({ day: d, kind: "booked" });
+  if (!c.length && j.created) c.push({ day: j.created, kind: "raised" });
+  let best = null;
+  for (const x of c) {
+    const gap = dayGap(x.day, dayStr);
+    if (!best || gap < best.gap) best = { day: x.day, kind: x.kind, gap };
+  }
+  return best;
+}
+async function tapsNear(env, tid, ids, fromDay, toDay) {
+  const db = tenantDB(env, tid), out = /* @__PURE__ */ new Map();
+  const want = [...new Set((ids || []).map((x) => String(x || "")).filter(Boolean))];
+  if (!want.length) return out;
+  const startIso = dayWindowIso(fromDay).startIso, endIso = dayWindowIso(toDay).endIso;
+  for (let i = 0; i < want.length; i += 90) {
+    const chunk = want.slice(i, i + 90);
+    try {
+      const rows = (await db.prepare(`SELECT job_id, username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND job_id IN (${chunk.map(() => "?").join(",")})`).bind(tid, startIso, endIso, ...chunk).all()).results || [];
+      for (const r of rows) {
+        const d = londonDateOf(r.started_at);
+        if (!d) continue;
+        const k = String(r.job_id);
+        if (!out.has(k)) out.set(k, []);
+        out.get(k).push({ day: d, user: r.username });
+      }
+    } catch {
+    }
+  }
+  return out;
+}
+async function dayJobsFor(env, tid, dayStr, P) {
+  const db = tenantDB(env, tid);
+  const { startIso, endIso } = dayWindowIso(dayStr);
+  const COLS5 = "id, helpdesk_ref, status, assigned_to, site_code, description, scheduled_at, created_at, data";
+  const jobs = /* @__PURE__ */ new Map();
+  const take = (r) => {
+    const k = String(r.id);
+    if (jobs.has(k)) return jobs.get(k);
+    let data = {};
+    try {
+      data = JSON.parse(r.data || "{}") || {};
+    } catch {
+    }
+    if (data.fallbackTemplate || data.seriesSkipped || DEAD_JOB(r.status)) return null;
+    const j = jobInfo(r, data, P);
+    jobs.set(k, j);
+    return j;
+  };
+  try {
+    const rows = (await db.prepare(`SELECT ${COLS5} FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?`).bind(tid, startIso, endIso).all()).results || [];
+    for (const r of rows) {
+      if (londonDateOf(r.scheduled_at) !== dayStr) continue;
+      const j = take(r);
+      if (j) j.booked = true;
+    }
+  } catch {
+  }
+  const tapped = /* @__PURE__ */ new Map();
+  try {
+    const rows = (await db.prepare("SELECT job_id, username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    for (const r of rows) {
+      const id = String(r.job_id || "");
+      if (!id || /^sl:/.test(id) || londonDateOf(r.started_at) !== dayStr) continue;
+      if (!tapped.has(id)) tapped.set(id, /* @__PURE__ */ new Set());
+      tapped.get(id).add(lc4(r.username));
+    }
+  } catch {
+  }
+  const need = [...tapped.keys()].filter((id) => !jobs.has(id));
+  for (let i = 0; i < need.length; i += 90) {
+    const chunk = need.slice(i, i + 90);
+    try {
+      for (const r of (await db.prepare(`SELECT ${COLS5} FROM sla_jobs WHERE tenant_id=? AND id IN (${chunk.map(() => "?").join(",")})`).bind(tid, ...chunk).all()).results || []) take(r);
+    } catch {
+    }
+  }
+  for (const [id, users] of tapped) {
+    const j = jobs.get(id);
+    if (!j) continue;
+    j.worked = true;
+    for (const k of users) {
+      j.tappedBy.add(k);
+      if (j.users.has(k)) continue;
+      j.users.add(k);
+      const p = P.person(k);
+      j.names.push(p && p.name || k);
+    }
+  }
+  return [...jobs.values()].sort((a, b) => (b.worked ? 1 : 0) - (a.worked ? 1 : 0));
+}
+async function annotateDays(env, tid, dayStr, P, linker, days) {
+  const live = (days || []).filter((d) => d && d.status !== "off" && d.status !== "none");
+  await linker.annotate(dayStr, live.map((d) => d.stops));
+  for (const d of live) for (const s of d.stops || []) if (s) delete s.sugg;
+  const open = live.filter((d) => !PAID(d.status));
+  const bare = (s) => s && s.kind !== "supplier" && !s.jobId && s.code && !isProjCode(s.code) && s.siteType !== "project" && !s.projectId;
+  if (!open.some((d) => (d.stops || []).some(bare))) return;
+  const dj = await dayJobsFor(env, tid, dayStr, P);
+  for (const d of open) {
+    const have = new Set((d.stops || []).map((s) => s && s.jobId).filter(Boolean).map(String));
+    for (const s of d.stops || []) {
+      if (!bare(s)) continue;
+      const list = dj.filter((j) => !j.projectId && sameCode(j.code, s.code) && !have.has(j.jobId));
+      if (list.length) s.sugg = list.slice(0, 3).map((j) => ({ jobId: j.jobId, ref: j.ref, name: j.name, code: j.code, who: whoTxt(j.names), desc: j.desc, how: j.worked ? "worked" : "booked" }));
+    }
+  }
+}
+var PICK_MEMO = /* @__PURE__ */ new Map();
+var memoGet = (k, ttl) => {
+  const m = PICK_MEMO.get(k);
+  return m && Date.now() - m.at < ttl ? m.v : void 0;
+};
+var memoSet = (k, v) => {
+  if (PICK_MEMO.size > 80) PICK_MEMO.clear();
+  PICK_MEMO.set(k, { at: Date.now(), v });
+  return v;
+};
+async function pickerSearch(env, tid, { term, dayStr, forUser, focus, older }) {
+  const db = tenantDB(env, tid);
+  const P = await loadPeople(env, tid);
+  const tl = term.toLowerCase();
+  const like = "%" + term.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
+  const hit = (v) => {
+    const x = lc4(v);
+    if (!x || !tl) return 0;
+    if (x === tl) return 100;
+    if (x.startsWith(tl)) return 70;
+    if ((" " + x).includes(" " + tl)) return 45;
+    return x.includes(tl) ? 20 : 0;
+  };
+  const per = forUser ? P.person(forUser) : null;
+  const pk = per ? lc4(per.username) : "";
+  const usedJobs = /* @__PURE__ */ new Set(), usedProj = /* @__PURE__ */ new Set();
+  const jobRow2 = (j, n, extra) => Object.assign({
+    type: "incident",
+    jobId: j.jobId,
+    ref: j.ref,
+    code: j.code,
+    name: j.name || j.ref || "Incident",
+    projectId: j.projectId || null,
+    emTest: j.emTest,
+    pat: j.pat,
+    elecTest: j.elecTest,
+    pumpMaintenance: j.pumpMaintenance,
+    status: j.status,
+    desc: j.desc,
+    who: whoTxt(j.names),
+    when: n ? { day: n.day, kind: n.kind, gap: n.gap } : null,
+    sub: "Incident" + (j.ref ? " " + j.ref : "") + (j.status ? " \xB7 " + j.status : "")
+  }, extra);
+  const matches = (j) => !tl || hit(j.ref) || hit(j.name) || hit(j.code) || lc4(j.desc).includes(tl);
+  let projs = [];
+  try {
+    projs = (await db.prepare("SELECT id, number, name, status, site_number FROM projects WHERE tenant_id=? AND status IN ('live','complete')").bind(tid).all()).results || [];
+  } catch {
+    try {
+      projs = (await db.prepare("SELECT id, number, name, status FROM projects WHERE tenant_id=? AND status IN ('live','complete')").bind(tid).all()).results || [];
+    } catch {
+    }
+  }
+  const projRow = (r, extra) => Object.assign({ type: "project", projectId: r.id, code: r.number || "", name: r.name || r.number || "", sub: r.status === "complete" ? "Project \xB7 complete" : "Project" }, extra);
+  const projAt = (code) => projs.filter((r) => sameCode(r.number, code) || sameCode(r.site_number, code));
+  const projOfJob = (j) => j.projectId && projs.find((r) => String(r.id) === String(j.projectId)) || (isProjCode(j.code) && projAt(j.code).length === 1 ? projAt(j.code)[0] : null);
+  const st = memoGet(`st|${tid}`, 6e4) || memoSet(`st|${tid}`, await makeLinker(env, tid).loadSites());
+  let ctx = memoGet(`day|${tid}|${dayStr}|${pk}`, 3e4);
+  if (!ctx) {
+    ctx = { dj: await dayJobsFor(env, tid, dayStr, P), scans: [] };
+    if (pk) {
+      try {
+        const sl = await sitelogDay(env, tid, dayStr, P, st);
+        ctx.scans = (sl && sl.get(pk) || {}).stops || [];
+      } catch {
+      }
+    }
+    memoSet(`day|${tid}|${dayStr}|${pk}`, ctx);
+  }
+  const dj = ctx.dj, scans = ctx.scans;
+  const dayRows = [];
+  const addDay = (j, why) => {
+    if (usedJobs.has(j.jobId)) return;
+    const pr = projOfJob(j);
+    if (pr) {
+      usedJobs.add(j.jobId);
+      if (!usedProj.has(pr.id) && (!tl || hit(pr.name) || hit(pr.number) || matches(j))) {
+        usedProj.add(pr.id);
+        dayRows.push(projRow(pr, { group: "day", why }));
+      }
+      return;
+    }
+    if (!matches(j)) return;
+    usedJobs.add(j.jobId);
+    dayRows.push(jobRow2(j, { day: dayStr, kind: j.worked ? "worked" : "booked", gap: 0 }, { group: "day", why }));
+  };
+  if (pk) {
+    for (const j of dj) if (j.users.has(pk)) addDay(j, j.tappedBy.has(pk) ? "Worked on it that day" : "Booked on it that day");
+  }
+  for (const sc of scans) {
+    const times = sc.arrive ? " " + sc.arrive + (sc.leave ? "\u2013" + sc.leave : "") : "";
+    for (const r of projAt(sc.code)) {
+      if (usedProj.has(r.id) || tl && !hit(r.name) && !hit(r.number)) continue;
+      usedProj.add(r.id);
+      dayRows.push(projRow(r, { group: "day", why: "Scanned in there on SiteLog" + times }));
+    }
+    if (sc.code) {
+      for (const j of dj) if (sameCode(j.code, sc.code)) addDay(j, "At the site they scanned into" + times);
+    }
+  }
+  if (focus) {
+    for (const j of dj) if (sameCode(j.code, focus)) addDay(j, "At this site that day");
+  }
+  let projRows = [];
+  if (tl) {
+    for (const r of projs) {
+      const sc = Math.max(hit(r.number), hit(r.name));
+      if (sc && !usedProj.has(r.id)) projRows.push(projRow(r, { group: "project", _s: sc }));
+    }
+    projRows.sort((a, b) => b._s - a._s || String(a.name).localeCompare(String(b.name)));
+    projRows = projRows.slice(0, 20);
+  } else if (focus) {
+    for (const r of projAt(focus)) if (!usedProj.has(r.id)) projRows.push(projRow(r, { group: "project" }));
+  } else {
+    projRows = projs.filter((r) => !usedProj.has(r.id)).sort((a, b) => (b.status === "live") - (a.status === "live") || String(b.number || "").localeCompare(String(a.number || ""))).slice(0, 40).map((r) => projRow(r, { group: "project" }));
+  }
+  for (const r of projRows) usedProj.add(r.projectId);
+  const COLS5 = "id, helpdesk_ref, status, assigned_to, site_code, description, scheduled_at, created_at, data";
+  const NEAR = "MIN(COALESCE(ABS(julianday(COALESCE(scheduled_at, created_at)) - julianday(?)), 99999), COALESCE(ABS(julianday(created_at) - julianday(?)), 99999))";
+  let rows = [];
+  try {
+    if (tl) rows = (await db.prepare(`SELECT ${COLS5} FROM sla_jobs WHERE tenant_id=? AND (helpdesk_ref LIKE ? ESCAPE '\\' OR site_code LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR json_extract(data,'$.siteName') LIKE ? ESCAPE '\\') ORDER BY ${NEAR} LIMIT 150`).bind(tid, like, like, like, like, dayStr, dayStr).all()).results || [];
+    else if (focus) {
+      const nk = numKey(focus);
+      rows = (await db.prepare(`SELECT ${COLS5} FROM sla_jobs WHERE tenant_id=? AND (site_code = ? OR (? <> '' AND site_code <> '' AND site_code NOT GLOB '*[^0-9]*' AND CAST(site_code AS INTEGER) = CAST(? AS INTEGER))) ORDER BY ${NEAR} LIMIT 150`).bind(tid, focus, nk, nk, dayStr, dayStr).all()).results || [];
+    }
+  } catch {
+  }
+  const cand = [];
+  for (const r of rows) {
+    if (usedJobs.has(String(r.id))) continue;
+    let data = {};
+    try {
+      data = JSON.parse(r.data || "{}") || {};
+    } catch {
+    }
+    if (data.fallbackTemplate) continue;
+    const j = jobInfo(r, data, P), pr = projOfJob(j);
+    if (pr) {
+      if (!usedProj.has(pr.id)) {
+        usedProj.add(pr.id);
+        projRows.push(projRow(pr, { group: "project" }));
+      }
+      continue;
+    }
+    cand.push(j);
+  }
+  const taps = await tapsNear(env, tid, cand.map((j) => j.jobId), addDays5(dayStr, -NEAR_JOB_DAYS), addDays5(dayStr, NEAR_JOB_DAYS));
+  const nearRows = [], olderRows = [];
+  for (const j of cand) {
+    const t = taps.get(j.jobId) || [];
+    for (const x of t) {
+      const p = P.person(x.user);
+      const nm = p && p.name || x.user;
+      if (nm && !j.names.includes(nm)) j.names.push(nm);
+    }
+    const n = nearestJobDay(j, t, dayStr) || { day: "", kind: "raised", gap: 99999 };
+    const refHit = !!tl && /\d/.test(tl) && hit(j.ref) >= 70 && lc4(j.ref) !== lc4(j.name);
+    const mine = pk && (j.users.has(pk) || t.some((x) => lc4(x.user) === pk)) ? 1 : 0;
+    const row = jobRow2(j, n, { _s: tl ? Math.max(hit(j.ref), hit(j.code), hit(j.name), 5) : 0, _ref: refHit ? 1 : 0, _mine: mine });
+    if (n.gap <= NEAR_JOB_DAYS || refHit) {
+      row.group = "near";
+      nearRows.push(row);
+    } else {
+      row.group = "older";
+      olderRows.push(row);
+    }
+  }
+  const wk = (r) => r.when && r.when.kind === "worked" ? 1 : 0;
+  nearRows.sort((a, b) => b._ref - a._ref || a.when.gap - b.when.gap || b._mine - a._mine || wk(b) - wk(a) || b._s - a._s);
+  olderRows.sort((a, b) => String(b.when.day).localeCompare(String(a.when.day)));
+  let siteRows = [];
+  const siteRow = (code, name, client) => ({ type: "site", group: "site", code, name: name || code, client: client || "", sub: "No job \u2014 cost to the site only" });
+  if (tl) {
+    try {
+      const srows = (await db.prepare(`SELECT site_number,site_name,client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0 AND (site_number LIKE ? ESCAPE '\\' OR site_name LIKE ? ESCAPE '\\') LIMIT 50`).bind(tid, like, like).all()).results || [];
+      siteRows = srows.map((r) => Object.assign(siteRow(String(r.site_number || "").trim(), r.site_name || r.site_number || "", r.client), { _s: Math.max(hit(r.site_number), hit(r.site_name), 5) })).sort((a, b) => b._s - a._s || String(a.name).localeCompare(String(b.name))).slice(0, 15);
+    } catch {
+    }
+  } else {
+    const seen = /* @__PURE__ */ new Set();
+    for (const c of [focus, ...scans.map((sc) => sc.code)]) {
+      const code = String(c || "").trim();
+      const k = numKey(code) || lc4(code);
+      if (!code || seen.has(k)) continue;
+      seen.add(k);
+      siteRows.push(siteRow(code, st.nameByCode.get(code) || st.nameByCode.get(numKey(code)) || "", st.clientByCode.get(code) || st.clientByCode.get(numKey(code)) || ""));
+    }
+  }
+  const projCodes = new Set([...dayRows, ...projRows].filter((r) => r.type === "project" && r.code).map((r) => lc4(r.code)));
+  siteRows = siteRows.filter((r) => !projCodes.has(lc4(r.code)));
+  const results = [...dayRows.slice(0, 15), ...projRows, ...nearRows.slice(0, 40), ...siteRows, ...older ? olderRows.slice(0, 80) : []].map((r) => {
+    const { _s, _ref, _mine, ...rest } = r;
+    return rest;
+  });
+  let focusName = "";
+  if (focus) focusName = st.nameByCode.get(focus) || st.nameByCode.get(numKey(focus)) || "";
+  return { ok: true, q: term, date: dayStr, person: per ? per.name : "", focus: focus ? { code: focus, name: focusName } : null, results, olderCount: older ? 0 : olderRows.length };
 }
 async function segmentsByDay(env, tid, dayStr) {
   const db = tenantDB(env, tid);
@@ -58001,6 +58414,7 @@ async function assembleDay(env, tid, dayStr, cfg, P) {
     seen.add(lc4(s.username));
   }
   await linker.link(days.filter((d) => d.stored).map((d) => d.stops));
+  await annotateDays(env, tid, dayStr, P, linker, days);
   for (const d of days) finishDay(d, cfg, P);
   const suggestions = (built.suggestions || []).filter((x) => !seen.has(lc4(x.username)));
   return { days, suggestions };
@@ -58727,6 +59141,13 @@ async function handle48(request, env, ctx, url, sess) {
   }
   if (sub === "/sites" && method === "GET") {
     const term = (q.get("q") || "").trim().slice(0, 80);
+    if (DATE_RE.test(q.get("date") || "")) return reply(await pickerSearch(env, tid, {
+      term,
+      dayStr: q.get("date"),
+      forUser: (q.get("user") || "").slice(0, 80),
+      focus: (q.get("code") || "").trim().slice(0, 40),
+      older: q.get("older") === "1"
+    }));
     const tl = term.toLowerCase();
     const like = "%" + term.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
     const scoreOne = (v) => {
@@ -58819,7 +59240,8 @@ async function handle48(request, env, ctx, url, sess) {
     const payload = cleanDay(b.day);
     payload.name = per.name;
     payload.role = per.role;
-    await makeLinker(env, tid).link([payload.stops]);
+    const linker = makeLinker(env, tid);
+    await linker.link([payload.stops]);
     const e = P.effOf(username);
     const missing = missingFor(payload, payRule, e);
     const wasMatched = existing && existing.status === "matched";
@@ -58860,7 +59282,12 @@ async function handle48(request, env, ctx, url, sess) {
       } catch {
       }
     }
-    const out = finishDay(Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload), cfg, P);
+    const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
+    try {
+      await annotateDays(env, tid, dayStr, P, linker, [outDay]);
+    } catch {
+    }
+    const out = finishDay(outDay, cfg, P);
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? "Marked as not worked:" : mode === "reopen" ? "Reopened" : demoted ? "Edited (no longer complete \u2014 back to draft):" : "Saved a draft for";
     return reply({ ok: true, id, status, demoted, day: canMoney2 ? out : stripMoney2(out) }, 200, `${verb} ${per.name} \u2014 ${niceDay(dayStr)}`);
   }

@@ -2720,14 +2720,14 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD 27 Dec 2026)
+## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD + JOB PICKER 27 Dec 2026 — the picker is the "WHICH JOB WAS IT?" block at the end of this section)
 Each morning the office CONFIRMS the PREVIOUS WORKING day's labour per engineer,
 cross-checked against what the portal already holds. The confirmed day
 (`labour_days`) is the source of truth for THIS module's job costing + the weekly
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (128 cases, real SQLite +
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (160 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -2935,6 +2935,57 @@ THIS BLOCK WINS (the older bullets are kept for the reasoning).
   still two separate sign-offs of the same hours; (4) the legacy test row
   (Chris Freeman 14 Dec, confirmed with no finish) is still stored — it shows
   "⚠ incomplete"; reopen or reset it from its card.
+
+**"WHICH JOB WAS IT?" — the picker knows the person and the day (27 Dec 2026, third
+build — Jamie: "how does she look up that job… I don't want labour added to previous
+reactive jobs for the same site… some sites I do 2-3 jobs a week… reference what jobs
+that engineer had scheduled that day… SiteLog also needs to feed into this").**
+- **Labour only ever goes to the job ON THE STOP.** A bare site stop (no job) is
+  costed to the site alone; nothing links a stop to "the latest job at that site".
+- **`GET /labour/sites?q=&date=&user=&code=&older=1`** → `pickerSearch` (the page now
+  always sends `date` + `user`; with no `date` the old search is unchanged). Rows carry
+  `group` + `when {day, kind worked|booked|raised, gap}` + `who` + `desc` + `status` +
+  `why`, in this order: **`day`** = that person's jobs for that day (booked for them,
+  or worked by them on the job app), the project(s)/jobs at any site they **scanned
+  into on SiteLog** that day, and (when the stop already has a site → `code`) the jobs
+  on at that site that day; **`project`**; **`near`** = jobs at the site typed (or the
+  stop's site) within `NEAR_JOB_DAYS` (14) of the day, **nearest first — never
+  newest-first** (a past day being back-filled would be offered the wrong jobs), ties
+  → the person's own job, then a worked job; **`site`** = "No job — cost to the site
+  only" (always offered, even where the site has jobs); **`older`** only with
+  `older=1` (else `olderCount` → the "Show N more jobs further from this day" button).
+  Typing an incident NUMBER (term has a digit, ref ≠ site name) always shows that job
+  whatever its date. **A project's day-jobs are never listed one by one** — they
+  collapse into the project row (`projOfJob`), since their time costs to the project.
+- **A job's date** (`nearestJobDay`) = a day it was worked on the job app
+  (`job_time_segments`, any engineer — `tapsNear`), else a day it was booked
+  (`scheduled_at` + any `engSchedule` slice), else (never booked) the day it was raised.
+- **`dayJobsFor(env,tid,day,P)`** = every job booked for, or worked on, that day by
+  ANYONE (cancelled / standby templates / skipped series days excluded).
+- **Card-only hints, worked out fresh and NEVER stored** (`annotateDays`, run in
+  `assembleDay` and after the write in POST /day; `cleanStop` drops them on save):
+  `s.jobDesc` (the job's first ~110 chars, shown under the stop), `s.jobFar {day,kind}`
+  → warning **`jobdate`** when nothing ties the job to within `FAR_JOB_DAYS` (7) of the
+  day (booked/worked/raised — projects never flagged; and NOT "a different engineer":
+  labourers and mates are never the booked engineer, it would flag every one), and
+  `s.sugg[]` on a job-less, non-project site stop (a SiteLog scan, or a typed site) =
+  up to 3 jobs on at that site that day → one-tap chips + warning **`nojob`**. Both
+  warnings keep the day out of "Confirm N ready days"; a human Confirm accepts them.
+- **Page:** picker titled "Which job was it? — <first name>, <day>", grouped two-line
+  rows, 250 ms debounce, one letter isn't a search; `hintHtml`/`wireHints` + a
+  `.shint` block UNDER each stop (patched in place after a save — typing is never
+  disturbed). `.cbody>*{min-width:0}` + `minmax(0,1fr)` stop long text widening a card
+  (it used to push the totals column off-screen), and ≤620px a stop's times drop under
+  its name (they ran off the side on a phone).
+- **Row reads:** `ensureTables` adds `idx_sla_jobs_sched (tenant_id, scheduled_at)`,
+  `idx_jts_started (tenant_id, started_at)`, `idx_jts_job (tenant_id, job_id)` — neither
+  table had a date index, so every "this day" query scanned the whole table. The picker
+  keeps the site map (60 s) and the person's day context (30 s) per isolate
+  (`PICK_MEMO` — values only, never a promise). A typed search is still one scan of
+  `sla_jobs` (LIKE on ref / site / description), as the old picker was.
+- **Known gaps:** a job whose only link to a day is one engineer's `engSchedule` slice
+  isn't in `dayJobsFor` (it still ranks first when the site is typed); jobs from before
+  the portal live in `sla_jobs_archive` and are never offered.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

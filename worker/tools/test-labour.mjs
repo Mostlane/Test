@@ -98,6 +98,20 @@ function makeEnv() {
   // …and he ALSO put 6 hours on his own timesheet for a job at that store that day.
   J("J11", "00035300", "Scheduled", "Sam Sheet", "0217", "2026-11-11T08:00:00Z", { siteName: "Bearwood Store", assignedEngineers: ["Sam Sheet"] });
   seg.run("Sam Sheet", "J11", "00035300", "Bearwood Store", "2026-11-11T09:00:00Z", "2026-11-11T15:00:00Z", "onsite", null, null, "timesheet");
+  // "Which job is it?" — one store with several jobs, some of them weeks apart.
+  // The day being entered is Wed 18 Nov.
+  site.run("retail", "0300", "Harbour Store", "PO2 2AA");
+  const K = (id, ref, desc, status, who, when, created) => job.run(id, ref, desc, status, who, "0300", when, created, JSON.stringify({ siteName: "Harbour Store", assignedEngineers: who ? [who] : [] }));
+  K("K1", "00040001", "Blocked toilet in staff WC", "Complete", "Tom Taps", "2026-11-17T09:00:00Z", "2026-11-16T10:00:00Z");       // the day before
+  K("K2", "00040002", "Replace shop floor light", "Scheduled", "Cara Commute", "2026-11-19T09:00:00Z", "2026-11-17T10:00:00Z");   // the day after
+  K("K3", "00040003", "Door closer adjustment", "Scheduled", "Tom Taps", "2026-12-10T09:00:00Z", "2026-12-08T10:00:00Z");         // the NEWEST job — three weeks later
+  K("K4", "00040004", "Old leak repair", "Closed Jobs", "", null, "2026-10-01T10:00:00Z");                                       // never booked, done in October
+  K("K5", "00040005", "Fit new socket in the office", "In Progress", "", null, "2026-11-01T10:00:00Z");                          // never booked, worked ON the day
+  K("KD", "00040010", "Repair the stockroom door", "Scheduled", "Cara Commute", "2026-11-18T09:00:00Z", "2026-11-17T12:00:00Z");  // booked FOR the day
+  seg.run("Tom Taps", "K4", "00040004", "Harbour Store", "2026-10-02T09:00:00Z", "2026-10-02T11:00:00Z", "onsite", null, null, null);
+  seg.run("Mo Mate", "K5", "00040005", "Harbour Store", "2026-11-18T10:00:00Z", "2026-11-18T12:00:00Z", "onsite", null, null, null);
+  // The SiteLog-only labourer scans into that store on the day (no portal login, no booking).
+  sl.prepare("INSERT INTO visits VALUES ('v6','p2','0300',?,?,0,NULL)").run("2026-11-18 08:00:00", "2026-11-18 15:30:00");
   // Hal is on approved leave Tue–Wed.
   db.prepare("INSERT INTO holidays VALUES ('h1',1,'Hal Holiday',?,?,'Holiday','','Approved')").run(TUE, WED);
   // Olly's office clock, Monday.
@@ -132,7 +146,7 @@ const who = (r, name) => (r.j.days || []).find(d => d.username === name);
 const stop = (a, l, x = {}) => ({ kind: "site", name: "Bearwood Store", code: "0217", arrive: a, leave: l, ...x });
 
 const { env, db } = makeEnv();
-const { computeDay, missingFor, allocateDay, buildJobCosts, everydaySet, prevWorkingDay, NO_EFF } = labour.__test;
+const { computeDay, missingFor, allocateDay, buildJobCosts, everydaySet, prevWorkingDay, nearestJobDay, jobDesc, NO_EFF } = labour.__test;
 const cfg0 = { capMins: 30, fuelCompanyPerMile: 0.5, fuelAllowancePerMile: 0.45, payRules: {} };
 
 // ── pay maths ───────────────────────────────────────────────────────────────
@@ -410,6 +424,72 @@ r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&code=P0922");
 ok("a project on its own site opens from the project hub, named as the project", r.j.row && r.j.row.key === "c:p0922" && r.j.row.name === "Advice Centre" && r.j.row.projectId === "PRJ-a", r.j.row && [r.j.row.key, r.j.row.name]);
 r = await call(env, DIR, "GET", "/labour/jobcosts?job=J1&from=" + MON2 + "&to=" + SAT2);
 ok("Tom's job gets his on-site wages, his paid driving and his fuel", r.j.row && r.j.row.fuel === 8 && r.j.row.miles === 20 && r.j.row.driveMins === 80 && Math.abs(r.j.row.wagesSite + r.j.row.wagesDrive - 179.67) < 0.011 && r.j.row.wagesDrive > 0, r.j.row && [r.j.row.fuel, r.j.row.miles, r.j.row.driveMins, r.j.row.wagesSite, r.j.row.wagesDrive]);
+
+// ── which job is it? the picker knows the person and the day ────────────────
+const D = "2026-11-18";
+const pickFor = (u, extra) => call(env, OFF, "GET", "/labour/sites?date=" + D + "&user=" + encodeURIComponent(u) + (extra || ""));
+const grp = (res, g) => res.j.results.filter(x => x.group === g);
+r = await pickFor("Cara Commute");
+ok("the picker opens on that engineer's own jobs for that day", r.j.results[0].group === "day" && r.j.results[0].jobId === "KD" && /Booked on it/.test(r.j.results[0].why), r.j.results.slice(0, 3));
+ok("…each row says when, who and what", r.j.results[0].when.day === D && r.j.results[0].who === "Cara Commute" && r.j.results[0].desc === "Repair the stockroom door", r.j.results[0]);
+ok("…with the live projects underneath, and no other store's jobs", grp(r, "project").length >= 3 && grp(r, "near").length === 0 && grp(r, "day").length === 1, r.j.results.map(x => x.group));
+r = await pickFor("Mo Mate");
+ok("a job they worked on the app that day leads the list, though it was never booked", r.j.results[0].jobId === "K5" && /Worked on it/.test(r.j.results[0].why), r.j.results[0]);
+r = await pickFor(zed);
+ok("a SiteLog-only person is offered the jobs at the site they scanned into", grp(r, "day").map(x => x.jobId).join() === "K5,KD" && grp(r, "day").every(x => /scanned into 08:00–15:30/.test(x.why)), grp(r, "day"));
+ok("…and can still choose the site with no job", r.j.results.some(x => x.type === "site" && x.code === "0300" && /No job/.test(x.sub)), r.j.results.filter(x => x.type === "site"));
+r = await pickFor(zed.replace("x:", "x:nobody-"));
+ok("an unknown person just gets the projects — nothing breaks", r.status === 200 && grp(r, "day").length === 0);
+r = await pickFor("Tom Taps", "&q=harbour");
+const nearIds = grp(r, "near").map(x => x.jobId);
+ok("typing a site lists its jobs NEAREST the day first — not the newest", nearIds.length === 4 && nearIds.slice(0, 2).sort().join() === "K5,KD" && nearIds.slice(2).join() === "K1,K2", nearIds);
+ok("…a job worked that day shows who worked it", grp(r, "near").find(x => x.jobId === "K5").who === "Mo Mate" && grp(r, "near").find(x => x.jobId === "K5").when.kind === "worked", grp(r, "near").find(x => x.jobId === "K5"));
+ok("jobs weeks away are held back", r.j.olderCount === 2 && !r.j.results.some(x => x.jobId === "K3" || x.jobId === "K4"), [r.j.olderCount, nearIds]);
+ok("the bare site is still offered beside its jobs", r.j.results.some(x => x.type === "site" && x.code === "0300"), r.j.results.map(x => x.type));
+r = await pickFor("Tom Taps", "&q=harbour&older=1");
+ok("…and shown on request, most recent first", grp(r, "older").map(x => x.jobId).join() === "K3,K4" && grp(r, "older")[0].when.kind === "booked" && grp(r, "older")[1].when.kind === "raised", grp(r, "older").map(x => [x.jobId, x.when]));
+r = await pickFor("Tom Taps", "&q=00040003");
+ok("typing the incident number finds the job whatever its date", grp(r, "near").length === 1 && grp(r, "near")[0].jobId === "K3" && grp(r, "near")[0].when.gap === 22, r.j.results.map(x => [x.jobId, x.group]));
+r = await pickFor("Tom Taps", "&q=liss&older=1");
+ok("a job with no number (its reference is the site name) is still ordered by date", grp(r, "near").map(x => x.jobId).join() === "J10" && grp(r, "older").map(x => x.jobId).sort().join() === "J3,J4,J7", r.j.results.map(x => [x.jobId, x.group, x.when && x.when.gap]));
+r = await pickFor("Tom Taps", "&q=advice&older=1");
+ok("a project is offered once — never its day-jobs one by one", r.j.results.filter(x => x.type === "project" && x.code === "P0922").length === 1 && !r.j.results.some(x => x.type === "incident"), r.j.results.map(x => [x.type, x.code, x.jobId]));
+r = await call(env, OFF, "GET", "/labour/sites?date=" + MON + "&user=" + encodeURIComponent("Sam Sheet"));
+ok("an engineer booked on a project that day gets the project first", r.j.results[0].type === "project" && r.j.results[0].projectId === "PRJ-a" && r.j.results[0].group === "day" && r.j.results.filter(x => x.projectId === "PRJ-a").length === 1, r.j.results.slice(0, 3));
+r = await pickFor("Tom Taps", "&code=300");
+ok("a stop that already has a site opens on that site's jobs (store 300 is 0300)", grp(r, "day").map(x => x.jobId).join() === "K5,KD" && grp(r, "near").map(x => x.jobId).join() === "K1,K2" && r.j.focus.name === "Harbour Store" && r.j.olderCount === 2, r.j.results.map(x => [x.jobId, x.group]));
+ok("the picker carries no money", !/orderValue|"rate"|"pay"/.test(JSON.stringify(r.j)));
+ok("the nearest date is the day it was worked, before the day it was booked", nearestJobDay({ sched: ["2026-11-10"], created: "2026-11-01" }, [{ day: D }], D).kind === "worked" && nearestJobDay({ sched: ["2026-11-10"], created: "2026-11-01" }, [], D).gap === 8);
+ok("a long description is cut to one line", jobDesc("Line one\n\nline   two " + "x".repeat(200)).length <= 110 && !/\n|  /.test(jobDesc("Line one\n\nline   two")), jobDesc("Line one\n\nline   two"));
+
+// ── the day card: a scan with no job, and a job from the wrong week ─────────
+r = await call(env, OFF, "GET", "/labour/day?date=" + D);
+const zD = who(r, zed);
+ok("a SiteLog scan with no job is offered the jobs on at that site that day", zD && zD.stops.length === 1 && !zD.stops[0].jobId && (zD.stops[0].sugg || []).map(x => x.jobId).join() === "K5,KD" && zD.stops[0].sugg[0].who === "Mo Mate", zD && zD.stops);
+ok("…and the day is flagged until someone decides", zD.warn.some(w => w.k === "nojob" && /2 jobs were booked or worked there/.test(w.msg)) && zD.ready === false, zD.warn);
+ok("the engineer booked there has the job on their own card already", who(r, "Cara Commute").stops.some(s => s.jobId === "KD" && s.jobDesc === "Repair the stockroom door"), who(r, "Cara Commute").stops);
+zD.stops[0].jobId = "K5"; zD.stops[0].ref = "00040005"; zD.stops[0].siteType = "incident";
+r = await call(env, OFF, "POST", "/labour/day", { date: D, username: zed, mode: "confirm", day: zD });
+ok("picking the job clears the flag and shows what the job is", r.j.ok && !r.j.day.warn.some(w => w.k === "nojob" || w.k === "jobdate") && r.j.day.stops[0].jobDesc === "Fit new socket in the office" && !r.j.day.stops[0].sugg, r.j.day && [r.j.day.warn, r.j.day.stops[0]]);
+const storedZ = JSON.parse(db.prepare("SELECT data FROM labour_days WHERE id=?").get(D + ":" + zed.toLowerCase()).data);
+ok("none of the card-only hints are stored with the day", storedZ.stops[0].jobId === "K5" && !("jobDesc" in storedZ.stops[0]) && !("sugg" in storedZ.stops[0]) && !("jobFar" in storedZ.stops[0]), storedZ.stops[0]);
+r = await call(env, DIR, "GET", "/labour/jobcosts?job=K5&from=" + D + "&to=" + D);
+ok("the scan's time is now costed to that job", r.j.row && r.j.row.people.some(p => p.name === "Zed Scanner" && p.siteMins === 450 && p.wages === 112), r.j.row && r.j.row.people);
+const tomD = { stops: [stop("08:00", "12:00", { name: "Harbour Store", code: "0300", jobId: "K3", ref: "00040003" })], leftHome: "07:30", gotHome: "12:30", fuel: "company" };
+const flag = async () => (await call(env, OFF, "POST", "/labour/day", { date: D, username: "Tom Taps", mode: "save", day: tomD })).j.day;
+let fd = await flag();
+ok("a job booked for a different week is flagged on the card", fd.warn.some(w => w.k === "jobdate" && /00040003\) was booked for Thu 10 Dec/.test(w.msg)) && fd.ready === false, fd.warn);
+tomD.stops[0].jobId = "K4"; tomD.stops[0].ref = "00040004"; fd = await flag();
+ok("…so is an old job that was never booked", fd.warn.some(w => w.k === "jobdate" && /raised on Thu 1 Oct and never booked/.test(w.msg)), fd.warn);
+tomD.stops[0].jobId = "K5"; tomD.stops[0].ref = "00040005"; fd = await flag();
+ok("an old job someone worked on that very day is not flagged", !fd.warn.some(w => w.k === "jobdate"), fd.warn);
+tomD.stops[0].jobId = "K1"; tomD.stops[0].ref = "00040001"; fd = await flag();
+ok("a job booked the day before is not flagged", !fd.warn.some(w => w.k === "jobdate") && fd.stops[0].jobDesc === "Blocked toilet in staff WC", fd.warn);
+tomD.stops[0] = stop("08:00", "12:00", { name: "Advice Centre", code: "P0922", jobId: "J2" }); fd = await flag();
+ok("a project is never flagged — it runs for months", !fd.warn.some(w => w.k === "jobdate" || w.k === "nojob"), fd.warn);
+tomD.stops[0] = stop("08:00", "12:00", { name: "Harbour Store", code: "0300" }); fd = await flag();
+ok("a typed stop at a site with jobs on that day gets the same prompt after saving", fd.warn.some(w => w.k === "nojob") && (fd.stops[0].sugg || []).map(x => x.jobId).join() === "K5,KD", [fd.warn, fd.stops[0]]);
+await call(env, OFF, "POST", "/labour/day/remove", { date: D, username: "Tom Taps" });
 
 // ── alerts: nothing sends until switched on, then once a day ────────────────
 mails.length = 0;

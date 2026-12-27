@@ -67,7 +67,8 @@
   .caret{color:var(--soft);font-size:13px;width:16px;text-align:center;transition:transform .15s}
   .card.open .caret{transform:rotate(90deg)}
   .cbody{border-top:1px solid var(--line);padding:14px;display:grid;gap:14px}
-  @media(min-width:720px){.cbody{grid-template-columns:1fr 250px}}
+  @media(min-width:720px){.cbody{grid-template-columns:minmax(0,1fr) 250px}}
+  .cbody>*{min-width:0}
 
   .seg{display:inline-flex;border:1px solid #ccd5dd;border-radius:9px;overflow:hidden}
   .seg button{border:none;background:var(--card);padding:7px 12px;font:600 12.5px var(--font);cursor:pointer;color:var(--muted)}
@@ -80,6 +81,22 @@
   .node .body{flex:1;min-width:0}
   .node .title{font-weight:700;font-size:13.5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .node .dur{font-size:11.5px;color:var(--muted);font-weight:600}
+  /* Phone: a stop's times drop under its name (they used to run off the side). */
+  @media(max-width:620px){
+    .node.site,.node.supp{flex-wrap:wrap;row-gap:6px}
+    .node.site .times,.node.supp .times{flex:1 1 100%;justify-content:flex-start;padding-left:36px}
+    .node .body .sitepick{max-width:100%}
+    .seg{display:flex;flex-wrap:wrap;max-width:100%}
+    .seg button{flex:1 1 auto}
+  }
+  .shint{margin:-4px 0 6px 36px}
+  .shint:empty{display:none}
+  .jdesc{font-size:11.5px;color:var(--soft);margin-top:2px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .jsugg{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .jsugg .jl{font-size:11.5px;color:#92400e;font-weight:700}
+  .jchip{font:inherit;font-size:12px;line-height:1.35;border:1px solid var(--warnln);background:var(--warnbg);color:#7a3d06;border-radius:12px;padding:6px 11px;cursor:pointer;max-width:100%;text-align:left}
+  .jchip:hover,.jchip:focus{background:#fde9c8;outline:none}
+  .jchip .jd{font-weight:400}
   .node .times{display:flex;align-items:center;gap:6px;flex:none}
   .cat{font-size:10px;font-weight:800;color:#fff;padding:1px 7px;border-radius:6px}
   .src{font-size:9.5px;font-weight:800;letter-spacing:.3px;color:#166534;background:var(--okbg);border:1px solid var(--okln);padding:1px 5px;border-radius:5px;text-transform:uppercase}
@@ -915,7 +932,19 @@
       ".spk-hint{margin:8px 16px 0;font-size:11.5px;color:var(--soft);line-height:1.4}"+
       ".spk-list{margin:10px 8px 10px;overflow:auto;flex:1}"+
       ".spk-note{padding:16px;color:var(--soft);font-size:13px;text-align:center;line-height:1.5}"+
-      ".spk-row{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:none;border-radius:9px;background:none;padding:9px 10px;cursor:pointer;font:inherit}"+
+      ".spk-row{display:flex;align-items:flex-start;gap:8px;width:100%;text-align:left;border:none;border-radius:9px;background:none;padding:8px 10px;cursor:pointer;font:inherit}"+
+      ".spk-main{flex:1;min-width:0;display:block}"+
+      ".spk-l1{display:flex;align-items:center;gap:6px;min-width:0}"+
+      ".spk-l2{display:block;font-size:11.5px;color:var(--soft);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"+
+      ".spk-why{display:block;font-size:11px;color:#17603a;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"+
+      ".spk-when{font-size:11px;font-weight:700;color:var(--soft);white-space:nowrap;flex:none}"+
+      ".spk-when.same{color:#17603a}"+
+      ".spk-grp{font-size:10.5px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);padding:12px 10px 4px}"+
+      ".spk-grp:first-child{padding-top:2px}"+
+      ".spk-more{display:block;width:calc(100% - 20px);margin:8px 10px 4px;padding:9px 10px;border:1px dashed var(--line2);border-radius:9px;background:none;font:inherit;font-size:12.5px;color:var(--brand);cursor:pointer}"+
+      ".spk-more:hover,.spk-more:focus{background:var(--chip);outline:none}"+
+      ".spk-tag{margin-top:1px}"+
+      "@media(max-width:560px){.spk-l2{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.spk-back{padding:14px 8px}}"+
       ".spk-row:hover,.spk-row:focus{background:var(--chip);outline:none}"+
       ".spk-tag{font-size:10.5px;border-radius:6px;padding:1px 6px;white-space:nowrap;flex:none}"+
       ".spk-tag.proj{color:#5b21b6;background:#f3ecff;border:1px solid #d9c7f5}"+
@@ -926,49 +955,65 @@
       ".spk-sub{font-size:11px;color:var(--soft);flex:none;max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}";
     document.head.appendChild(st);
   }
-  var PICK={d:null,i:null,el:null,timer:null,seq:0};
+  var PICK={d:null,i:null,el:null,timer:null,seq:0,older:false,focus:""};
   function buildPicker(){
     if(PICK.el) return PICK.el;
     injectPickCss();
     var back=document.createElement("div"); back.className="spk-back"; back.hidden=true;
     back.innerHTML='<div class="spk" role="dialog" aria-modal="true" aria-label="Pick a site">'+
-      '<div class="spk-head"><b>Pick project · incident · site</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
-      '<input class="spk-q" type="search" placeholder="Search projects, incidents, sites…" autocomplete="off">'+
-      '<div class="spk-hint">Time logged on this stop is job-costed to what you pick — it must be a known project, incident or site, never free text.</div>'+
+      '<div class="spk-head"><b class="spk-ttl">Which job was it?</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
+      '<input class="spk-q" type="search" placeholder="Type a site name, incident number or project…" autocomplete="off">'+
+      '<div class="spk-hint">This stop\'s time and travel are costed to what you pick. Jobs nearest this day are listed first.</div>'+
       '<div class="spk-list"></div></div>';
     document.body.appendChild(back);
     back.addEventListener("click",function(e){ if(e.target===back) closePicker(); });
     back.querySelector(".spk-x").onclick=closePicker;
     var qi=back.querySelector(".spk-q");
-    qi.addEventListener("input",function(){ clearTimeout(PICK.timer); PICK.timer=setTimeout(runPickSearch,180); });
+    qi.addEventListener("input",function(){ PICK.older=false; clearTimeout(PICK.timer); PICK.timer=setTimeout(runPickSearch,250); });
     qi.addEventListener("keydown",function(e){ if(e.key==="Escape") closePicker(); });
     PICK.el=back; return back;
   }
   function openSitePicker(d,i){
     if(!d||i==null||!d.stops||!d.stops[i]) return;
-    var back=buildPicker(); PICK.d=d; PICK.i=i; PICK.seq++;
+    var back=buildPicker(); PICK.d=d; PICK.i=i; PICK.seq++; PICK.older=false;
+    var cur=d.stops[i]; PICK.focus=(cur.kind!=="supplier"&&cur.code)?String(cur.code):"";   // a stop that already has a site opens on that site's jobs
     back.hidden=false; document.documentElement.style.overflow="hidden";
     var qi=back.querySelector(".spk-q"); qi.value="";
-    back.querySelector(".spk-list").innerHTML='<div class="spk-note">Loading projects…</div>';
+    back.querySelector(".spk-ttl").textContent="Which job was it? — "+String(d.name||"").split(" ")[0]+", "+fmtShort(d.day||iso(selDate));
+    back.querySelector(".spk-list").innerHTML='<div class="spk-note">Loading…</div>';
     runPickSearch();
     setTimeout(function(){ try{ qi.focus(); }catch(e){} },30);
   }
   function closePicker(){ if(PICK.el) PICK.el.hidden=true; document.documentElement.style.overflow=""; PICK.d=null; PICK.i=null; }
   function runPickSearch(){
     var back=PICK.el; if(!back||back.hidden) return;
-    var term=back.querySelector(".spk-q").value.trim();
+    var term=back.querySelector(".spk-q").value.trim(); if(term.length<2) term="";   // one letter isn't a search
     var list=back.querySelector(".spk-list");
     var seq=++PICK.seq;
-    api("/labour/sites?q="+encodeURIComponent(term)).then(function(r){
+    var d=PICK.d||{}, day=d.day||iso(selDate), first=String(d.name||"").split(" ")[0]||"them";
+    var qs="q="+encodeURIComponent(term)+"&date="+encodeURIComponent(day)+"&user="+encodeURIComponent(d.username||"")+
+      ((!term&&PICK.focus)?"&code="+encodeURIComponent(PICK.focus):"")+(PICK.older?"&older=1":"");
+    api("/labour/sites?"+qs).then(function(r){
       if(seq!==PICK.seq) return;              // a newer keystroke superseded this
       if(!r.ok){ list.innerHTML='<div class="spk-note">'+esc(errText(r,"Couldn't search right now — try again."))+'</div>'; return; }
-      var rs=(r.j&&r.j.results)||[];
-      if(!rs.length){ list.innerHTML='<div class="spk-note">No match. If it\'s missing, add the project (Projects) or site (Sites) first — then it will appear here.</div>'; return; }
-      list.innerHTML=rs.map(function(x,idx){
+      var rs=(r.j&&r.j.results)||[], more=(r.j&&r.j.olderCount)||0, fo=r.j&&r.j.focus;
+      if(!rs.length&&!more){ list.innerHTML='<div class="spk-note">'+(term?"Nothing found for that. Check the spelling — or add the project (Projects) or site (Sites) first, then it will appear here.":"Nothing to suggest — type a site name, incident number or project.")+'</div>'; return; }
+      var heads={ day:first+"'s day — "+fmtShort(day), project:"Projects", near:(!term&&fo)?("Jobs at "+(fo.name||"this site")+" within two weeks"):"Jobs within two weeks of this day", site:"No job", older:"Further from this day" };
+      var h="", last="";
+      if(!term && !rs.some(function(x){ return x.group==="day"; })) h+='<div class="spk-note" style="padding:6px 10px 2px;text-align:left">Nothing was booked, worked or scanned for '+esc(first)+' that day'+(fo?" at this site":"")+'. Type a site name to find the job.</div>';
+      rs.forEach(function(x,idx){
+        if(x.group!==last){ last=x.group; h+='<div class="spk-grp">'+esc(heads[x.group]||"")+'</div>'; }
         var tag=x.type==="project"?'<span class="spk-tag proj">📁 Project</span>':x.type==="incident"?'<span class="spk-tag inc">🛠 Incident</span>':'<span class="spk-tag site">📍 Site</span>';
-        return '<button type="button" class="spk-row" data-ri="'+idx+'">'+tag+'<span class="spk-nm">'+esc(x.name||"")+'</span>'+(x.code?'<span class="spk-cd">'+esc(x.code)+'</span>':'')+'<span class="spk-sub">'+esc(x.sub||"")+'</span></button>';
-      }).join("");
+        var w=x.when, when="";
+        if(x.type==="incident"&&w&&w.day) when='<span class="spk-when'+(w.gap===0?" same":"")+'">'+(w.kind==="worked"?"Worked ":w.kind==="booked"?"Booked ":"Raised ")+(w.gap===0?"that day":esc(fmtShort(w.day)))+'</span>';
+        var l2=x.type==="incident" ? [x.ref,x.who,x.status,x.desc].filter(Boolean).join(" · ") : (x.sub||"");
+        h+='<button type="button" class="spk-row" data-ri="'+idx+'">'+tag+'<span class="spk-main"><span class="spk-l1"><span class="spk-nm">'+esc(x.name||"")+'</span>'+(x.code?'<span class="spk-cd">'+esc(x.code)+'</span>':'')+when+'</span>'+
+          (l2?'<span class="spk-l2">'+esc(l2)+'</span>':'')+(x.why?'<span class="spk-why">'+esc(x.why)+'</span>':'')+'</span></button>';
+      });
+      if(more) h+='<button type="button" class="spk-more">Show '+more+' more job'+(more>1?"s":"")+' further from this day</button>';
+      list.innerHTML=h;
       list.querySelectorAll(".spk-row").forEach(function(b){ b.onclick=function(){ choosePick(rs[+b.dataset.ri]); }; });
+      var mb=list.querySelector(".spk-more"); if(mb) mb.onclick=function(){ PICK.older=true; runPickSearch(); };
     });
   }
   function choosePick(r){
@@ -977,9 +1022,29 @@
     s.name=r.name||""; s.code=r.code||""; s.siteType=r.type||"";
     s.projectId=r.projectId||null; s.jobId=r.jobId||null; s.ref=r.ref||"";
     s.picked=true; s.cat=null;                 // the server works out the costing category from the site + job
+    if(r.jobId&&r.desc) s.jobDesc=r.desc; else delete s.jobDesc;
+    delete s.sugg; delete s.jobFar;
     closePicker(); renderDay(); markDirty(d);
   }
 
+  function hintHtml(s,i){
+    if(!s||s.kind==="supplier") return "";
+    var h="";
+    if(s.jobId&&s.jobDesc) h+='<div class="jdesc" title="'+esc(s.jobDesc)+'">'+esc(s.jobDesc)+'</div>';
+    if(!s.jobId&&s.sugg&&s.sugg.length&&!LOCKED){
+      h+='<div class="jsugg"><span class="jl">'+(s.sugg.length===1?"A job was on here that day:":"Jobs on here that day:")+'</span>'+
+        s.sugg.map(function(j,k){ return '<button type="button" class="jchip" data-sj="'+i+':'+k+'" title="Cost this stop to that job">🛠 '+esc(j.ref||"Job")+(j.who?' · '+esc(j.who):'')+(j.desc?' · <span class="jd">'+esc(j.desc)+'</span>':'')+'</button>'; }).join("")+'</div>';
+    }
+    return h;
+  }
+  function wireHints(card,d){
+    card.querySelectorAll("[data-sj]").forEach(function(b){ b.onclick=function(){
+      var p=b.dataset.sj.split(":"), s=d.stops[+p[0]], j=s&&s.sugg&&s.sugg[+p[1]]; if(!s||!j) return;
+      s.jobId=j.jobId; s.ref=j.ref||""; s.siteType="incident"; s.picked=true; s.cat=null;
+      if(j.desc) s.jobDesc=j.desc; delete s.sugg; delete s.jobFar;
+      renderDay(); markDirty(d);
+    }; });
+  }
   function stopNode(s,i,d){
     var site=s.kind!=="supplier"; var ic=site?"📍":"🛒"; var cls=site?"site":"supp";
     var head;
@@ -998,7 +1063,8 @@
     var needOut=!(s.leave||s.mins>0);
     return '<div class="node '+cls+'"><span class="ic">'+ic+'</span><div class="body"><div class="title">'+head+'</div><div class="dur" data-dur="'+i+'">'+esc(durText(s))+'</div></div>'+
       '<div class="times"><span class="tlab">in</span><input type="time" step="60" value="'+esc(s.arrive||"")+'" data-k="arrive" data-si="'+i+'"'+(LOCKED?" disabled":"")+'><span class="tlab">out</span><input type="time" step="60" value="'+esc(s.leave||"")+'" data-k="leave" data-si="'+i+'" class="'+(needOut?"miss":"")+'"'+(LOCKED?" disabled":"")+'>'+
-      (LOCKED?"":'<button type="button" class="xstop" data-rm="'+i+'" title="Remove this stop" aria-label="Remove this stop">✕</button>')+'</div></div>';
+      (LOCKED?"":'<button type="button" class="xstop" data-rm="'+i+'" title="Remove this stop" aria-label="Remove this stop">✕</button>')+'</div></div>'+
+      '<div class="shint" data-hint="'+i+'">'+hintHtml(s,i)+'</div>';   // under the stop, full width: what the job is · jobs on here that day
   }
   // One journey: the drive INTO stop i (or "home"), timed from the times typed
   // around it, plus its miles from the tracker.
@@ -1048,6 +1114,7 @@
     var nl=card.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); };
     card.querySelectorAll("[data-matchpick]").forEach(function(b){ b.onclick=function(){ matchMate(d.username, b.dataset.matchpick); }; });
     card.querySelectorAll("[data-pick]").forEach(function(b){ b.onclick=function(){ openSitePicker(d, +b.dataset.pick); }; });
+    wireHints(card,d);
   }
   // An explicit action (confirm / didn't work / reopen): save, then rebuild the list.
   function act1(d,mode){
@@ -1105,7 +1172,9 @@
     ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
     d.stored=true;
     var ss=sd.stops||[];
-    if(ss.length===(d.stops||[]).length) ss.forEach(function(x,i){ var s=d.stops[i]; ["code","cat","jobId","ref","projectId","siteType"].forEach(function(k){ if(!s[k]&&x[k]) s[k]=x[k]; }); });
+    if(ss.length===(d.stops||[]).length) ss.forEach(function(x,i){ var s=d.stops[i]; ["code","cat","jobId","ref","projectId","siteType"].forEach(function(k){ if(!s[k]&&x[k]) s[k]=x[k]; });
+      // card-only hints (what the job is · wrong-week flag · jobs on here that day) — only while the stop still points at the same job
+      if(String(x.jobId||"")===String(s.jobId||"")) ["jobDesc","jobFar","sugg"].forEach(function(k){ if(x[k]!==undefined) s[k]=x[k]; else delete s[k]; }); });
   }
   // Refresh a card's figures in place (keeps the cursor where it is).
   function patchCard(d){
@@ -1117,6 +1186,8 @@
     if(q(".flags")) q(".flags").innerHTML=flagsHtml(d);
     var tot=q(".tot"); if(tot){ tot.innerHTML=totHtml(d); var nl=tot.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); }; }
     refreshLegs(card,d);
+    card.querySelectorAll("[data-hint]").forEach(function(el){ var i=+el.dataset.hint, s=(d.stops||[])[i]; if(s) el.innerHTML=hintHtml(s,i); });
+    wireHints(card,d);
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
     card.classList.toggle("done",d.status==="ok"||d.status==="matched");
