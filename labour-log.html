@@ -158,6 +158,18 @@
   .calhdr .calmid{flex:1;min-width:140px;text-align:center}
   .calhdr .calbig{font-size:17px;font-weight:800;color:var(--brand)}
   .calhdr .calsub{font-size:12px;color:var(--muted);font-weight:600}
+  /* SiteLog sign-ins with no sign-out, still waiting for a finish time */
+  #nosignBox{background:var(--badbg);border:1px solid var(--badln);border-radius:14px;margin-bottom:12px;overflow:hidden}
+  .nshead{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:11px 13px;cursor:pointer;font-size:13px;line-height:1.4;color:#b91c1c}
+  .nshead b{color:var(--fg)}
+  .nshead .chev{font-size:13px;flex:none}
+  .nslist{max-height:60vh;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--card);border-top:1px solid var(--badln)}
+  .nsmon{position:sticky;top:0;background:var(--bg);font-size:11px;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:var(--muted);padding:6px 13px;border-bottom:1px solid var(--line)}
+  .nsrow{all:unset;box-sizing:border-box;display:grid;grid-template-columns:86px minmax(0,1fr);column-gap:10px;width:100%;padding:8px 13px;border-bottom:1px solid var(--line);cursor:pointer;font-size:12.5px;line-height:1.35}
+  .nsrow:active{background:var(--bg)}
+  .nsrow .d{color:var(--muted);font-weight:700;white-space:nowrap}
+  .nsrow .n{font-weight:700;color:var(--fg);min-width:0}
+  .nsrow .s{grid-column:2;color:var(--muted);font-size:11.5px;min-width:0;overflow-wrap:anywhere}
   .callegend{display:flex;gap:14px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);font-weight:600;margin:0 0 10px;padding:0 2px}
   .callegend .lg{display:inline-flex;align-items:center;gap:5px}
   .callegend .dot{width:12px;height:12px;border-radius:3px;display:inline-block;border:1px solid}
@@ -299,6 +311,7 @@
 
   <!-- CALENDAR -->
   <section data-pane="cal" hidden>
+    <div id="nosignBox" hidden></div>
     <div class="calhdr">
       <button class="dstep" id="calPrev" aria-label="Previous month">‹</button>
       <div class="calmid"><div class="calbig" id="calBig">—</div><div class="calsub">Tap a day to open it</div></div>
@@ -387,6 +400,9 @@
   function toMin(t){ if(!t||!/^\d\d:\d\d$/.test(t))return null; var p=t.split(":"); return (+p[0])*60+(+p[1]); }
   function lcU(d){ return String(d&&d.username||d||"").toLowerCase(); }
   function isDone(d){ return d.status==="ok"||d.status==="matched"||d.status==="off"||d.status==="none"; }
+  // A SiteLog sign-in with no sign-out: not counted until someone types the finish in
+  // (straight from SiteLog, or a saved draft that still has no finish).
+  function isHeld(d){ return d.status==="held" || (!!d.noSign && !isDone(d)); }
   function toast(msg){ if(window.MLUI&&MLUI.toast) MLUI.toast(msg); else { var s=$("#dayState"); if(s){ s.textContent=msg; s.className="savestate"; } } }
   function confirmBox(msg,opts){ return window.MLUI&&MLUI.confirm ? MLUI.confirm(msg,opts||{}) : Promise.resolve(window.confirm(msg)); }
   // The previous WORKING day (Mon → Fri): the office completes that, not Sunday.
@@ -416,7 +432,7 @@
   $$("#tabs button").forEach(function(b){ b.onclick=function(){ flushAll().then(function(){
     if(b.dataset.tab==="cost"){ location.href="/job-costs.html"; return; }
     gotoTab(b.dataset.tab);
-    if(b.dataset.tab==="people") loadPeople(); else if(b.dataset.tab==="cal") loadMonth(); else if(b.dataset.tab==="week") loadWeek();
+    if(b.dataset.tab==="people") loadPeople(); else if(b.dataset.tab==="cal"){ loadMonth(); loadNoSign(); } else if(b.dataset.tab==="week") loadWeek();
     else if(b.dataset.tab==="day" && DAYSTALE){ DAYSTALE=false; loadDay(); }   // someone's rules or the everyday list changed
     else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); }
   }); }; });
@@ -440,7 +456,7 @@
   }
 
   function statusPill(d){
-    if(d.status==="held") return '<span class="pill bad">⛔ Held — no sign-out</span>';
+    if(isHeld(d)) return '<span class="pill bad">⛔ No sign-out — enter the finish</span>';
     if(d.status==="matched") return '<span class="pill ok">👥 Matched</span>';
     if(d.status==="ok") return '<span class="pill ok">✓ Confirmed</span>'+((d.missing&&d.missing.length)?' <span class="pill warn">⚠ incomplete</span>':'');
     if(d.ready) return '<span class="pill ok">✓ Ready to confirm</span>';
@@ -452,9 +468,9 @@
     return '<span class="pill warn">• To do</span>';
   }
   // A day needs a human (auto-expanded) unless it's done or the server says it's ready.
-  function needsAttention(d){ return d.status==="held" || (!isDone(d) && !d.ready); }
-  function sumHrs(d){ var c=d.computed||{}; return d.status==="held"?"HELD":(c.paid!=null?hm(c.paid):"—"); }
-  function sumPay(d){ var c=d.computed||{}; return (CANMONEY && c.pay!=null && d.status!=="held")?money(c.pay):""; }
+  function needsAttention(d){ return isHeld(d) || (!isDone(d) && !d.ready); }
+  function sumHrs(d){ var c=d.computed||{}; return isHeld(d)?"HELD":(c.paid!=null?hm(c.paid):"—"); }
+  function sumPay(d){ var c=d.computed||{}; return (CANMONEY && c.pay!=null && !isHeld(d))?money(c.pay):""; }
   function metaHtml(d){
     var rateTxt = (CANMONEY&&d.rate) ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
     return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+(d.company?'<span class="pill rate">'+esc(d.company)+'</span>':"")+
@@ -477,7 +493,7 @@
       var isOk=(d.status==="ok"||d.status==="matched");
       var card=document.createElement("div");
       card.dataset.u=lcU(d);
-      card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+(isOk?" done":"")+(d.status==="held"?" held":"");
+      card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+(isOk?" done":"")+(isHeld(d)?" held":"");
       card.innerHTML =
         '<div class="chead">'+
           '<button class="pin '+(d.pinned?"on":"")+'" title="Everyday — always on this list" data-act="pin">📌</button>'+
@@ -601,6 +617,31 @@
       if(!(r.ok&&r.j)){ $("#calGrid").innerHTML='<div class="building" style="grid-column:1/-1">'+esc(errText(r,"Couldn't load — try again."))+'</div>'; return; }
       CALDATA=r.j.days||{}; drawCalendar();
     });
+  }
+  // Every SiteLog sign-in with no sign-out that still needs its finish typed in.
+  var NOSIGN=[], NSOPEN=false;
+  function loadNoSign(){
+    return api("/labour/nosign").then(function(r){
+      var box=$("#nosignBox"); NOSIGN=(r.ok&&r.j&&r.j.ok&&r.j.days)||[];
+      if(!NOSIGN.length){ box.hidden=true; box.innerHTML=""; return; }
+      drawNoSign();
+    });
+  }
+  function drawNoSign(){
+    var box=$("#nosignBox"), n=NOSIGN.length; box.hidden=false;
+    var h='<button class="nshead" id="nsToggle" aria-expanded="'+(NSOPEN?"true":"false")+'"><span>⛔ <b>'+n+' day'+(n>1?"s":"")+' with no SiteLog sign-out.</b> '+(n>1?"Each needs":"It needs")+' the time they left typed in before it is counted.</span><span class="chev">'+(NSOPEN?"▾":"▸")+'</span></button>';
+    if(NSOPEN){
+      var cur=""; h+='<div class="nslist">';
+      NOSIGN.forEach(function(x){
+        var mk=x.day.slice(0,7), dt=fromIso(x.day);
+        if(mk!==cur){ cur=mk; h+='<div class="nsmon">'+MON[dt.getMonth()]+" "+dt.getFullYear()+'</div>'; }
+        h+='<button class="nsrow" data-day="'+esc(x.day)+'"><span class="d">'+esc(DOWK[dt.getDay()].slice(0,3)+" "+dt.getDate()+" "+MON[dt.getMonth()].slice(0,3))+'</span><span class="n">'+esc(x.name)+'</span><span class="s">'+esc((x.sites||[]).join(", "))+(x.in?" · signed in "+esc(x.in):"")+'</span></button>';
+      });
+      h+='</div>';
+    }
+    box.innerHTML=h;
+    $("#nsToggle").onclick=function(){ NSOPEN=!NSOPEN; drawNoSign(); };
+    $$("#nosignBox .nsrow").forEach(function(b){ b.onclick=function(){ openDay(b.dataset.day); }; });
   }
   function drawCalendar(){
     var dow=$("#calDow"); if(dow&&!dow.dataset.done){ dow.innerHTML=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(function(x){return "<span>"+x+"</span>";}).join(""); dow.dataset.done="1"; }
@@ -818,12 +859,13 @@
   function flagsHtml(d){
     var out="";
     if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log.</div>';
-    if(d.status==="held") out+='<div class="flagbox held">⛔ <b>Day held — not paid yet.</b> They signed in on SiteLog but there\'s no real sign-out. Enter the actual finish, then confirm.</div>';
+    if(isHeld(d)) out+='<div class="flagbox held">⛔ <b>No sign-out on SiteLog — this day is not counted yet.</b> They signed in but never signed out. Type in the time they left, then confirm.</div>';
+    if(d.basis==="site") out+='<div class="flagbox need">📍 <b>Site time only.</b> This day came from their SiteLog scans, so travel and fuel are not counted.'+(LOCKED?'':' <button class="addstop" data-act="addtravel" style="margin-top:8px">＋ Add travel from the tracker</button>')+'</div>';
     if(d.status==="matched") out+='<div class="flagbox match">👥 <b>Matched to '+esc(d.matchTo||"—")+'\'s day.</b> Same sites and times, paid on this person\'s own rate, no second fuel.'+(LOCKED?'':' <button class="addstop" data-act="unmatch" style="margin-top:8px;border-color:#d9c7f5;color:#5b21b6">✕ Unmatch</button>')+'</div>';
     var done=isDone(d);
     if(d._err) out+='<div class="flagbox held">'+esc(d._err)+'</div>';
     if(d.missing&&d.missing.length) out+='<div class="flagbox need">'+(done?'⚠ <b>Confirmed, but incomplete</b> — it has no ':'<b>Before this can be confirmed</b> it needs ')+esc(d.missing.join(", "))+'.'+(done?' Reopen it to fix.':'')+'</div>';
-    var w=(d.warn||[]).filter(function(x){ return !done || x.k==="norate"; });
+    var w=(d.warn||[]).filter(function(x){ return (!done || x.k==="norate") && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
     if(w.length) out+='<div class="flagbox warnbox"><b>Check before confirming:</b><ul>'+w.map(function(x){return "<li>"+esc(x.msg)+"</li>";}).join("")+'</ul></div>';
     return out;
   }
@@ -845,7 +887,7 @@
     var c=d.computed||{}, ev=d.ev||{};
     var out='<div><div class="flags">'+flagsHtml(d)+'</div>';
     out+='<div class="rowlabel">Vehicle</div><div class="seg" data-fuel><button class="'+((d.fuel||"company")==="company"?"on":"")+'" data-f="company">🚐 Company van</button><button class="'+(d.fuel==="allowance"?"on":"")+'" data-f="allowance">💷 Own vehicle</button><button class="'+(d.fuel==="none"?"on":"")+'" data-f="none">🧍 No vehicle / passenger</button></div>';
-    var travels=!(d.fuel==="none" && d.payRule==="onsite");   // no vehicle + on-site-only = SiteLog scans, no journeys to enter
+    var travels=!(d.payRule==="onsite" && (d.fuel==="none" || d.basis==="site"));   // on-site-only with no vehicle, or a site-time-only day = SiteLog scans, no journeys to enter
     out+='<div class="rowlabel" style="margin-top:12px">The day'+(travels?' <span class="mini">— the time and miles of each journey, from the tracker</span>':' <span class="mini">— on site only, from their SiteLog scans</span>')+'</div><div class="chain">';
     if(travels) out+=homeNode("Left home","leftHome",d.leftHome,d);
     (d.stops||[]).forEach(function(s,i){ out+=(travels?legRow(d,i):"")+stopNode(s,i,d); });
@@ -1109,6 +1151,7 @@
       else if(act==="confirm"){ act1(d,"confirm"); }
       else if(act==="none"){ act1(d,"none"); }
       else if(act==="reopen"){ act1(d,"reopen"); }
+      else if(act==="addtravel"){ addTravel(d); }
     }; });
     card.querySelectorAll("[data-rm]").forEach(function(b){ b.onclick=function(){ d.stops.splice(+b.dataset.rm,1); renderDay(); markDirty(d); }; });
     var nl=card.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); };
@@ -1116,6 +1159,8 @@
     card.querySelectorAll("[data-pick]").forEach(function(b){ b.onclick=function(){ openSitePicker(d, +b.dataset.pick); }; });
     wireHints(card,d);
   }
+  // Take a site-time-only day back to the person's own rule, so travel can be typed in.
+  function addTravel(d){ d.basis=null; d._open=true; flushAll().then(function(){ return saveDay(d,"save"); }).then(function(){ renderDay(); }); }
   // An explicit action (confirm / didn't work / reopen): save, then rebuild the list.
   function act1(d,mode){
     d._err="";
@@ -1136,7 +1181,7 @@
     var el=card.querySelector(".cstate"); if(el){ el.textContent=txt||""; el.className="cstate"+(cls?" "+cls:""); }
   }
   function cssEsc(s){ return String(s).replace(/["\\]/g,"\\$&"); }
-  function dayBody(d){ return { stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeSrc:d.homeSrc||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", noLunch:!!d.noLunch, matchTo:d.matchTo||null, signal:d.signal||null, leaveHours:d.leaveHours }; }
+  function dayBody(d){ return { stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeSrc:d.homeSrc||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", noLunch:!!d.noLunch, matchTo:d.matchTo||null, signal:d.signal||null, leaveHours:d.leaveHours, basis:d.basis||null }; }
   function payloadFor(d,mode){ return JSON.stringify({ date:d.day||iso(selDate), username:d.username, mode:mode, payRule:d.payRule, day:dayBody(d) }); }
   function markDirty(d){
     if(LOCKED) return;
@@ -1169,7 +1214,8 @@
   // Take the server's view of the day (maths, what's missing, warnings, site links)
   // WITHOUT touching anything the person may still be typing.
   function applySaved(d,sd){
-    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    d.basis=sd.basis||null;
     d.stored=true;
     var ss=sd.stops||[];
     if(ss.length===(d.stops||[]).length) ss.forEach(function(x,i){ var s=d.stops[i]; ["code","cat","jobId","ref","projectId","siteType"].forEach(function(k){ if(!s[k]&&x[k]) s[k]=x[k]; });
@@ -1190,7 +1236,9 @@
     wireHints(card,d);
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
+    var at=q("[data-act=addtravel]"); if(at) at.onclick=function(){ addTravel(d); };
     card.classList.toggle("done",d.status==="ok"||d.status==="matched");
+    card.classList.toggle("held",isHeld(d));
     renderTools();
   }
   // Push out anything still pending (before changing day/tab, or confirming).
@@ -1361,6 +1409,7 @@
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(function(){
     if(hash&&hash[1]==="week"){ WKMON=mondayOfDate(fromIso(hash[2])); gotoTab("week"); loadWeek(); }
+    if(location.hash==="#people"){ gotoTab("people"); loadPeople(); }      // a link from Job costs: "set their rates"
     return loadDay();
   });
 })();

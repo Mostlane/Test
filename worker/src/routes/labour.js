@@ -171,7 +171,7 @@ async function loadPeople(env, tid) {
   const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
   let engCfg = { defaults: {}, byUser: {} };
   try { engCfg = await getEngCfg(env, tid); } catch {}
-  const all = [], byLc = new Map(), eff = new Map(), nameMap = {};
+  const all = [], byLc = new Map(), eff = new Map(), nameMap = {}, leftMap = {};
   for (const r of rows) {
     let prof = {}; try { prof = JSON.parse(r.profile || "{}") || {}; } catch {}
     const staffType = prof.staffType || "field";
@@ -183,6 +183,11 @@ async function loadPeople(env, tid) {
     const k = lc(r.username);
     byLc.set(k, p); eff.set(k, e);
     if (active) { all.push(p); nameMap[normId(r.username)] = r.username; if (name) nameMap[normId(name)] = r.username; }
+    else if (staffType !== "client") {
+      // Someone who has since left: a scan from when they worked here is still
+      // theirs (two old logins for one person → the one that carries a rate).
+      for (const key of [normId(r.username), normId(name)]) { if (key && (!leftMap[key] || (e.rate && !(eff.get(lc(leftMap[key])) || {}).rate))) leftMap[key] = r.username; }
+    }
   }
   // Additional people (no portal login): their own rate + rules, optionally
   // tied to a SiteLog person so their scans fill their day.
@@ -211,7 +216,8 @@ async function loadPeople(env, tid) {
     const hits = all.filter(p => { const x = lc(p.name).trim().split(/\s+/); if (x.length < 2 || x[x.length - 1] !== last || x[0].length < 3) return false; return x[0].startsWith(first) || first.startsWith(x[0]); });
     return hits.length === 1 ? hits[0].username : null;
   };
-  return { all, byLc, eff, nameMap, extraBySitelog, nearName, effOf: u => eff.get(lc(u)) || NO_EFF, person: u => byLc.get(lc(u)) || null };
+  const leaver = v => { const k = normId(v); return (k && leftMap[k]) || null; };
+  return { all, byLc, eff, nameMap, extraBySitelog, nearName, leaver, effOf: u => eff.get(lc(u)) || NO_EFF, person: u => byLc.get(lc(u)) || null };
 }
 // The EVERYDAY people — who is on the daily list by default. Until someone
 // edits it, that is every active field engineer on the portal.
@@ -222,6 +228,10 @@ function everydaySet(cfg, P) {
 // Which hours count for a person: their own setting, else door-to-door (an
 // Additional person defaults to on-site only — no vehicle, no travel).
 const defRule = (cfg, P, username) => PAY_RULES.includes(cfg.payRules[username]) ? cfg.payRules[username] : (((P.person(username) || {}).extra) ? "onsite" : "door");
+// …except a day marked `basis:"site"`: it was loaded from SiteLog scans with no
+// travel recorded, so ONLY the time on site counts whatever the person's rule.
+// (Taking the mark off the day puts it back on the person's own rule.)
+const ruleOfDay = (d, cfg, P, username) => (d && d.basis === "site") ? "onsite" : defRule(cfg, P, username);
 const rulesOf = e => ({ rateType: e.rateType === "day" ? "day" : "hour",
   commute: e.commute ? (e.commuteMins || 30) : 0,
   lunch: e.lunch ? (e.lunchMins || 30) : 0, lunchAfterH: e.lunchThresholdH || 6,
@@ -364,7 +374,7 @@ function warnFor(day, c) {
   if (short.length) w.push({ k: "short", msg: short.length === 1 ? `${short[0].nm}: only ${short[0].dur} min on site` : `${short.length} stops under ${SHORT_STOP_MINS} minutes on site (${few(short, x => x.nm)})` });
   for (const x of long) w.push({ k: "long", msg: `${x.nm}: ${hmTxt(x.dur)} on one stop` });
   if (auto.length) w.push({ k: "auto", msg: `${few(auto, x => x)}: never finished on the job app — enter the real finish` });
-  if (nosign.length) w.push({ k: "nosign", msg: `${few(nosign, x => x)}: signed in on SiteLog but never signed out` });
+  if (nosign.length) w.push({ k: "nosign", msg: `${few(nosign, x => x)}: signed in on SiteLog but never signed out — type in the time they left` });
   if (booked.length) w.push({ k: "booked", msg: booked.length === 1 ? `${booked[0]}: booked, but no time was recorded — check they attended` : `${booked.length} booked jobs with no time recorded — check they attended` });
   for (const x of far) w.push({ k: "jobdate", msg: `${x.nm}: this job${x.ref && x.ref !== x.nm ? " (" + x.ref + ")" : ""} was ${x.f.kind === "booked" ? "booked for" : x.f.kind === "worked" ? "last worked on" : "raised on"} ${niceDay(x.f.day)}${x.f.kind === "raised" ? " and never booked" : ""} — check it is the right job for this day` });
   for (const x of nojob) w.push({ k: "nojob", msg: `${x.nm}: no job picked — ${x.refs.length === 1 ? x.refs[0] + " was" : x.refs.length + " jobs were"} booked or worked there that day. Pick one, or leave it costed to the site.` });
@@ -439,6 +449,7 @@ function cleanDay(d) {
     matchTo: d.matchTo ? str(d.matchTo, 80) : null,
     signal: (d.signal && typeof d.signal === "object") ? { kind: str(d.signal.kind, 20) } : null };
   if (d.leaveHours != null && d.leaveHours !== "") out.leaveHours = numIn(d.leaveHours, 0, 24);
+  if (d.basis === "site") out.basis = "site";
   return out;
 }
 
@@ -859,6 +870,44 @@ async function segmentsByDay(env, tid, dayStr) {
 // SiteLog scans for the day, straight from the SiteLog database: Map(lc →
 // [stop]). A visit with no sign-out — or one SiteLog auto-signed-out — has NO
 // finish (`noSignOut`), which HOLDS the day. null = SiteLog unreachable.
+// Whose scan is it? A linked portal user · an Additional person tied to this
+// SiteLog record · the portal user with the same name (never linked) · or
+// someone who has since left, whose scans from back then are still theirs.
+function sitelogWho(P, v) {
+  const slName = [v.first_name, v.last_name].filter(Boolean).join(" ").trim();
+  return P.nameMap[normId(v.portal_username)] || P.extraBySitelog.get(String(v.person_id)) || (slName && (P.nameMap[normId(slName)] || P.nearName(slName)))
+    || P.leaver(v.portal_username) || P.leaver(slName) || null;
+}
+const stillNoSignOut = data => ((safeParse(data) || {}).stops || []).some(x => x && x.noSignOut && !x.leave);
+// Every SiteLog sign-in with NO sign-out that still needs its finish typed in
+// (newest first) — for people Daily Labour costs. A day drops off once it is
+// confirmed / marked not worked, or once every such stop has a finish.
+async function noSignOutList(env, tid, cfg, P, from, to) {
+  if (!env.SITELOG_DB) return null;
+  const db = tenantDB(env, tid);
+  let rows = [], srows = [];
+  try {
+    rows = (await env.SITELOG_DB.prepare("SELECT v.person_id, v.site_code, v.check_in_at, v.check_out_at, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND (v.check_out_at IS NULL OR v.auto_checkout=1) AND COALESCE(p.is_transfer_pending,0)=0 ORDER BY v.check_in_at DESC")
+      .bind(naive(dayWindowIso(from).startIso), naive(dayWindowIso(to).endIso)).all()).results || [];
+  } catch { return null; }
+  try { srows = (await db.prepare("SELECT id, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || []; } catch {}
+  const stored = new Map(srows.map(r => [r.id, r]));
+  const pinned = everydaySet(cfg, P), out = new Map();
+  for (const v of rows) {
+    const day = londonDateOf(v.check_in_at); if (!day || day < from || day > to) continue;
+    const u = sitelogWho(P, v); if (!u) continue;
+    const per = P.person(u); if (!per || (per.staffType === "office" && !pinned.has(lc(u)))) continue;   // not the office popping onto a site
+    const s = stored.get(dayId(day, u));
+    if (s && (PAID(s.status) || s.status === "none" || s.status === "off" || !stillNoSignOut(s.data))) continue;
+    const k = day + "|" + lc(u);
+    const o = out.get(k) || { day, username: u, name: per.name, sites: [], in: "", closed: "" };
+    const site = String(v.site_code || "").trim(); if (site && !o.sites.includes(site)) o.sites.push(site);
+    const hm = londonHM(v.check_in_at); if (hm && (!o.in || hm < o.in)) o.in = hm;
+    if (v.check_out_at && londonDateOf(v.check_out_at) === day) o.closed = londonHM(v.check_out_at);
+    out.set(k, o);
+  }
+  return [...out.values()].sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : a.name.localeCompare(b.name));
+}
 async function sitelogDay(env, tid, dayStr, P, st) {
   if (!env.SITELOG_DB) return null;
   const { startIso, endIso } = dayWindowIso(dayStr);
@@ -872,9 +921,7 @@ async function sitelogDay(env, tid, dayStr, P, st) {
   for (const v of rows) {
     if (londonDateOf(v.check_in_at) !== dayStr) continue;
     const slName = [v.first_name, v.last_name].filter(Boolean).join(" ").trim();
-    // Whose scan is it? A linked portal user · an Additional person tied to this
-    // SiteLog record · or (never linked) the portal user with the same name.
-    const u = P.nameMap[normId(v.portal_username)] || P.extraBySitelog.get(String(v.person_id)) || (slName && (P.nameMap[normId(slName)] || P.nearName(slName))) || null;
+    const u = sitelogWho(P, v);
     // SiteLog keys a scan by a store number OR a site name — resolve either to
     // the portal site through the same register (incl. aliases) job costing uses.
     const raw = String(v.site_code || "").trim();
@@ -1140,7 +1187,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
 // Finish a day for output: names, the rule, the maths, what's missing, warnings.
 function finishDay(d, cfg, P) {
   const p = P.person(d.username), e = P.effOf(d.username);
-  d.payRule = defRule(cfg, P, d.username);                 // always the person's CURRENT rule (like their rate)
+  d.payRule = ruleOfDay(d, cfg, P, d.username);            // always the person's CURRENT rule (like their rate) — unless the day is site-time-only
   d.extra = !!(p && p.extra); if (p && p.company) d.company = p.company;
   d.name = (p && p.name) || d.name || d.username;
   d.role = (p && p.role) || d.role || "Field";
@@ -1153,6 +1200,8 @@ function finishDay(d, cfg, P) {
   d.missing = live ? missingFor(d, d.payRule, e) : [];
   d.warn = live ? warnFor(d, d.computed) : [];
   d.ready = (d.status === "est" || d.status === "open") && !d.missing.length && !d.warn.some(w => w.k !== "norate");
+  // A SiteLog sign-in with no sign-out: flagged until someone types the finish in.
+  d.noSign = live && !PAID(d.status) && d.stops.some(s => s.noSignOut && !s.leave);
   return d;
 }
 
@@ -1206,7 +1255,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     if (d.status === "off") continue;                       // a leave-only row — handled by the overlay below
     const p = rowFor(d.username);
     if (PAID(d.status)) {
-      const rule = defRule(cfg, P, d.username);
+      const rule = ruleOfDay(d, cfg, P, d.username);
       const c = computeDay(d, rule, P.effOf(d.username), cfg);
       p.worked++; workedOn.add(k + "|" + d.day);
       if (c.paid != null) p.paidMins += c.paid;
@@ -1348,8 +1397,9 @@ function buildJobCosts(rows, cfg, P, projByNumber) {
   for (const d of days) {
     if (!PAID(d.status)) { if (d.status !== "off" && d.status !== "none") pending++; continue; }
     const e = P.effOf(d.username);
-    const c = computeDay(d, defRule(cfg, P, d.username), e, cfg);
+    const c = computeDay(d, ruleOfDay(d, cfg, P, d.username), e, cfg);
     const per = P.person(d.username); const name = (per && per.name) || d.name || d.username;
+    const siteOnly = d.basis === "site";
     for (const a of allocateDay(d, c, e, cfg)) {
       const { key, type } = keyOf(a.stop);
       let r = map.get(key);
@@ -1357,9 +1407,12 @@ function buildJobCosts(rows, cfg, P, projByNumber) {
         jobId: type === "job" ? String(a.stop.jobId) : "", projectId: a.stop.projectId || "", cat: a.stop.cat || null }); map.set(key, r); }
       r.siteMins += a.siteMins; r.driveMins += a.driveMins; r.wagesSite += a.wagesSite; r.wagesDrive += a.wagesDrive; r.fuel += a.fuel; r.miles += a.miles; r.visits++;
       const pk = lc(d.username); let pp = r.people.get(pk);
-      if (!pp) { pp = { name, siteMins: 0, driveMins: 0, wages: 0, fuel: 0, miles: 0, days: new Set() }; r.people.set(pk, pp); }
+      if (!pp) { pp = { name, siteMins: 0, driveMins: 0, wages: 0, fuel: 0, miles: 0, days: new Set(), siteOnly: new Set(), noRate: !e.rate }; r.people.set(pk, pp); }
       pp.siteMins += a.siteMins; pp.driveMins += a.driveMins; pp.wages += a.wagesSite + a.wagesDrive; pp.fuel += a.fuel; pp.miles += a.miles; pp.days.add(d.day);
-      r.byDay.push({ day: d.day, name, siteMins: a.siteMins, driveMins: a.driveMins, wagesSite: r2(a.wagesSite), wagesDrive: r2(a.wagesDrive), fuel: r2(a.fuel), miles: a.miles });
+      const bd = { day: d.day, name, siteMins: a.siteMins, driveMins: a.driveMins, wagesSite: r2(a.wagesSite), wagesDrive: r2(a.wagesDrive), fuel: r2(a.fuel), miles: a.miles };
+      if (siteOnly) { bd.siteOnly = true; pp.siteOnly.add(d.day); }
+      if (!e.rate) bd.noRate = true;
+      r.byDay.push(bd);
     }
   }
   return { map, pending, projByCode };
@@ -1439,8 +1492,13 @@ async function jobCostsReport(env, tid, from, to, cfg, P) {
       else { const ids = projByNumber.get(r.key.slice(2)); if (ids && ids.size === 1) pr = projById.get([...ids][0]); else if (r.projectId) pr = projById.get(String(r.projectId)); }
       if (pr) { r.name = pr.name || r.name; r.code = pr.number || r.code; r.projectId = String(pr.id); }
     }
-    r.people = [...r.people.values()].map(p => ({ name: p.name, siteMins: p.siteMins, driveMins: p.driveMins, wages: r2(p.wages), fuel: r2(p.fuel), miles: p.miles, days: p.days.size }))
-      .sort((a, b) => (b.wages + b.fuel) - (a.wages + a.fuel));
+    // Two things that make a total LOWER than the truth, said out loud: days costed
+    // on site time only (no travel or fuel), and people with no pay rate (£0 wages).
+    r.siteOnly = 0; r.noRate = 0;
+    r.people = [...r.people.values()].map(p => { const so = p.siteOnly ? p.siteOnly.size : 0; r.siteOnly += so; if (p.noRate) r.noRate++;
+      const o = { name: p.name, siteMins: p.siteMins, driveMins: p.driveMins, wages: r2(p.wages), fuel: r2(p.fuel), miles: p.miles, days: p.days.size };
+      if (so) o.siteOnly = so; if (p.noRate) o.noRate = true; return o; })
+      .sort((a, b) => (b.wages + b.fuel) - (a.wages + a.fuel) || b.siteMins - a.siteMins);
     r.byDay.sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : a.name.localeCompare(b.name));
     r.pos.sort((a, b) => String(b.d).localeCompare(String(a.d)));
     for (const k of ["wagesSite", "wagesDrive", "fuel", "materials", "subcon"]) r[k] = r2(r[k]);
@@ -1768,8 +1826,8 @@ export async function handle(request, env, ctx, url, sess) {
     const mode = ["save", "confirm", "none", "reopen"].includes(b.mode) ? b.mode : "save";
     const id = dayId(dayStr, username);
     const existing = await db.prepare("SELECT status, pay_rule, confirmed_by, confirmed_at FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    const payRule = defRule(cfg, P, username);          // always the person's current rule (People tab), never a per-day copy
     const payload = cleanDay(b.day);
+    const payRule = ruleOfDay(payload, cfg, P, username);   // the person's current rule (People tab) — or site time only, if the day is marked so
     payload.name = per.name; payload.role = per.role;
     const linker = makeLinker(env, tid);
     await linker.link([payload.stops]);                 // never save a stop with no site code / costing bucket
@@ -1802,6 +1860,7 @@ export async function handle(request, env, ctx, url, sess) {
           const md = safeParse(m.data) || {};
           if (lc(md.matchTo) !== lc(username)) continue;
           const copy = Object.assign({}, md, { stops: payload.stops.map(s => Object.assign({}, s)), leftHome: payload.leftHome, gotHome: payload.gotHome, homeSrc: payload.homeSrc, homeLeg: Object.assign({}, payload.homeLeg) });
+          if (payload.basis === "site") copy.basis = "site"; else delete copy.basis;
           await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(copy), now, me, tid, m.id).run();
         }
       } catch {}
@@ -1835,12 +1894,13 @@ export async function handle(request, env, ctx, url, sess) {
     if (!leadRow || leadRow.status !== "ok") return error("Confirm " + lead.name + "'s day first — a match copies a confirmed day.", 400, env, request);
     const cfg = await getCfg(env, tid);
     const leadDay = shapeDay(leadRow);
-    const payRule = defRule(cfg, P, mate.username);
+    const payRule = ruleOfDay(leadDay, cfg, P, mate.username);
     const now = new Date().toISOString();
     // A mate rides in the lead's van: same sites + times, their own rate, NO second fuel.
     const payload = { stops: (leadDay.stops || []).map(s => Object.assign({}, s)), leftHome: leadDay.leftHome || "",
       gotHome: leadDay.gotHome || "", homeSrc: leadDay.homeSrc || "", homeLeg: Object.assign({}, leadDay.homeLeg || {}), fuel: "none",
       noLunch: !!leadDay.noLunch, matchTo: lead.username, name: mate.name, role: mate.role, signal: { kind: "matched" } };
+    if (leadDay.basis === "site") payload.basis = "site";
     await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
@@ -1876,13 +1936,22 @@ export async function handle(request, env, ctx, url, sess) {
   // "Expected" = anyone who worked (job-app time), was booked (scheduler) OR has
   // a stored row that day; "confirmed" = ok/matched; a "didn't work" or approved
   // leave resolves the day; "held" = a SiteLog sign-in with no real sign-out.
+  // ── SiteLog sign-ins with no sign-out, still waiting for a finish (last 12 months) ──
+  if (sub === "/nosign" && method === "GET") {
+    const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid);
+    const to = addDays(londonDay(), -1);                    // today's are still on site
+    const from = DATE_RE.test(q.get("from") || "") ? q.get("from") : addDays(to, -365);
+    const list = await noSignOutList(env, tid, cfg, P, from, to);
+    return reply({ ok: true, from, to, sitelog: list != null, days: list || [] });
+  }
+
   if (sub === "/month" && method === "GET") {
     const monthStr = q.get("month") || londonDay().slice(0, 7);
     const { first, last } = monthRange(monthStr);
     const { startIso } = dayWindowIso(first);
     const { endIso } = dayWindowIso(last);
     let srows = [], segRows = [], jobRows = [], slRows = [], leave = {};
-    try { srows = (await db.prepare("SELECT day, username, status FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
+    try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
     try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
     try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
     try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
@@ -1897,6 +1966,7 @@ export async function handle(request, env, ctx, url, sess) {
       g.expected.add(k);
       if (PAID(r.status)) g.confirmed.add(k);
       else if (r.status === "none") g.none.add(k);
+      else if (stillNoSignOut(r.data)) g.held.add(k);      // a saved draft whose SiteLog sign-out is still missing
       else g.touched.add(k);
     }
     for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) cell(d).expected.add(k); }
@@ -1907,7 +1977,7 @@ export async function handle(request, env, ctx, url, sess) {
       const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
       for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) cell(d).expected.add(lc(u)); }
     }
-    for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = P.nameMap[normId(r.portal_username)] || P.extraBySitelog.get(String(r.person_id)) || (n => n ? (P.nameMap[normId(n)] || P.nearName(n)) : null)([r.first_name, r.last_name].filter(Boolean).join(" ").trim()); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
+    for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
     for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) { if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) { map[d].off.add(lc(un)); } }
     const days = {};
     for (const d of Object.keys(map)) {
