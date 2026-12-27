@@ -934,3 +934,9 @@ CREATE TABLE IF NOT EXISTS labour_people (
   rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
   active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT
 );
+
+-- Daily Labour asks "what was booked / worked on this day" on every day load and
+-- every job-picker search — indexed so it reads that day's rows, not the table.
+CREATE INDEX IF NOT EXISTS idx_sla_jobs_sched ON sla_jobs (tenant_id, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_jts_started ON job_time_segments (tenant_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_jts_job ON job_time_segments (tenant_id, job_id);
