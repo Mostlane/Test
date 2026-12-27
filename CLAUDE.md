@@ -3035,6 +3035,18 @@ finish; and his own engineers' scans load as "site time only").**
   mixed with job-app stops or the engineer's own timesheet times (normal days for the office);
   sign-outs at or after 18:00 (never confirmed unasked — an engineer's is stored as a draft, an
   Additional person's is left as the live card).
+- **What is in live after the load:** 18 Additional people; 308 day rows (199 confirmed, 109 drafts)
+  across projects P0710 / P0712 / P0715 / P0918 / P0919 / P0922, 10 Feb → 23 Dec 2026. The rows were
+  written with the D1 connector as three `INSERT … SELECT … FROM json_each(?)` statements (compact rows
+  expanded by a `replace()` chain, `ON CONFLICT(id) DO NOTHING`), then every live row was read back and
+  compared field by field with the handler's own output. Over half the loaded hours are people with
+  NO pay rate (the agency + most labourers), so those projects' wages read low until rates are set.
+- **SiteLog's `auto_checkout` flag only exists from 20 Feb 2026.** Before that (and a few times after)
+  the office closed everyone's open visit by hand at exactly `16:00:00` — the same second for several
+  people. The worker reads those as real sign-outs (they are not flagged), so such a day builds as
+  "ready". Two were found among the people loaded and deliberately left unconfirmed. A sign-out whose
+  seconds are `:00` was typed by the office (admin edit / added visit — often with a note in
+  `office_from_scan`); a specific typed time was accepted, a shared round 16:00 was not.
 - Old days are priced at TODAY's rate and rules (no rate history). Loaded days sit in old weekly
   sheets as unapproved weeks — nobody is paid from them.
 
