@@ -34,8 +34,8 @@ import { permissionsFor } from "../lib/auth.js";
 import { tenantDB } from "../lib/tenantdb.js";
 import { onceMigration } from "../lib/once.js";
 import { approvedLeaveInRange, bankHolidaysInRange } from "./holidays.js";
-import { getCfg as getEngCfg, effectiveCfg, dayCalc } from "./timesheets.js";   // the ONE pay-rule store
-import { loadRegister, resolveSiteCode } from "./costing.js";                    // SiteLog site name/code → the portal site
+import { getCfg as getEngCfg, effectiveCfg, dayCalc, patchUserCfg } from "./timesheets.js";   // the ONE pay-rule store
+import { loadRegister, resolveSiteCode, resolveSite } from "./costing.js";                    // SiteLog site name/code → the portal site
 
 const CFG_KEY = tid => `labour:cfg:${tid}`;
 const ALERT_KEY = tid => `labour:alerted:${tid}`;
@@ -45,9 +45,11 @@ const DEFAULT_CFG = {
   fuelCompanyPerMile: 0.50,   // 🚐 company van — cost to us
   fuelAllowancePerMile: 0.45, // 💷 own vehicle — allowance paid to them
   capMins: 30,                // "capped" rule — per-leg cap
-  pins: [],                   // usernames pinned to always appear on the log
+  pins: [],                   // the EVERYDAY people — always on the daily list (see everydaySet)
+  pinsSet: false,             // false = never edited → every active field engineer is "everyday"
   payRules: {},               // { username: "door" | "capped" | "onsite" } (default "door")
-  fuelDefault: {},            // { username: "company" | "allowance" } — the day's default vehicle
+  fuelDefault: {},            // { username: "company" | "allowance" | "none" } — the person's usual vehicle
+  fuelRate: {},               // { username: £ per mile } — a person's own fuel rate (else the standard one)
   alerts: DEFAULT_ALERTS,     // approved → push the office; exceptions/weekly → director emails (OFF until switched on)
   emailDow: 1,                // weekly director email — Monday
   emailTime: "08:00",         // London
@@ -71,6 +73,12 @@ async function ensureTables__raw(env) {
     id TEXT PRIMARY KEY, tenant_id INTEGER, week_start TEXT,
     status TEXT, data TEXT,
     approved_by TEXT, approved_at TEXT, run_by TEXT, run_at TEXT, updated_at TEXT )`).run();
+  // Additional people — subcontractors / labourers with no portal login, each
+  // with their OWN rate and rules (People → Additional people).
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_people (
+    id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, company TEXT,
+    rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
+    active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT )`).run();
 }
 const ensureTables = onceMigration(ensureTables__raw);
 
@@ -86,6 +94,8 @@ async function getCfg(env, tid) {
   cfg.pins = Array.isArray(cfg.pins) ? cfg.pins : [];
   cfg.payRules = cfg.payRules && typeof cfg.payRules === "object" ? cfg.payRules : {};
   cfg.fuelDefault = cfg.fuelDefault && typeof cfg.fuelDefault === "object" ? cfg.fuelDefault : {};
+  cfg.fuelRate = cfg.fuelRate && typeof cfg.fuelRate === "object" ? cfg.fuelRate : {};
+  cfg.pinsSet = cfg.pinsSet === true;
   cfg.alerts = Object.assign({}, DEFAULT_ALERTS, (stored && stored.alerts && typeof stored.alerts === "object") ? stored.alerts : {});
   cfg.capMins = Number.isFinite(Number(cfg.capMins)) ? Number(cfg.capMins) : 30;
   return cfg;
@@ -169,14 +179,61 @@ async function loadPeople(env, tid) {
     byLc.set(k, p); eff.set(k, e);
     if (active) { all.push(p); nameMap[normId(r.username)] = r.username; if (name) nameMap[normId(name)] = r.username; }
   }
+  // Additional people (no portal login): their own rate + rules, optionally
+  // tied to a SiteLog person so their scans fill their day.
+  const extraBySitelog = new Map();
+  let xrows = [];
+  try { xrows = (await db.prepare("SELECT * FROM labour_people WHERE tenant_id=?").bind(tid).all()).results || []; } catch {}
+  const pos = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : null; };
+  for (const r of xrows) {
+    const rules = safeParse(r.rules) || {};
+    const e = { rate: pos(r.rate), rateType: r.rate_type === "day" ? "day" : "hour", commute: rules.commute === true, lunch: rules.lunch === true,
+      commuteMins: Number(rules.commuteMins) || 30, lunchMins: Number(rules.lunchMins) || 30, lunchThresholdH: Number(rules.lunchThresholdH) || 6,
+      overtimeMult: pos(rules.overtimeMult), overtimeThresholdH: Number(rules.overtimeThresholdH) || 8, selfEmployed: true, mileage: false };
+    const active = Number(r.active) !== 0;
+    const p = { username: r.id, name: r.name || "Unnamed", role: "Additional", staffType: "extra", employment: "Additional", email: "",
+      active, extra: true, company: r.company || "", sitelogId: r.sitelog_person_id ? String(r.sitelog_person_id) : "" };
+    byLc.set(lc(r.id), p); eff.set(lc(r.id), e);
+    if (active) { all.push(p); if (p.sitelogId) extraBySitelog.set(p.sitelogId, r.id); }
+  }
   all.sort((a, b) => a.name.localeCompare(b.name));
-  return { all, byLc, eff, nameMap, effOf: u => eff.get(lc(u)) || NO_EFF, person: u => byLc.get(lc(u)) || null };
+  // A "Steven" on SiteLog is the "Steve" of the same surname here: same surname,
+  // and one first name is the start of the other. Only ever a match when exactly
+  // ONE person fits.
+  const nearName = full => {
+    const w = lc(full).trim().split(/\s+/); if (w.length < 2) return null;
+    const first = w[0], last = w[w.length - 1]; if (first.length < 3) return null;
+    const hits = all.filter(p => { const x = lc(p.name).trim().split(/\s+/); if (x.length < 2 || x[x.length - 1] !== last || x[0].length < 3) return false; return x[0].startsWith(first) || first.startsWith(x[0]); });
+    return hits.length === 1 ? hits[0].username : null;
+  };
+  return { all, byLc, eff, nameMap, extraBySitelog, nearName, effOf: u => eff.get(lc(u)) || NO_EFF, person: u => byLc.get(lc(u)) || null };
 }
+// The EVERYDAY people — who is on the daily list by default. Until someone
+// edits it, that is every active field engineer on the portal.
+function everydaySet(cfg, P) {
+  if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc));
+  return new Set(P.all.filter(u => u.staffType === "field").map(u => lc(u.username)));
+}
+// Which hours count for a person: their own setting, else door-to-door (an
+// Additional person defaults to on-site only — no vehicle, no travel).
+const defRule = (cfg, P, username) => PAY_RULES.includes(cfg.payRules[username]) ? cfg.payRules[username] : (((P.person(username) || {}).extra) ? "onsite" : "door");
 const rulesOf = e => ({ rateType: e.rateType === "day" ? "day" : "hour",
   commute: e.commute ? (e.commuteMins || 30) : 0,
   lunch: e.lunch ? (e.lunchMins || 30) : 0, lunchAfterH: e.lunchThresholdH || 6,
   ot: (e.rateType !== "day" && e.overtimeMult > 0) ? { mult: e.overtimeMult, afterH: e.overtimeThresholdH || 8 } : null });
-const fuelDefaultFor = (cfg, username, e) => FUELS.includes(cfg.fuelDefault[username]) ? cfg.fuelDefault[username] : (e && e.mileage ? "allowance" : "company");
+// One person as the People tab sees them (money only for a director).
+function personOut(u, cfg, P, money, ev) {
+  const e = P.effOf(u.username);
+  const o = { username: u.username, name: u.name, role: u.role, employment: u.employment, extra: !!u.extra, company: u.company || "", sitelog: !!u.sitelogId,
+    active: u.active !== false, everyday: (ev || everydaySet(cfg, P)).has(lc(u.username)), payRule: defRule(cfg, P, u.username),
+    fuel: fuelDefaultFor(cfg, u.username, e, u.extra), rules: rulesOf(e), noRate: !e.rate,
+    set: { travel: !!e.commute, travelMins: e.commuteMins || 30, lunch: !!e.lunch, lunchMins: e.lunchMins || 30,
+      otMult: e.overtimeMult || null, otAfterH: e.overtimeThresholdH || 8, rateType: e.rateType === "day" ? "day" : "hour" } };
+  o.pinned = o.everyday;
+  if (money) { o.rate = e.rate || null; o.fuelRate = cfg.fuelRate[u.username] != null ? Number(cfg.fuelRate[u.username]) : null; }
+  return o;
+}
+const fuelDefaultFor = (cfg, username, e, extra) => FUELS.includes(cfg.fuelDefault[username]) ? cfg.fuelDefault[username] : (extra ? "none" : (e && e.mileage ? "allowance" : "company"));
 
 // ── Pay calculation for one day ─────────────────────────────────────────────
 // day = { stops:[{kind,name,code,cat,arrive,leave,mins?,legMi,legMin}], leftHome, gotHome,
@@ -248,9 +305,15 @@ function computeDay(day, payRule, eff, cfg) {
       pay = r2(((paid - otMins) / 60) * rate + otPay);
     }
   }
-  const fuelRate = day.fuel === "allowance" ? cfg.fuelAllowancePerMile : day.fuel === "none" ? 0 : cfg.fuelCompanyPerMile;
+  // Fuel: miles × the person's own £/mile if they have one, else the standard
+  // rate for the vehicle. A company van is a COST to us (job costing only); an
+  // own-vehicle allowance is also PAID to the person (`fuelPaid`).
+  const own = (cfg.fuelRate && day.username != null) ? cfg.fuelRate[day.username] : null;
+  const std = day.fuel === "allowance" ? cfg.fuelAllowancePerMile : cfg.fuelCompanyPerMile;
+  const fuelRate = day.fuel === "none" ? 0 : ((own != null && Number.isFinite(Number(own))) ? Number(own) : std);
   const fuel = r2(miles * (Number(fuelRate) || 0));
   return { onSite, other, travelMin, firstLeg, lastLeg, internal, miles, dd, base, commute, lunch, paid, otMins, pay, otPay, fuel,
+    fuelPaid: day.fuel === "allowance" ? fuel : 0,
     rule, overlapMins, noRate: !rate, rateType, night };
 }
 
@@ -309,7 +372,7 @@ function warnFor(day, c) {
 function stripMoney(d) {
   if (!d) return d;
   const c = d.computed;
-  if (c) { delete c.fuel; delete c.pay; delete c.otPay; }
+  if (c) { delete c.fuel; delete c.fuelPaid; delete c.pay; delete c.otPay; }
   delete d.rate;
   return d;
 }
@@ -520,14 +583,17 @@ async function sitelogDay(env, tid, dayStr, P, st) {
   const { startIso, endIso } = dayWindowIso(dayStr);
   let rows;
   try {
-    rows = (await env.SITELOG_DB.prepare("SELECT v.site_code, v.check_in_at, v.check_out_at, v.auto_checkout, v.provided_site_name, p.portal_username FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.portal_username,'')<>'' ORDER BY v.check_in_at")
+    rows = (await env.SITELOG_DB.prepare("SELECT v.person_id, v.site_code, v.check_in_at, v.check_out_at, v.auto_checkout, v.provided_site_name, p.portal_username, p.first_name, p.last_name, p.company FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0 ORDER BY v.check_in_at")
       .bind(naive(startIso), naive(endIso)).all()).results || [];
   } catch { return null; }
-  const by = new Map();
+  const by = new Map(), unknown = new Map();
   let reg = null;
   for (const v of rows) {
     if (londonDateOf(v.check_in_at) !== dayStr) continue;
-    const u = P.nameMap[normId(v.portal_username)]; if (!u) continue;
+    const slName = [v.first_name, v.last_name].filter(Boolean).join(" ").trim();
+    // Whose scan is it? A linked portal user · an Additional person tied to this
+    // SiteLog record · or (never linked) the portal user with the same name.
+    const u = P.nameMap[normId(v.portal_username)] || P.extraBySitelog.get(String(v.person_id)) || (slName && (P.nameMap[normId(slName)] || P.nearName(slName))) || null;
     // SiteLog keys a scan by a store number OR a site name — resolve either to
     // the portal site through the same register (incl. aliases) job costing uses.
     const raw = String(v.site_code || "").trim();
@@ -538,10 +604,19 @@ async function sitelogDay(env, tid, dayStr, P, st) {
     const stop = { kind: "site", name: (hit && hit.name) || (code && st.nameByCode.get(code)) || v.provided_site_name || raw, code, cat: null,
       arrive: londonHM(v.check_in_at), leave: real ? londonHM(v.check_out_at) : "", legMi: 0, legMin: 0, siteLog: true, src: "sitelog" };
     if (!real) { stop.noSignOut = true; if (v.check_out_at) stop.autoOut = londonHM(v.check_out_at); }
+    if (!u) {
+      // Someone SiteLog knows and Daily Labour doesn't yet → a one-tap "add".
+      if (!slName) continue;
+      const pid = String(v.person_id);
+      const o = unknown.get(pid) || { sitelogId: pid, name: slName, company: v.company || "", first: stop.arrive, last: "", site: stop.name };
+      if (stop.leave) o.last = stop.leave;
+      unknown.set(pid, o); continue;
+    }
     const k = lc(u);
     if (!by.has(k)) by.set(k, { username: u, stops: [] });
     by.get(k).stops.push(stop);
   }
+  by.unknown = [...unknown.values()];
   return by;
 }
 // Fold a SiteLog scan into a job-app stop for the SAME site when they overlap —
@@ -550,8 +625,12 @@ function mergeSitelog(stops, slStops) {
   const span = s => { const a = toMin(s.arrive); let l = toMin(s.leave); if (a == null) return null; if (l == null) l = a + 1; else if (l < a) l += 1440; return [a, l]; };
   for (const sl of slStops) {
     const A = span(sl);
-    const hit = A && stops.find(t => t.src !== "sitelog" && t.src !== "timesheet" && sl.code && String(t.code || "").toLowerCase() === sl.code.toLowerCase()
+    const same = t => sl.code && String(t.code || "").toLowerCase() === sl.code.toLowerCase();
+    let hit = A && stops.find(t => t.src !== "sitelog" && t.src !== "timesheet" && same(t)
       && (() => { const B = span(t); return B && B[1] > A[0] && B[0] < (toMin(sl.leave) == null ? 1e9 : A[1]); })());
+    // The engineer's OWN hours for the same site (their timesheet — a length, no
+    // clock times): the scan's verified times replace the claim, never add to it.
+    if (!hit) { hit = stops.find(t => t.src === "timesheet" && same(t) && !t.arrive && !t.leave) || null; if (hit) delete hit.mins; }
     if (hit) {
       if (sl.noSignOut && hit.leave) hit.tapOut = hit.leave;          // the job-app finish — a hint, not a sign-out
       hit.arrive = sl.arrive; hit.leave = sl.leave; hit.siteLog = true; hit.src = "sitelog";
@@ -671,7 +750,12 @@ async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap) {
    Still DEFERRED: the van tracker + miles (fuel shows £0 until that lands).
 ──────────────────────────────────────────────────────────────────────────── */
 async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
-  const pinned = new Set((cfg.pins || []).map(lc));
+  const pinned = everydaySet(cfg, P);
+  // A weekend or bank holiday: nobody is expected, so the everyday people only
+  // show when something was actually recorded for them.
+  let bankDay = null;
+  try { const b = await bankHolidaysInRange(env, tid, dayStr, dayStr); bankDay = (b && b[dayStr]) || null; } catch {}
+  const quiet = isWeekend(dayStr) || !!bankDay;
   let leave = {};
   try { leave = await approvedLeaveInRange(env, tid, dayStr, dayStr); } catch {}
   const offLeave = {};
@@ -700,7 +784,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     } else if (ck && (ck.on || ck.off)) { leftHome = ck.on; gotHome = ck.off; homeSrc = "dayclock"; }
     days.push(Object.assign({
       day: dayStr, username: u.username, status: "open", pinned: pinned.has(k),
-      stops: [], leftHome, gotHome, homeSrc, homeLeg: {}, fuel: fuelDefaultFor(cfg, u.username, P.effOf(u.username)),
+      stops: [], leftHome, gotHome, homeSrc, homeLeg: {}, fuel: fuelDefaultFor(cfg, u.username, P.effOf(u.username), u.extra),
       noLunch: !!(cl && cl.noLunch), leave: null, ev: { clockOn: (ck && ck.on) || "", clockOff: (ck && ck.off) || "" }, auto: true, signal: null,
     }, extra || {}));
   };
@@ -728,7 +812,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
   }
   // 4) Pinned crew with no signal — always on the log, blank to fill.
-  for (const u of fieldOrPinned) { const k = lc(u.username); if (!inDay.has(k) && pinned.has(k)) push(u, { signal: { kind: "pinned" } }); }
+  if (!quiet) for (const u of fieldOrPinned) { const k = lc(u.username); if (!inDay.has(k) && pinned.has(k)) push(u, { signal: { kind: "pinned" } }); }
 
   // Give every prefilled stop its site code + job link, THEN fold SiteLog scans in.
   await linker.link(builtStops);
@@ -742,6 +826,22 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     if (d.stops.some(s => s.noSignOut && !s.leave)) d.status = "held";
   }
 
+  // Every job the person was BOOKED on today belongs on their card, so its cost
+  // can land on that job: tie it to a stop already at that site, else add it as
+  // a stop for the office to time (or remove, if they never went).
+  const extraStops = [];
+  for (const d of days) {
+    if (d.status !== "est" && d.status !== "held") continue;
+    for (const j of (booked.get(lc(d.username)) || [])) {
+      if (d.stops.some(s => (s.jobId && s.jobId === j.jobId) || (j.ref && s.ref === j.ref))) continue;
+      const same = j.code ? d.stops.filter(s => s.kind !== "supplier" && !s.jobId && String(s.code || "").toLowerCase() === j.code.toLowerCase()) : [];
+      if (same.length === 1) { same[0].jobId = j.jobId; same[0].ref = j.ref || same[0].ref || ""; same[0].cat = null; extraStops.push([same[0]]); continue; }
+      const stop = { kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, jobId: j.jobId || "", ref: j.ref || "", arrive: "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true, src: "booked" };
+      d.stops.push(stop); extraStops.push([stop]);
+    }
+  }
+  if (extraStops.length) await linker.link(extraStops);
+
   // Suggestions: worked/booked earlier THIS WEEK but not shown today (greyed, one-tap add).
   const wk = await workedOrBookedRange(env, tid, mondayOf(dayStr), dayStr, P.nameMap);
   const suggestions = [];
@@ -750,13 +850,17 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     if (inDay.has(k) || offLeave[k] || !wk.has(k)) continue;
     suggestions.push({ username: u.username, name: u.name, role: u.role, reason: wk.get(k) === "worked" ? "worked earlier this week" : "booked earlier this week" });
   }
+  // …and anyone who scanned in on SiteLog today that Daily Labour doesn't know yet.
+  for (const x of ((sl && sl.unknown) || [])) suggestions.push({ sitelogId: x.sitelogId, name: x.name, company: x.company, role: "SiteLog",
+    reason: "on SiteLog today" + (x.first ? " " + x.first + (x.last ? "–" + x.last : "") : "") });
   return { days, suggestions };
 }
 
 // Finish a day for output: names, the rule, the maths, what's missing, warnings.
 function finishDay(d, cfg, P) {
   const p = P.person(d.username), e = P.effOf(d.username);
-  d.payRule = PAY_RULES.includes(d.payRule) ? d.payRule : (cfg.payRules[d.username] || "door");
+  d.payRule = defRule(cfg, P, d.username);                 // always the person's CURRENT rule (like their rate)
+  d.extra = !!(p && p.extra); if (p && p.company) d.company = p.company;
   d.name = (p && p.name) || d.name || d.username;
   d.role = (p && p.role) || d.role || "Field";
   d.employment = (p && p.employment) || "Employed";
@@ -777,7 +881,7 @@ async function assembleDay(env, tid, dayStr, cfg, P) {
   const stored = await getStoredDays(env, tid, dayStr);
   const storedBy = new Map(stored.map(d => [lc(d.username), d]));
   const built = await buildDaysFromSources(env, tid, dayStr, cfg, P, linker);
-  const pinned = new Set((cfg.pins || []).map(lc));
+  const pinned = everydaySet(cfg, P);
   const days = [], seen = new Set();
   for (const b of built.days) {
     const k = lc(b.username); const s = storedBy.get(k);
@@ -801,7 +905,7 @@ async function assembleDay(env, tid, dayStr, cfg, P) {
 async function buildSheet(env, tid, from, to, cfg, P) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
-  const people = new Map(), storedLeave = new Map(), workedOn = new Set(), pinned = new Set((cfg.pins || []).map(lc));
+  const people = new Map(), storedLeave = new Map(), workedOn = new Set(), pinned = everydaySet(cfg, P);
   const rowFor = (username) => {
     const k = lc(username); let p = people.get(k);
     if (!p) {
@@ -820,14 +924,15 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     if (d.status === "off") continue;                       // a leave-only row — handled by the overlay below
     const p = rowFor(d.username);
     if (PAID(d.status)) {
-      const rule = d.payRule || cfg.payRules[d.username] || "door";
+      const rule = defRule(cfg, P, d.username);
       const c = computeDay(d, rule, P.effOf(d.username), cfg);
       p.worked++; workedOn.add(k + "|" + d.day);
       if (c.paid != null) p.paidMins += c.paid;
       p.otMins += c.otMins || 0;
       if (c.pay != null) p.pay += c.pay;
-      p.otPay += c.otPay || 0; p.fuel += c.fuel || 0; p.miles += c.miles || 0;
-      p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuel || 0, miles: c.miles || 0 };
+      // The sheet's Fuel column is what is PAID to the person (own-vehicle allowance) — a company van's fuel is a job cost, not pay.
+      p.otPay += c.otPay || 0; p.fuel += c.fuelPaid || 0; p.miles += c.miles || 0;
+      p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuelPaid || 0, miles: c.miles || 0 };
     } else if (d.status === "none") { p.perDay[d.day] = { status: "none" }; }
     else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
   }
@@ -864,66 +969,206 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   const sheet = [...people.values()].filter(p => p.worked || p.pending || p.leaveDays).map(p => {
     p.pay = r2(p.pay); p.otPay = r2(p.otPay); p.fuel = r2(p.fuel); p.leavePay = r2(p.leavePay); p.total = r2(p.pay + p.leavePay);
     return p;
-  }).sort((a, b) => (a.employment === b.employment ? 0 : (a.employment === "Employed" ? -1 : 1)) || String(a.name).localeCompare(String(b.name)));
+  }).sort((a, b) => (EMP_ORDER[a.employment] ?? 9) - (EMP_ORDER[b.employment] ?? 9) || String(a.name).localeCompare(String(b.name)));
   const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, total: 0, noRate: 0 };
   const totals = sheet.reduce((t, p) => { for (const k of Object.keys(zero)) t[k] += (k === "noRate" ? ((p.noRate && (p.worked || p.leaveHours)) ? 1 : 0) : (Number(p[k]) || 0)); return t; }, Object.assign({}, zero));
   for (const k of ["pay", "otPay", "fuel", "leavePay", "total"]) totals[k] = r2(totals[k]);
   return { sheet, totals };
 }
+const EMP_ORDER = { "Employed": 0, "Self-employed": 1, "Additional": 2 };
 // What "has anything changed since approval?" compares — hours, pay AND leave per person.
 const fingerprint = sh => JSON.stringify(((sh && sh.sheet) || []).map(p => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0]));
 
-function siteKeyOf(name, code) {
-  const c = String(code || "").trim();
-  return c ? "c:" + c.toLowerCase() : "n:" + String(name || "").trim().toLowerCase();
+// ── Charging confirmed labour to jobs ───────────────────────────────────────
+// A confirmed day is split across the jobs on it:
+//   · time ON SITE belongs to that job;
+//   · each JOURNEY (its driving time and its miles) belongs to the job it was
+//     driven TO; the drive home belongs to the last job of the day;
+//   · a supplier stop — and the drive to it — belongs to the next job.
+// The day's pay (overtime included) is shared across the jobs by PAID minutes,
+// labelled on-site or driving, so the jobs always add back up to the day's pay;
+// fuel follows the miles.
+function allocateDay(d, c, eff, cfg) {
+  eff = eff || NO_EFF;
+  const lh = toMin(d.leftHome); let gh = toMin(d.gotHome);
+  if (lh != null && gh === lh) gh = null;
+  const night = lh != null && gh != null && gh < lh; if (night) gh += 1440;
+  const rows = (Array.isArray(d.stops) ? d.stops : []).map(s => {
+    let a = toMin(s.arrive), l = toMin(s.leave);
+    if (a != null && l != null) { if (l < a) l += 1440; if (night && a < lh) { a += 1440; l += 1440; } } else { a = null; l = null; }
+    return { s, a, l, site: s.kind !== "supplier", on: a != null ? l - a : (Number(s.mins) || 0), miles: Number(s.legMi) || 0, drive: 0 };
+  });
+  // Timed stops in time order (an untimed stop keeps its place in the list).
+  const timed = rows.filter(r => r.a != null).sort((x, y) => x.a - y.a); let ti = 0;
+  const seq = rows.map(r => r.a != null ? timed[ti++] : r);
+  let prev = lh, firstTimed = null, lastTimed = null;
+  for (const r of seq) {
+    if (r.a == null) continue;
+    if (prev != null) r.drive = Math.max(0, r.a - prev);
+    prev = prev == null ? r.l : Math.max(prev, r.l);
+    if (!firstTimed) firstTimed = r; lastTimed = r;
+  }
+  const homeDrive = (gh != null && lastTimed) ? Math.max(0, gh - prev) : 0;
+  const homeMiles = Number((d.homeLeg || {}).legMi) || 0;
+  const rule = c.rule, cap = Number(cfg.capMins) || 30, cm = eff.commute ? (eff.commuteMins || 30) : 0;
+  const paidDrive = r => rule === "onsite" ? 0 : r !== firstTimed ? r.drive : rule === "capped" ? Math.min(cap, r.drive) : Math.max(0, r.drive - cm);
+  const paidHome = rule === "onsite" ? 0 : rule === "capped" ? Math.min(cap, homeDrive) : Math.max(0, homeDrive - cm);
+  const sites = seq.filter(r => r.site);
+  if (!sites.length) return [];
+  const acc = new Map(sites.map(r => [r, { stop: r.s, siteMins: r.on, driveMins: 0, wS: 0, wD: 0, miles: 0 }]));
+  const siteTotal = sites.reduce((t, r) => t + r.on, 0);
+  const siteScale = siteTotal > 0 ? Math.max(0, siteTotal - (c.lunch || 0)) / siteTotal : 1;   // lunch comes off time on site
+  seq.forEach((r, i) => {
+    const t = r.site ? r : (seq.slice(i + 1).find(x => x.site) || seq.slice(0, i).reverse().find(x => x.site));
+    const a = acc.get(t);
+    if (r.site) a.wS += r.on * siteScale; else { a.driveMins += r.on; a.wD += r.on; }
+    a.driveMins += r.drive; a.wD += paidDrive(r); a.miles += r.miles;
+  });
+  const last = acc.get(sites[sites.length - 1]);
+  last.driveMins += homeDrive; last.wD += paidHome; last.miles += homeMiles;
+  const list = [...acc.values()];
+  const W = list.reduce((t, a) => t + a.wS + a.wD, 0), pay = c.pay || 0, perMile = c.miles > 0 ? (c.fuel || 0) / c.miles : 0;
+  return list.map(a => ({ stop: a.stop, siteMins: a.siteMins, driveMins: a.driveMins, miles: a.miles, fuel: a.miles * perMile,
+    wagesSite: W > 0 ? pay * a.wS / W : pay / list.length, wagesDrive: W > 0 ? pay * a.wD / W : 0 }));
 }
-// Job costing from CONFIRMED labour_days. Each confirmed day's paid time + pay +
-// fuel is split across its site-stops by on-site-minutes share. Grouped per site
-// (keyed on the site CODE — every stop is linked to one — else the name) AND per
-// category, with a Monday-of-week split. Two different PROJECTS sharing one
-// number are kept apart by their project id rather than silently merged.
-function buildCosting(rows, cfg, P) {
-  const sites = new Map(), cats = new Map(), weeks = new Set();
-  let totMins = 0, totPay = 0, totFuel = 0, pending = 0;
+
+const isProjCode = c => /^p\d/i.test(String(c || "").trim());
+const blankRow = (key, type) => ({ key, type, name: "", code: "", ref: "", jobId: "", projectId: "", cat: null, status: "", value: null,
+  siteMins: 0, driveMins: 0, wagesSite: 0, wagesDrive: 0, fuel: 0, miles: 0, materials: 0, subcon: 0, poCount: 0, unpriced: 0, visits: 0,
+  people: new Map(), byDay: [], pos: [] });
+// Confirmed labour grouped by what it was FOR: a project, else the job
+// (incident), else the site. A project on its own P-number site is keyed on that
+// number (two projects sharing one number are kept apart by project id); a
+// project LINKED to an existing site is keyed on the project itself, so its
+// labour never merges with other work at that site.
+const projKey = (projectId, code, dupByCode) => {
+  const c = String(code || "").trim().toLowerCase();
+  if (isProjCode(c)) { const dup = dupByCode && dupByCode.get(c); return "c:" + c + ((dup && dup.size > 1 && projectId) ? "|" + projectId : ""); }
+  return projectId ? "p:" + projectId : "c:" + c;
+};
+function buildJobCosts(rows, cfg, P, projByNumber) {
   const days = rows.map(shapeDay);
   const projByCode = new Map();
+  for (const [k, set] of (projByNumber || new Map())) projByCode.set(k, new Set(set));
+  const isProj = s => !!s.projectId || s.siteType === "project" || s.cat === "project" || isProjCode(s.code);
   for (const d of days) for (const s of (Array.isArray(d.stops) ? d.stops : [])) {
     if (!s.code || !s.projectId) continue; const k = String(s.code).toLowerCase();
     if (!projByCode.has(k)) projByCode.set(k, new Set()); projByCode.get(k).add(String(s.projectId));
   }
-  const keyFor = a => { const k = siteKeyOf(a.site, a.code); const dup = a.code && projByCode.get(String(a.code).toLowerCase()); return (dup && dup.size > 1 && a.projectId) ? k + "|" + a.projectId : k; };
+  const keyOf = s => {
+    const code = String(s.code || "").trim().toLowerCase();
+    if (isProj(s)) return { type: "project", key: projKey(s.projectId || "", code, projByCode) };
+    if (s.jobId) return { type: "job", key: "j:" + s.jobId };
+    if (code) return { type: "site", key: "c:" + code };
+    return { type: "site", key: "n:" + String(s.name || "").trim().toLowerCase() };
+  };
+  const map = new Map(); let pending = 0;
   for (const d of days) {
     if (!PAID(d.status)) { if (d.status !== "off" && d.status !== "none") pending++; continue; }
-    const rule = d.payRule || cfg.payRules[d.username] || "door";
-    const c = computeDay(d, rule, P.effOf(d.username), cfg);
-    const wk = mondayOf(d.day); weeks.add(wk);
-    const paid = c.paid != null ? c.paid : (c.onSite + c.other), pay = c.pay || 0, fuel = c.fuel || 0;
-    totMins += paid; totPay += pay; totFuel += fuel;
+    const e = P.effOf(d.username);
+    const c = computeDay(d, defRule(cfg, P, d.username), e, cfg);
     const per = P.person(d.username); const name = (per && per.name) || d.name || d.username;
-    const stops = (Array.isArray(d.stops) ? d.stops : []).filter(s => s.kind !== "supplier");
-    const siteMins = stops.map(s => { const a = toMin(s.arrive), l = toMin(s.leave); return (a != null && l != null) ? (l < a ? l + 1440 - a : l - a) : (Number(s.mins) || 0); });
-    const totalOn = siteMins.reduce((x, y) => x + y, 0);
-    let allocs;
-    if (totalOn > 0) allocs = stops.map((s, i) => ({ site: s.name || "(unnamed site)", code: s.code || "", projectId: s.projectId || "", cat: s.cat || null, share: siteMins[i] / totalOn })).filter(a => a.share > 0);
-    else { const s0 = stops.find(s => s.name) || {}; allocs = [{ site: s0.name || "(no site)", code: s0.code || "", projectId: s0.projectId || "", cat: s0.cat || null, share: 1 }]; }
-    for (const a of allocs) {
-      const mins = paid * a.share, aPay = pay * a.share, aFuel = fuel * a.share, cost = aPay + aFuel;
-      const key = keyFor(a);
-      let sb = sites.get(key);
-      if (!sb) { sb = { site: a.site, code: a.code, mins: 0, pay: 0, fuel: 0, cost: 0, visits: 0, engineers: new Set(), catMins: {}, weeks: {} }; sites.set(key, sb); }
-      sb.mins += mins; sb.pay += aPay; sb.fuel += aFuel; sb.cost += cost; sb.visits++; sb.engineers.add(name);
-      const ck = a.cat || "_none"; sb.catMins[ck] = (sb.catMins[ck] || 0) + mins; sb.weeks[wk] = (sb.weeks[wk] || 0) + mins;
-      let cb = cats.get(ck); if (!cb) { cb = { cat: a.cat || null, mins: 0, pay: 0, fuel: 0, cost: 0 }; cats.set(ck, cb); }
-      cb.mins += mins; cb.pay += aPay; cb.fuel += aFuel; cb.cost += cost;
+    for (const a of allocateDay(d, c, e, cfg)) {
+      const { key, type } = keyOf(a.stop);
+      let r = map.get(key);
+      if (!r) { r = Object.assign(blankRow(key, type), { name: a.stop.name || "(unnamed site)", code: a.stop.code || "", ref: type === "job" ? (a.stop.ref || "") : "",
+        jobId: type === "job" ? String(a.stop.jobId) : "", projectId: a.stop.projectId || "", cat: a.stop.cat || null }); map.set(key, r); }
+      r.siteMins += a.siteMins; r.driveMins += a.driveMins; r.wagesSite += a.wagesSite; r.wagesDrive += a.wagesDrive; r.fuel += a.fuel; r.miles += a.miles; r.visits++;
+      const pk = lc(d.username); let pp = r.people.get(pk);
+      if (!pp) { pp = { name, siteMins: 0, driveMins: 0, wages: 0, fuel: 0, miles: 0, days: new Set() }; r.people.set(pk, pp); }
+      pp.siteMins += a.siteMins; pp.driveMins += a.driveMins; pp.wages += a.wagesSite + a.wagesDrive; pp.fuel += a.fuel; pp.miles += a.miles; pp.days.add(d.day);
+      r.byDay.push({ day: d.day, name, siteMins: a.siteMins, driveMins: a.driveMins, wagesSite: r2(a.wagesSite), wagesDrive: r2(a.wagesDrive), fuel: r2(a.fuel), miles: a.miles });
     }
   }
-  const siteArr = [...sites.values()].map(s => {
-    let domCat = null, domMin = -1, nCats = 0;
-    for (const k in s.catMins) { if (k !== "_none") nCats++; if (s.catMins[k] > domMin) { domMin = s.catMins[k]; domCat = (k === "_none" ? null : k); } }
-    return { site: s.site, code: s.code, cat: nCats > 1 ? "_mixed" : domCat, mins: s.mins, pay: s.pay, fuel: s.fuel, cost: s.cost, visits: s.visits, engineers: [...s.engineers].sort(), weeks: s.weeks };
-  }).sort((a, b) => b.cost - a.cost || b.mins - a.mins);
-  const catArr = [...cats.values()].sort((a, b) => b.cost - a.cost || b.mins - a.mins);
-  return { sites: siteArr, cats: catArr, weeks: [...weeks].sort(), totals: { mins: totMins, pay: totPay, fuel: totFuel, cost: totPay + totFuel }, pending };
+  return { map, pending, projByCode };
+}
+// Labour + what was bought for the job: every PO (materials and subcontractors)
+// from the PO system lands on its job (job_id), else the site/project it names.
+async function jobCostsReport(env, tid, from, to, cfg, P) {
+  const db = tenantDB(env, tid);
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
+  // The projects themselves: their names, and which share a number.
+  let projs = [];
+  try { projs = (await db.prepare("SELECT id, number, name, site_number FROM projects WHERE tenant_id=?").bind(tid).all()).results || []; }
+  catch { try { projs = (await db.prepare("SELECT id, number, name FROM projects WHERE tenant_id=?").bind(tid).all()).results || []; } catch {} }
+  const projById = new Map(), projByNumber = new Map(), projByName = new Map();
+  for (const pr of projs) {
+    projById.set(String(pr.id), pr);
+    const k = lc(pr.number).trim(); if (k) { if (!projByNumber.has(k)) projByNumber.set(k, new Set()); projByNumber.get(k).add(String(pr.id)); }
+    const nk = lc(pr.name).trim(); if (nk) projByName.set(nk, projByName.has(nk) ? null : pr);   // a name two projects share points at neither
+  }
+  // Where a project's cost lives: its own P-number site, else (linked to an existing site) the project itself.
+  const keyOfProject = pr => { const own = !pr.site_number || lc(pr.site_number) === lc(pr.number); return projKey(String(pr.id), own ? pr.number : pr.site_number, dupes); };
+  const { map, pending, projByCode: dupes } = buildJobCosts(rows, cfg, P, projByNumber);
+  let pos = null, reg = null;
+  if (env.PO_DB) {
+    const base = " FROM po_log WHERE (deleted IS NULL OR deleted=0) AND substr(issued_at,1,10) BETWEEN ? AND ?";
+    try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, description, cost_ex_vat, cost_category, job_id, job_ref, vehicle_reg, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; }
+    catch { try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, cost_ex_vat, cost_category, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; } catch { pos = null; } }
+  }
+  const ids = new Set();
+  for (const r of map.values()) if (r.jobId) ids.add(String(r.jobId));
+  for (const po of pos || []) if (po.job_id) ids.add(String(po.job_id));
+  const jobs = new Map(), idList = [...ids];
+  for (let i = 0; i < idList.length; i += 40) {
+    const chunk = idList.slice(i, i + 40);
+    try {
+      const rs = (await db.prepare(`SELECT id, helpdesk_ref, site_code, status, json_extract(data,'$.siteName') AS site_name, json_extract(data,'$.orderValue') AS order_value, json_extract(data,'$.projectId') AS project_id FROM sla_jobs WHERE tenant_id=? AND id IN (${chunk.map(() => "?").join(",")})`)
+        .bind(tid, ...chunk).all()).results || [];
+      for (const j of rs) jobs.set(String(j.id), { ref: j.helpdesk_ref || "", code: String(j.site_code || "").trim(), siteName: j.site_name || "", status: j.status || "",
+        value: Number(j.order_value) > 0 ? Number(j.order_value) : null, projectId: j.project_id || "" });
+    } catch {}
+  }
+  const rowFor = (key, type, meta) => { let r = map.get(key); if (!r) { r = Object.assign(blankRow(key, type), meta); map.set(key, r); } return r; };
+  for (const po of pos || []) {
+    if (String(po.vehicle_reg || "").trim()) continue;                 // a van's own running cost, not a job's
+    const jm = po.job_id ? jobs.get(String(po.job_id)) : null;
+    let r;
+    const named = !jm ? projByName.get(lc(po.site).trim()) : null;       // the PO system lists live projects by NAME
+    if (jm && !isProjCode(jm.code) && !jm.projectId) r = rowFor("j:" + po.job_id, "job", { name: jm.siteName || po.site || "", code: jm.code, ref: jm.ref, jobId: String(po.job_id) });
+    else if (jm && jm.projectId) r = rowFor(projKey(String(jm.projectId), jm.code, dupes), "project", { name: jm.siteName || po.site || "", code: jm.code, projectId: String(jm.projectId) });
+    else if (named) r = rowFor(keyOfProject(named), "project", { name: named.name, code: named.number || "", projectId: String(named.id) });
+    else {
+      let code = (jm && jm.code) || "", name = (jm && jm.siteName) || po.site || "";
+      if (!code && po.site) {
+        if (!reg) { try { reg = await loadRegister(env, tid); } catch { reg = { byCode: {}, byNorm: {} }; } }
+        let hit = null; try { hit = resolveSite(reg, po.site); } catch {}
+        if (hit) { code = String(hit.siteNumber || "").trim(); name = hit.name || name; }
+      }
+      if (code) { const k = "c:" + code.toLowerCase(); const have = [...map.keys()].find(x => x === k || x.startsWith(k + "|")); r = rowFor(have || k, isProjCode(code) ? "project" : "site", { name, code }); }
+      else r = rowFor("n:" + lc(name).trim(), "site", { name: name || "(no site on the PO)" });
+    }
+    const cost = po.cost_ex_vat == null ? null : (Number(po.cost_ex_vat) || 0);
+    const sub = lc(po.cost_category) === "subcontractor";
+    if (cost == null) r.unpriced++; else if (sub) r.subcon += cost; else r.materials += cost;
+    r.poCount++;
+    r.pos.push({ po: po.po_number, supplier: po.supplier || "", description: String(po.description || "").slice(0, 200), cost, d: po.d || "", sub });
+  }
+  const out = [];
+  const totals = { siteMins: 0, driveMins: 0, wagesSite: 0, wagesDrive: 0, fuel: 0, miles: 0, materials: 0, subcon: 0, unpriced: 0, total: 0 };
+  for (const r of map.values()) {
+    const jm = r.jobId ? jobs.get(String(r.jobId)) : null;
+    if (jm) { if (!r.ref) r.ref = jm.ref; if (!r.code) r.code = jm.code; if (jm.siteName) r.name = jm.siteName; r.status = jm.status; r.value = jm.value; }
+    if (r.type === "project") {
+      // Show the PROJECT's own name and number, however its labour was keyed.
+      let pr = null;
+      if (r.key.startsWith("p:")) pr = projById.get(r.key.slice(2));
+      else if (r.key.includes("|")) pr = projById.get(r.key.split("|")[1]);
+      else { const ids = projByNumber.get(r.key.slice(2)); if (ids && ids.size === 1) pr = projById.get([...ids][0]); else if (r.projectId) pr = projById.get(String(r.projectId)); }
+      if (pr) { r.name = pr.name || r.name; r.code = pr.number || r.code; r.projectId = String(pr.id); }
+    }
+    r.people = [...r.people.values()].map(p => ({ name: p.name, siteMins: p.siteMins, driveMins: p.driveMins, wages: r2(p.wages), fuel: r2(p.fuel), miles: p.miles, days: p.days.size }))
+      .sort((a, b) => (b.wages + b.fuel) - (a.wages + a.fuel));
+    r.byDay.sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : a.name.localeCompare(b.name));
+    r.pos.sort((a, b) => String(b.d).localeCompare(String(a.d)));
+    for (const k of ["wagesSite", "wagesDrive", "fuel", "materials", "subcon"]) r[k] = r2(r[k]);
+    r.total = r2(r.wagesSite + r.wagesDrive + r.fuel + r.materials + r.subcon);
+    for (const k of Object.keys(totals)) totals[k] += Number(r[k]) || 0;
+    out.push(r);
+  }
+  for (const k of ["wagesSite", "wagesDrive", "fuel", "materials", "subcon", "total"]) totals[k] = r2(totals[k]);
+  out.sort((a, b) => b.total - a.total || b.siteMins - a.siteMins);
+  return { from, to, rows: out, totals, pending, poLinked: pos != null };
 }
 
 // ── Alerts ──────────────────────────────────────────────────────────────────
@@ -1057,9 +1302,9 @@ export async function handle(request, env, ctx, url, sess) {
       if ("fuelCompanyPerMile" in b && money(b.fuelCompanyPerMile) != null) next.fuelCompanyPerMile = money(b.fuelCompanyPerMile);
       if ("fuelAllowancePerMile" in b && money(b.fuelAllowancePerMile) != null) next.fuelAllowancePerMile = money(b.fuelAllowancePerMile);
       if ("capMins" in b) next.capMins = Math.round(numIn(b.capMins, 0, 240));
-      if (Array.isArray(b.pins)) next.pins = b.pins.map(x => str(x, 80)).filter(Boolean).slice(0, 200);
+      if (Array.isArray(b.pins)) { next.pins = b.pins.map(x => str(x, 80)).filter(Boolean).slice(0, 300); next.pinsSet = true; }
       if (b.payRules && typeof b.payRules === "object") { next.payRules = {}; for (const k of Object.keys(b.payRules)) if (PAY_RULES.includes(b.payRules[k])) next.payRules[str(k, 80)] = b.payRules[k]; }
-      if (b.fuelDefault && typeof b.fuelDefault === "object") { next.fuelDefault = {}; for (const k of Object.keys(b.fuelDefault)) if (b.fuelDefault[k] === "company" || b.fuelDefault[k] === "allowance") next.fuelDefault[str(k, 80)] = b.fuelDefault[k]; }
+      if (b.fuelDefault && typeof b.fuelDefault === "object") { next.fuelDefault = {}; for (const k of Object.keys(b.fuelDefault)) if (FUELS.includes(b.fuelDefault[k])) next.fuelDefault[str(k, 80)] = b.fuelDefault[k]; }
       if (b.alerts && typeof b.alerts === "object") next.alerts = { approved: b.alerts.approved !== false, exceptions: b.alerts.exceptions === true, weekly: b.alerts.weekly === true,
         exceptionsTime: hmOr(b.alerts.exceptionsTime) || next.alerts.exceptionsTime || "10:00" };
       if ("emailDow" in b) next.emailDow = Math.round(numIn(b.emailDow, 0, 6));
@@ -1068,24 +1313,96 @@ export async function handle(request, env, ctx, url, sess) {
       return reply({ ok: true, config: next }, 200, "Changed Daily Labour settings");
     }
   }
-  // Pinning is a capture job (it only decides who shows on the daily list).
+  // Who is on the daily list by default ("everyday") — a capture job.
   if (sub === "/pins" && method === "POST") {
-    const b = await readBody(); const u = str(b.username, 80); if (!u) return error("username required", 400, env, request);
+    const b = await readBody(); const P = await loadPeople(env, tid);
+    const per = P.person(str(b.username, 80)); if (!per) return error("Unknown person", 400, env, request);
     const cfg = await getCfg(env, tid);
-    cfg.pins = cfg.pins.filter(x => lc(x) !== lc(u)); if (b.on) cfg.pins.push(u);
+    const set = everydaySet(cfg, P); if (b.on) set.add(lc(per.username)); else set.delete(lc(per.username));
+    cfg.pins = P.all.filter(u => set.has(lc(u.username))).map(u => u.username); cfg.pinsSet = true;
     await saveCfg(env, tid, cfg);
-    return reply({ ok: true, pins: cfg.pins }, 200, `${b.on ? "Pinned" : "Unpinned"} ${u} on the daily labour list`);
+    return reply({ ok: true, pins: cfg.pins }, 200, `${b.on ? "Added" : "Took"} ${per.name} ${b.on ? "to" : "off"} the everyday labour list`);
   }
 
-  // ── the whole workforce, for the People tab ──
+  // ── everyone Daily Labour knows: portal staff + additional people ──
   if (sub === "/people" && method === "GET") {
     const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid);
-    const pinned = new Set(cfg.pins.map(lc));
-    const people = P.all.map(u => { const e = P.effOf(u.username);
-      return Object.assign({ username: u.username, name: u.name, role: u.role, employment: u.employment, payRule: cfg.payRules[u.username] || "door",
-        pinned: pinned.has(lc(u.username)), fuel: fuelDefaultFor(cfg, u.username, e), rules: rulesOf(e), noRate: !e.rate },
-        canMoney && e.rate ? { rate: e.rate } : {}); });
-    return reply({ ok: true, people, canMoney });
+    const ev = everydaySet(cfg, P);
+    return reply({ ok: true, people: P.all.map(u => personOut(u, cfg, P, canMoney, ev)), canMoney });
+  }
+
+  // ── one person: add an Additional person, or change anyone's rules ──
+  //   Capture can ADD someone (name / company / their SiteLog record) and tick
+  //   "everyday". Rates, overtime, travel, lunch, vehicle and fuel are a
+  //   director's. A portal user's rate/overtime/travel/lunch are written to the
+  //   Engineer Timesheets record (one rule set); an Additional person's to
+  //   their own row.
+  if (sub === "/person" && method === "POST") {
+    const b = await readBody();
+    const has = k => Object.prototype.hasOwnProperty.call(b, k);
+    let P = await loadPeople(env, tid);
+    const cfg = await getCfg(env, tid);
+    const now = new Date().toISOString();
+    let username = str(b.username, 80), note = "";
+    const creating = !username;
+    if (creating) {
+      const name = str(b.name, 80).trim(), company = str(b.company, 80).trim(), sitelogId = str(b.sitelogId, 80);
+      if (name.length < 2) return error("Enter the person's name", 400, env, request);
+      if (sitelogId && P.extraBySitelog.has(sitelogId)) username = P.extraBySitelog.get(sitelogId);
+      if (!username) { const same = P.all.find(u => u.extra && lc(u.name) === lc(name) && lc(u.company) === lc(company)); if (same) username = same.username; }
+      if (!username) {
+        // Start from the rate SiteLog already holds for them, if any.
+        let rate = null;
+        if (sitelogId && env.SITELOG_DB) { try { const r = await env.SITELOG_DB.prepare("SELECT hourly_rate FROM people WHERE id=?").bind(sitelogId).first(); if (r && Number(r.hourly_rate) > 0) rate = Number(r.hourly_rate); } catch {} }
+        username = "x:" + crypto.randomUUID().slice(0, 8);
+        await db.prepare("INSERT INTO labour_people (id,tenant_id,name,company,rate,rate_type,rules,sitelog_person_id,active,created_at,created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)")
+          .bind(username, tid, name, company, rate, "hour", "{}", sitelogId || null, now, me, now).run();
+        note = `Added ${name}${company ? " (" + company + ")" : ""} to Daily Labour as an additional person`;
+      }
+      P = await loadPeople(env, tid);
+    }
+    const per = P.person(username); if (!per) return error("Unknown person", 400, env, request);
+    username = per.username;
+    let cfgDirty = false;
+    if (has("everyday")) {
+      const set = everydaySet(cfg, P); if (b.everyday) set.add(lc(username)); else set.delete(lc(username));
+      cfg.pins = P.all.filter(u => set.has(lc(u.username))).map(u => u.username); cfg.pinsSet = true; cfgDirty = true;
+    }
+    const guarded = ["payRule", "vehicle", "fuelRate", "rate", "rateType", "otMult", "otAfterH", "travel", "travelMins", "lunch", "lunchMins", "name", "company", "active"]
+      .filter(k => has(k) && !(creating && (k === "name" || k === "company")));
+    if (guarded.length) {
+      if (!isDirector) return error("Only a director can change pay rules", 403, env, request);
+      if (has("payRule") && PAY_RULES.includes(b.payRule)) { cfg.payRules[username] = b.payRule; cfgDirty = true; }
+      if (has("vehicle") && FUELS.includes(b.vehicle)) { cfg.fuelDefault[username] = b.vehicle; cfgDirty = true; }
+      if (has("fuelRate")) { const n = parseFloat(b.fuelRate); if (isFinite(n) && n >= 0 && n <= 5) cfg.fuelRate[username] = n; else delete cfg.fuelRate[username]; cfgDirty = true; }
+      const pay = {};
+      if (has("rate")) pay.rate = b.rate;
+      if (has("rateType")) pay.rateType = b.rateType;
+      if (has("otMult")) pay.overtimeMult = b.otMult;
+      if (has("otAfterH")) pay.overtimeThresholdH = b.otAfterH;
+      if (has("travel")) pay.commute = b.travel === true;
+      if (has("travelMins")) pay.commuteMins = b.travelMins;
+      if (has("lunch")) pay.lunch = b.lunch === true;
+      if (has("lunchMins")) pay.lunchMins = b.lunchMins;
+      if (per.extra) {
+        const row = await db.prepare("SELECT * FROM labour_people WHERE tenant_id=? AND id=?").bind(tid, username).first();
+        const rules = safeParse(row.rules) || {};
+        const nn = v => { const n = parseFloat(v); return isFinite(n) && n >= 0 ? n : null; };
+        for (const k of ["commute", "lunch"]) if (k in pay) rules[k] = pay[k] === true;
+        for (const k of ["commuteMins", "lunchMins", "overtimeMult", "overtimeThresholdH"]) if (k in pay) { const n = nn(pay[k]); if (n == null) delete rules[k]; else rules[k] = n; }
+        const rate = ("rate" in pay) ? nn(pay.rate) : row.rate;
+        const rateType = (pay.rateType === "hour" || pay.rateType === "day") ? pay.rateType : (row.rate_type || "hour");
+        const name = (has("name") && str(b.name, 80).trim().length >= 2) ? str(b.name, 80).trim() : row.name;
+        const company = has("company") ? str(b.company, 80).trim() : row.company;
+        const active = has("active") ? (b.active ? 1 : 0) : row.active;
+        await db.prepare("UPDATE labour_people SET name=?, company=?, rate=?, rate_type=?, rules=?, active=?, updated_at=? WHERE tenant_id=? AND id=?")
+          .bind(name, company, rate, rateType, JSON.stringify(rules), active, now, tid, username).run();
+      } else if (Object.keys(pay).length) await patchUserCfg(env, tid, username, pay);
+      note = note || `Changed ${per.name}'s pay rules in Daily Labour (${guarded.join(", ")})`;
+    }
+    if (cfgDirty) await saveCfg(env, tid, cfg);
+    P = await loadPeople(env, tid);
+    return reply({ ok: true, person: personOut(P.person(username) || per, cfg, P, canMoney) }, 200, note || `Changed ${per.name} on the everyday labour list`);
   }
 
   // ── site picker search: known projects + incidents + sites (a stop is PICKED,
@@ -1142,7 +1459,7 @@ export async function handle(request, env, ctx, url, sess) {
     let bank = {}; try { bank = await bankHolidaysInRange(env, tid, dayStr, dayStr); } catch {}
     const wk = await weekStatus(env, tid, dayStr);
     return reply({ ok: true, date: dayStr, days: days.map(d => canMoney ? d : stripMoney(d)), suggestions,
-      allUsers: P.all.map(u => ({ username: u.username, name: u.name, role: u.role })), canMoney,
+      allUsers: P.all.map(u => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "" })), canMoney,
       week: wk, locked: wk !== "open" && !isDirector, bankHoliday: (bank[dayStr] && bank[dayStr].label) || "" });
   }
 
@@ -1167,7 +1484,7 @@ export async function handle(request, env, ctx, url, sess) {
     const mode = ["save", "confirm", "none", "reopen"].includes(b.mode) ? b.mode : "save";
     const id = dayId(dayStr, username);
     const existing = await db.prepare("SELECT status, pay_rule, confirmed_by, confirmed_at FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, id).first();
-    const payRule = (isDirector && PAY_RULES.includes(b.payRule)) ? b.payRule : ((existing && PAY_RULES.includes(existing.pay_rule) && existing.pay_rule) || cfg.payRules[username] || "door");
+    const payRule = defRule(cfg, P, username);          // always the person's current rule (People tab), never a per-day copy
     const payload = cleanDay(b.day);
     payload.name = per.name; payload.role = per.role;
     await makeLinker(env, tid).link([payload.stops]);   // never save a stop with no site code / costing bucket
@@ -1231,7 +1548,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (!leadRow || leadRow.status !== "ok") return error("Confirm " + lead.name + "'s day first — a match copies a confirmed day.", 400, env, request);
     const cfg = await getCfg(env, tid);
     const leadDay = shapeDay(leadRow);
-    const payRule = cfg.payRules[mate.username] || "door";
+    const payRule = defRule(cfg, P, mate.username);
     const now = new Date().toISOString();
     // A mate rides in the lead's van: same sites + times, their own rate, NO second fuel.
     const payload = { stops: (leadDay.stops || []).map(s => Object.assign({}, s)), leftHome: leadDay.leftHome || "",
@@ -1282,7 +1599,7 @@ export async function handle(request, env, ctx, url, sess) {
     try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
     try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
     try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
-    if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, p.portal_username FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.portal_username,'')<>'' AND (v.check_out_at IS NULL OR v.auto_checkout=1)").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
+    if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
     const P = await loadPeople(env, tid);
     const map = {};
     const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), none: new Set(), touched: new Set(), held: new Set() }));
@@ -1303,7 +1620,7 @@ export async function handle(request, env, ctx, url, sess) {
       const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
       for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) cell(d).expected.add(lc(u)); }
     }
-    for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = P.nameMap[normId(r.portal_username)]; if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); cell(d).held.add(lc(u)); } }
+    for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = P.nameMap[normId(r.portal_username)] || P.extraBySitelog.get(String(r.person_id)) || (n => n ? (P.nameMap[normId(n)] || P.nearName(n)) : null)([r.first_name, r.last_name].filter(Boolean).join(" ").trim()); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
     for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) { if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) { map[d].off.add(lc(un)); } }
     const days = {};
     for (const d of Object.keys(map)) {
@@ -1402,18 +1719,40 @@ export async function handle(request, env, ctx, url, sess) {
   }
 
   // ── job costing (director) — confirmed labour per site + category over a range ──
-  if (sub === "/costing" && method === "GET") {
+  // ── job costs (director): what each project / job is costing, by area ──
+  //   list:   ?from=&to=  (or ?all=1)          → every project/job/site with a cost
+  //   one:    ?job=<job id> | ?project=<project id>[&code=] | ?code=<site or project number> | ?key=   → its full breakdown (all time unless a range is given)
+  if (sub === "/jobcosts" && method === "GET") {
     if (!canMoney) return error("Directors only", 403, env, request);
-    const mr = monthRange(londonDay().slice(0, 7));
-    const { from, to, tooWide } = rangeOf([mr.first, mr.last]);
-    if (tooWide) return error("Range too wide — pick 92 days or fewer.", 400, env, request);
+    const one = q.get("job") || q.get("code") || q.get("key") || q.get("project");
+    let from, to;
+    if (q.get("all") === "1" || (one && !DATE_RE.test(q.get("from") || ""))) { from = "2020-01-01"; to = addDays(londonDay(), 1); }
+    else { const mr = monthRange(londonDay().slice(0, 7)); const r = rangeOf([mr.first, mr.last]); from = r.from; to = r.to; }
     const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid);
-    const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
-    return reply({ ok: true, from, to, ...buildCosting(rows, cfg, P) });
+    const rep = await jobCostsReport(env, tid, from, to, cfg, P);
+    if (one) {
+      const byCode = code => { const k = "c:" + lc(code).trim(); return rep.rows.find(r => r.key === k || r.key.startsWith(k + "|")) || null; };
+      let row = null;
+      if (q.get("key")) row = rep.rows.find(r => r.key === q.get("key")) || null;
+      else if (q.get("project")) { const id = String(q.get("project")); row = rep.rows.find(r => r.key === "p:" + id || r.key.endsWith("|" + id) || (r.type === "project" && r.projectId === id)) || (q.get("code") ? byCode(q.get("code")) : null); }
+      else if (q.get("job")) {
+        const id = String(q.get("job"));
+        row = rep.rows.find(r => r.key === "j:" + id) || null;
+        if (!row) {
+          // A project's job is costed under the project; a job with nothing yet still gets its heading.
+          const j = await db.prepare("SELECT helpdesk_ref, site_code, status, json_extract(data,'$.siteName') AS site_name FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, id).first();
+          if (j && isProjCode(j.site_code)) row = byCode(j.site_code);
+          if (!row && j) row = Object.assign(blankRow("j:" + id, isProjCode(j.site_code) ? "project" : "job"), { name: j.site_name || "", code: String(j.site_code || ""), ref: j.helpdesk_ref || "", jobId: id, status: j.status || "", total: 0, people: [] });
+        }
+      } else row = byCode(q.get("code"));
+      return reply({ ok: true, from: rep.from, to: rep.to, row, pending: rep.pending, poLinked: rep.poLinked });
+    }
+    const slim = rep.rows.map(r => { const o = Object.assign({}, r); delete o.byDay; delete o.pos; o.people = r.people.map(p => p.name); return o; });
+    return reply({ ok: true, from: rep.from, to: rep.to, rows: slim, totals: rep.totals, pending: rep.pending, poLinked: rep.poLinked });
   }
 
   return error("Not found: " + sub, 404, env, request);
 }
 
 // Exposed for worker/tools/test-labour.mjs.
-export const __test = { computeDay, missingFor, warnFor, buildCosting, workCatFor, prevWorkingDay, NO_EFF };
+export const __test = { computeDay, missingFor, warnFor, allocateDay, buildJobCosts, everydaySet, workCatFor, prevWorkingDay, NO_EFF };

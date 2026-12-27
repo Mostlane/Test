@@ -926,3 +926,11 @@ CREATE TABLE IF NOT EXISTS labour_week (
   status TEXT, data TEXT,
   approved_by TEXT, approved_at TEXT, run_by TEXT, run_at TEXT, updated_at TEXT
 );
+-- Additional people: labourers / subcontractors with no portal login, each with
+-- their OWN rate and rules. id = "x:<8 hex>" (used as the username on labour_days).
+-- rules JSON = {commute, commuteMins, lunch, lunchMins, overtimeMult, overtimeThresholdH}.
+CREATE TABLE IF NOT EXISTS labour_people (
+  id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, company TEXT,
+  rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
+  active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT
+);

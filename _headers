@@ -259,6 +259,8 @@
   Cache-Control: no-cache
 /labour-log.html
   Cache-Control: no-cache
+/job-costs.html
+  Cache-Control: no-cache
 /fleet-map.html
   Cache-Control: no-cache
 /fleet-nearest.js

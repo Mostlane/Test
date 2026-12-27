@@ -624,6 +624,9 @@
   <div class="card" id="jobCostCard" style="display:none;">
     <h2 class="section-title">💷 Total cost to us</h2>
     <div id="jobCostBody"><div class="sub">Loading…</div></div>
+    <!-- Full Access: the confirmed-labour breakdown (on-site wages · driving wages · fuel · materials) on the Job costs page -->
+    <a id="jobCostsLink" href="/job-costs.html" style="display:none;margin-top:10px;font-weight:700;font-size:13px;color:#003468;text-decoration:none;border:1px solid #d7dee6;border-radius:999px;padding:6px 12px;background:#f5f8fc;">📊 See it split by area — on site · driving · fuel · materials →</a>
+    <script>(function(){ try{ var p=JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}"), q=new URLSearchParams(location.search), id=q.get("jobId")||q.get("id"), a=document.getElementById("jobCostsLink"); if(a&&id&&String(p.FullAccess||"").toLowerCase()==="yes"){ a.href="/job-costs.html?job="+encodeURIComponent(id); a.style.display="inline-block"; } }catch(e){} })();</script>
   </div>
 
   <!-- RE-VISITS — every job raised against this original, individual + combined cost -->

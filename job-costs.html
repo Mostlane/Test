@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">
+<title>Job costs — Mostlane</title>
+<script src="/portal-config.js?v=60"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+<script src="auth.js"></script>
+<style>
+  /* Job costs — what every project / job is costing, by area. Reads CONFIRMED
+     Daily Labour days (on-site wages, driving wages, fuel) + the PO system
+     (materials, subcontractors). Mostlane navy, Segoe UI. */
+  :root{
+    --brand:#003366; --bg:#eef1f5; --card:#fff; --line:#e2e8f0; --line2:#d7dee6;
+    --fg:#16202e; --muted:#64748b; --soft:#8795a6;
+    --ok:#15803d; --okbg:#dcfce7; --okln:#bbf7d0; --warn:#b45309; --warnbg:#fef3c7; --warnln:#fde68a; --bad:#b91c1c; --badbg:#fee2e2; --badln:#fecaca;
+    --chip:#eef4ff; --chipln:#cfe0f5; --accentbg:#e8f0fb;
+    /* the five cost areas — a fixed order, never re-assigned (validated for colour-blind separation) */
+    --a-site:#257de0; --a-drive:#f47230; --a-fuel:#00b894; --a-mat:#f2a600; --a-sub:#ee7fac;
+    --font:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif; --shadow:0 2px 10px rgba(6,24,54,.07);
+  }
+  html{background:var(--bg)} body{margin:0;background:transparent;color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.45}
+  header.page{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--brand);color:#fff;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);padding:13px 60px 13px 16px}
+  header.page h1{font-size:18px;font-weight:700;flex:1;margin:0}
+  .wrap{max-width:1040px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left,0px)) 72px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
+  .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;margin-bottom:12px}
+  .chipbtn{border:1px solid var(--line2);background:var(--bg);color:var(--muted);font:700 12.5px var(--font);padding:7px 12px;border-radius:999px;cursor:pointer;white-space:nowrap}
+  .chipbtn.on{background:var(--brand);border-color:var(--brand);color:#fff}
+  .filters input[type=date],.filters input[type=search]{padding:7px 9px;border:1px solid #ccd5dd;border-radius:9px;font:600 13px var(--font);background:var(--card);color:var(--fg)}
+  .filters input[type=search]{flex:1;min-width:190px}
+  .filters .sep{flex-basis:100%;height:0}
+  .btn{border:1px solid var(--brand);background:var(--brand);color:#fff;font:700 13px var(--font);padding:8px 14px;border-radius:10px;cursor:pointer}
+  .btn.ghost{background:var(--card);color:var(--brand);border-color:var(--line2)}
+  .note{border-radius:12px;padding:9px 12px;font-size:12.5px;margin-bottom:10px;background:var(--warnbg);border:1px solid var(--warnln);color:#7c3a06}
+  .note.info{background:var(--accentbg);border-color:var(--chipln);color:var(--fg)}
+  .empty{padding:34px 16px;text-align:center;color:var(--muted)}
+
+  /* headline */
+  .head{padding:16px 16px 14px;margin-bottom:12px}
+  .hero{font-size:50px;line-height:1.05;font-weight:700;color:var(--brand);letter-spacing:-.5px}
+  .herosub{color:var(--muted);font-size:13px;margin:2px 0 12px}
+  @media(max-width:520px){.hero{font-size:48px}}
+  /* thin segmented bar — one whole split into the cost areas; the figures sit beside it */
+  .seg{display:flex;gap:2px;height:8px;border-radius:999px;overflow:hidden;background:transparent}
+  .seg .s{min-width:3px;border-radius:2px;position:relative;outline:none}
+  .seg .s::after{content:"";position:absolute;inset:-9px 0}              /* a hit area bigger than the mark */
+  .seg .s:focus-visible{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--brand)}
+  .seg.none{background:var(--line);height:4px}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+  .tile{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}
+  .tile .tl{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:var(--muted)}
+  .tile .sw{width:10px;height:10px;border-radius:3px;flex:none}
+  .tile .tv{font-size:20px;font-weight:700;color:var(--fg);margin-top:3px}
+  .tile .ts{font-size:11.5px;color:var(--soft);margin-top:1px}
+  .profit{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:7px 11px;border-radius:10px;font-size:13px;font-weight:600;border:1px solid var(--line2);background:var(--bg)}
+  .profit.good{background:var(--okbg);border-color:var(--okln);color:#14532d} .profit.loss{background:var(--badbg);border-color:var(--badln);color:#7f1d1d}
+
+  /* the list */
+  .row{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow);padding:12px 14px;margin-bottom:9px;cursor:pointer}
+  .row:hover{border-color:var(--chipln)}
+  .row .r1{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px}
+  .row .nm{flex:1;min-width:0;font-weight:700;color:var(--brand);font-size:14.5px;line-height:1.3}
+  .row .tot{font-weight:700;font-size:16px;color:var(--fg);white-space:nowrap}
+  .row .r3{margin-top:8px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 12px}
+  .row .r3 b{color:var(--fg);font-weight:700}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:baseline}
+  .tag{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.2px;border-radius:6px;padding:1px 6px;margin-right:6px;vertical-align:1px;border:1px solid var(--chipln);background:var(--chip);color:var(--brand)}
+  .tag.proj{background:#f3ecff;border-color:#d9c7f5;color:#5b21b6} .tag.job{background:var(--warnbg);border-color:var(--warnln);color:#7c3a06}
+  .code{font-size:11px;font-weight:700;color:var(--muted);background:var(--bg);border:1px solid var(--line2);border-radius:5px;padding:0 5px;margin-left:6px;white-space:nowrap}
+  .wflag{color:var(--warn);font-weight:700}
+
+  /* one job */
+  .backrow{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .ttl{font-size:20px;font-weight:700;color:var(--brand);line-height:1.25;margin:0 0 2px}
+  .links{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+  .links a{font-weight:700;font-size:12.5px;color:var(--brand);text-decoration:none;border:1px solid var(--line2);border-radius:999px;padding:5px 11px;background:var(--bg)}
+  h2.sec{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin:18px 2px 8px}
+  .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  table.t{width:100%;border-collapse:collapse;font-size:13px;min-width:520px}
+  table.t th{background:var(--brand);color:#fff;text-align:left;font-size:11px;letter-spacing:.3px;text-transform:uppercase;padding:8px 10px;white-space:nowrap}
+  table.t td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  table.t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  table.t tr.totr td{font-weight:700;background:var(--bg);border-bottom:none}
+  .foot{font-size:12px;color:var(--soft);margin:14px 2px 0;line-height:1.5}
+  #tip{position:fixed;z-index:60;pointer-events:none;background:#16202e;color:#fff;font:600 12px var(--font);padding:6px 9px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:260px}
+  #tip[hidden]{display:none}
+</style>
+</head>
+<body>
+<header class="page"><a class="ml-back" href="/labour-log.html" title="Back">‹ Back</a><h1>💷 Job costs</h1></header>
+<div class="wrap">
+  <div id="gate" class="card empty" hidden></div>
+
+  <div id="listView" hidden>
+    <div class="card filters">
+      <button class="chipbtn" data-range="thisweek">This week</button>
+      <button class="chipbtn" data-range="lastweek">Last week</button>
+      <button class="chipbtn on" data-range="thismonth">This month</button>
+      <button class="chipbtn" data-range="lastmonth">Last month</button>
+      <button class="chipbtn" data-range="all">All time</button>
+      <input type="date" id="from" aria-label="From"> <input type="date" id="to" aria-label="To"> <button class="btn ghost" id="go">Go</button>
+      <span class="sep"></span>
+      <input type="search" id="q" placeholder="Find a project, job number or site…" autocomplete="off">
+      <button class="chipbtn on" data-type="">All</button>
+      <button class="chipbtn" data-type="project">Projects</button>
+      <button class="chipbtn" data-type="job">Jobs</button>
+      <button class="chipbtn" data-type="site">Sites</button>
+    </div>
+    <div id="notes"></div>
+    <div id="summary"></div>
+    <div id="rows"></div>
+    <div style="margin-top:12px"><button class="btn ghost" id="csv" hidden>⬇ Download as a spreadsheet (CSV)</button></div>
+  </div>
+
+  <div id="oneView" hidden></div>
+</div>
+<div id="tip" hidden></div>
+
+<script>
+(function(){
+  "use strict";
+  var API = (window.MOSTLANE_API || "https://mostlane-api.jamie-def.workers.dev");
+  function tok(){ try{ return localStorage.getItem("mostlaneToken")||""; }catch(e){ return ""; } }
+  function api(p){ return fetch(API+p,{headers:{Authorization:"Bearer "+tok()}}).then(function(r){ return r.json().catch(function(){return null;}).then(function(j){ return {ok:r.ok,status:r.status,j:j}; }); }).catch(function(){ return {ok:false,status:0,j:null}; }); }
+  function errText(r,f){ if(r.status===401) return "You've been signed out — log in again."; if(r.status===403) return "Job costs are for directors (Full Access)."; if(r.status===0) return "No connection — try again."; return (r.j&&r.j.error)||f||"Something went wrong."; }
+  var $=function(s){return document.querySelector(s);}, $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+  function money(n){ return "£"+Number(n||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  function hm(v){ v=Math.round(v||0); return Math.floor(v/60)+"h "+String(v%60).padStart(2,"0")+"m"; }
+  function pct(x){ return (isFinite(x)?Math.round(x*100):0)+"%"; }
+  function mi(n){ return (Math.round((n||0)*10)/10).toLocaleString("en-GB")+" mi"; }
+  var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  function iso(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+  function nice(s){ if(!s) return ""; var d=new Date(s+"T12:00:00"); return DOW[d.getDay()]+" "+d.getDate()+" "+MON[d.getMonth()]+" "+String(d.getFullYear()).slice(2); }
+
+  // The five cost areas — fixed order and colour (colour follows the area, never its rank).
+  var AREAS=[
+    {k:"wagesSite", n:"On-site wages",  c:"var(--a-site)",  i:"🔧"},
+    {k:"wagesDrive",n:"Driving wages",  c:"var(--a-drive)", i:"🚗"},
+    {k:"fuel",      n:"Fuel",           c:"var(--a-fuel)",  i:"⛽"},
+    {k:"materials", n:"Materials",      c:"var(--a-mat)",   i:"🧾"},
+    {k:"subcon",    n:"Subcontractors", c:"var(--a-sub)",   i:"🤝"}];
+  function sumAreas(o){ return AREAS.reduce(function(t,a){ return t+(Number(o[a.k])||0); },0); }
+  function segBar(o){
+    var tot=sumAreas(o);
+    if(!(tot>0)) return '<div class="seg none" role="img" aria-label="No cost yet"></div>';
+    var parts=AREAS.filter(function(a){ return (Number(o[a.k])||0)>0; });
+    var label=parts.map(function(a){ return a.n+" "+money(o[a.k])+" ("+pct(o[a.k]/tot)+")"; }).join(", ");
+    return '<div class="seg" role="img" aria-label="'+esc(label)+'">'+parts.map(function(a){
+      return '<span class="s" tabindex="0" style="flex:'+(Number(o[a.k])||0)+' 1 0;background:'+a.c+'" data-tip="'+esc(a.n+" · "+money(o[a.k])+" · "+pct(o[a.k]/tot))+'"></span>';
+    }).join("")+'</div>';
+  }
+  function tiles(o,extra){
+    var tot=sumAreas(o);
+    return '<div class="tiles">'+AREAS.filter(function(a){ return a.k!=="subcon" || (Number(o.subcon)||0)>0; }).map(function(a){
+      var v=Number(o[a.k])||0;
+      return '<div class="tile"><div class="tl"><span class="sw" style="background:'+a.c+'"></span>'+a.n+'</div><div class="tv">'+money(v)+'</div><div class="ts">'+(tot>0?pct(v/tot)+" of the cost":"—")+((extra&&extra[a.k])?" · "+esc(extra[a.k]):"")+'</div></div>';
+    }).join("")+'</div>';
+  }
+  var TYPE={project:{t:"📁 Project",c:"proj"},job:{t:"🛠 Job",c:"job"},site:{t:"📍 Site",c:""}};
+  function tagOf(r){ var x=TYPE[r.type]||TYPE.site; return '<span class="tag '+x.c+'">'+x.t+'</span>'; }
+  function titleOf(r){ return (r.type==="job"&&r.ref&&r.ref!==r.name ? r.ref+" — " : "")+(r.name||r.code||"(no name)"); }
+
+  // ── who can open this: directors only (it is all money) ──
+  var P0={}; try{ P0=JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}")||{}; }catch(e){}
+  if(String(P0.FullAccess||"").toLowerCase()!=="yes"){
+    var g=$("#gate"); g.hidden=false; g.innerHTML='<b style="color:var(--brand);font-size:16px">Job costs</b><p>This page shows pay and costs, so it is for directors (Full Access) only.</p>';
+    return;
+  }
+
+  var RANGE="thismonth", FROM="", TO="", ROWS=[], TOT={}, TYPEF="", PENDING=0, POLINKED=true;
+  function monday(d){ var x=new Date(d); x.setDate(x.getDate()-((x.getDay()+6)%7)); return x; }
+  function rangeFor(k){
+    var n=new Date(), f, t;
+    if(k==="thisweek"){ f=monday(n); t=new Date(f); t.setDate(t.getDate()+6); }
+    else if(k==="lastweek"){ f=monday(n); f.setDate(f.getDate()-7); t=new Date(f); t.setDate(t.getDate()+6); }
+    else if(k==="lastmonth"){ f=new Date(n.getFullYear(),n.getMonth()-1,1); t=new Date(n.getFullYear(),n.getMonth(),0); }
+    else { f=new Date(n.getFullYear(),n.getMonth(),1); t=new Date(n.getFullYear(),n.getMonth()+1,0); }
+    return [iso(f),iso(t)];
+  }
+  function rangeQs(){ return RANGE==="all" ? "all=1" : "from="+FROM+"&to="+TO; }
+  function rangeLabel(){ return RANGE==="all" ? "all time" : nice(FROM)+" to "+nice(TO); }
+  function setRange(k){
+    RANGE=k;
+    if(k!=="all"&&k!=="custom"){ var r=rangeFor(k); FROM=r[0]; TO=r[1]; $("#from").value=FROM; $("#to").value=TO; }
+    $$("[data-range]").forEach(function(b){ b.classList.toggle("on",b.dataset.range===k); });
+    loadList();
+  }
+
+  // ── the list ──
+  function loadList(){
+    $("#oneView").hidden=true; $("#listView").hidden=false;
+    $("#rows").innerHTML='<div class="card empty">'+(window.MLUI&&MLUI.loading?MLUI.loading("Loading job costs…"):"Loading job costs…")+'</div>'; $("#summary").innerHTML=""; $("#notes").innerHTML="";
+    return api("/labour/jobcosts?"+rangeQs()).then(function(r){
+      if(!(r.ok&&r.j&&r.j.ok)){ $("#rows").innerHTML='<div class="card empty">'+esc(errText(r,"Couldn't load the costs."))+'</div>'; return; }
+      ROWS=r.j.rows||[]; TOT=r.j.totals||{}; PENDING=r.j.pending||0; POLINKED=r.j.poLinked!==false;
+      renderList();
+    });
+  }
+  function shown(){
+    var q=($("#q").value||"").trim().toLowerCase();
+    return ROWS.filter(function(r){
+      if(TYPEF && r.type!==TYPEF) return false;
+      if(!q) return true;
+      return [r.name,r.code,r.ref,(r.people||[]).join(" ")].join(" ").toLowerCase().indexOf(q)>=0;
+    });
+  }
+  function renderList(){
+    var list=shown(), filtered=(list.length!==ROWS.length);
+    var T=filtered ? list.reduce(function(t,r){ ["wagesSite","wagesDrive","fuel","materials","subcon","siteMins","driveMins","miles","unpriced","poCount"].forEach(function(k){ t[k]=(t[k]||0)+(Number(r[k])||0); }); return t; },{}) : Object.assign({poCount:ROWS.reduce(function(t,r){return t+(r.poCount||0);},0)},TOT);
+    var notes="";
+    if(PENDING) notes+='<div class="note">'+PENDING+' day'+(PENDING>1?"s":"")+' of labour in this period '+(PENDING>1?"are":"is")+' not confirmed yet, so '+(PENDING>1?"they aren't":"it isn't")+' in these figures. Confirm '+(PENDING>1?"them":"it")+' in <a href="/labour-log.html">Daily Labour</a>.</div>';
+    if(T.unpriced) notes+='<div class="note">'+T.unpriced+' purchase order'+(T.unpriced>1?"s have":" has")+' no price yet — materials will rise once '+(T.unpriced>1?"they are":"it is")+' priced.</div>';
+    if(!POLINKED) notes+='<div class="note">The PO system could not be read, so materials are missing from these figures.</div>';
+    $("#notes").innerHTML=notes;
+    var tot=sumAreas(T);
+    $("#summary").innerHTML = ROWS.length ? '<div class="card head"><div class="hero">'+money(tot)+'</div><div class="herosub">cost across '+list.length+' '+(list.length===1?"project or job":"projects and jobs")+' · '+esc(rangeLabel())+(filtered?" · filtered":"")+'</div>'+segBar(T)+
+      tiles(T,{wagesSite:hm(T.siteMins)+" on site",wagesDrive:hm(T.driveMins)+" driving",fuel:mi(T.miles),materials:(T.poCount||0)+" PO"+((T.poCount||0)===1?"":"s")})+'</div>' : "";
+    if(!ROWS.length){ $("#rows").innerHTML='<div class="card empty"><b style="color:var(--fg)">Nothing costed in this period yet.</b><br>Costs appear here once a day is confirmed in <a href="/labour-log.html">Daily Labour</a>, or a purchase order is raised against a job.</div>'; $("#csv").hidden=true; return; }
+    if(!list.length){ $("#rows").innerHTML='<div class="card empty">Nothing matches that search.</div>'; return; }
+    $("#rows").innerHTML=list.map(function(r){
+      var bits=AREAS.filter(function(a){ return (Number(r[a.k])||0)>0; }).map(function(a){ return '<span><span class="dot" style="background:'+a.c+'"></span>'+a.n+' <b>'+money(r[a.k])+'</b></span>'; }).join("");
+      var meta=[]; if(r.siteMins) meta.push(hm(r.siteMins)+" on site"); if(r.driveMins) meta.push(hm(r.driveMins)+" driving"); if(r.miles) meta.push(mi(r.miles));
+      if((r.people||[]).length) meta.push(r.people.length===1?r.people[0]:r.people.length+" people");
+      return '<button class="row" data-key="'+esc(r.key)+'"><div class="r1"><div class="nm">'+tagOf(r)+esc(titleOf(r))+(r.code?'<span class="code">'+esc(r.code)+'</span>':"")+'</div><div class="tot">'+money(r.total)+'</div></div>'+segBar(r)+
+        '<div class="r3">'+bits+(meta.length?'<span>'+esc(meta.join(" · "))+'</span>':"")+(r.unpriced?'<span class="wflag">⚠ '+r.unpriced+' PO'+(r.unpriced>1?"s":"")+' not priced</span>':"")+'</div></button>';
+    }).join("");
+    $$("#rows .row").forEach(function(b){ b.onclick=function(e){ if(e.target.closest(".s")) return; openOne("key="+encodeURIComponent(b.dataset.key)+"&"+rangeQs()); }; });
+    $("#csv").hidden=false;
+  }
+
+  // ── one project / job ──
+  function openOne(qs){
+    $("#listView").hidden=true; var v=$("#oneView"); v.hidden=false; window.scrollTo(0,0);
+    v.innerHTML='<div class="card empty">'+(window.MLUI&&MLUI.loading?MLUI.loading("Loading…"):"Loading…")+'</div>';
+    return api("/labour/jobcosts?"+qs).then(function(r){
+      if(!(r.ok&&r.j&&r.j.ok)){ v.innerHTML=backRow()+'<div class="card empty">'+esc(errText(r,"Couldn't load that job."))+'</div>'; wireBack(); return; }
+      renderOne(r.j.row, r.j, /(^|&)all=1|^(job|code|project)=/.test(qs) && !/from=/.test(qs));
+    });
+  }
+  function backRow(){ return '<div class="backrow"><button class="btn ghost" id="backList">‹ All projects and jobs</button></div>'; }
+  function wireBack(){ var b=$("#backList"); if(b) b.onclick=function(){ if(!FROM){ var r=rangeFor("thismonth"); FROM=r[0]; TO=r[1]; $("#from").value=FROM; $("#to").value=TO; } loadList(); }; }
+  function renderOne(r,j,allTime){
+    var v=$("#oneView");
+    if(!r){ v.innerHTML=backRow()+'<div class="card empty"><b style="color:var(--fg)">Nothing has been costed to this yet.</b><br>Labour appears once a day on it is confirmed in Daily Labour; materials once a purchase order is raised against it.</div>'; wireBack(); return; }
+    var tot=sumAreas(r), links=[];
+    if(r.jobId) links.push('<a href="/job-view.html?jobId='+encodeURIComponent(r.jobId)+'">Open the job →</a>');
+    if(r.projectId) links.push('<a href="/project-hub.html?id='+encodeURIComponent(r.projectId)+'">Open the project →</a>');
+    if(r.code) links.push('<a href="/site-folder.html?site='+encodeURIComponent(r.code)+'">Site folder →</a>');
+    var h=backRow();
+    h+='<div class="card head"><div class="ttl">'+tagOf(r)+esc(titleOf(r))+(r.code?'<span class="code">'+esc(r.code)+'</span>':"")+'</div>'+
+      '<div class="herosub" style="margin-bottom:8px">'+esc([r.status||"", allTime?"all time":rangeLabel()].filter(Boolean).join(" · "))+'</div>'+
+      '<div class="hero">'+money(tot)+'</div><div class="herosub">total cost so far</div>';
+    if(r.value>0){
+      var pr=r.value-tot, good=pr>=0;
+      h+='<div class="profit '+(good?"good":"loss")+'">'+(good?"▲ Profit":"▼ Loss")+' <b>'+money(Math.abs(pr))+'</b><span>· order value '+money(r.value)+' · margin '+pct(pr/r.value)+'</span></div>';
+    }
+    h+=segBar(r)+tiles(r,{wagesSite:hm(r.siteMins)+" on site",wagesDrive:hm(r.driveMins)+" driving",fuel:mi(r.miles),materials:(r.poCount||0)+" PO"+((r.poCount||0)===1?"":"s")})+
+      (links.length?'<div class="links">'+links.join("")+'</div>':"")+'</div>';
+    if(r.unpriced) h+='<div class="note">'+r.unpriced+' purchase order'+(r.unpriced>1?"s":"")+' on this '+(r.unpriced>1?"have":"has")+' no price yet — the total will rise.</div>';
+    if(j.pending) h+='<div class="note info">Only confirmed days are costed. '+j.pending+' day'+(j.pending>1?"s":"")+' across all jobs in this period '+(j.pending>1?"are":"is")+' still to confirm.</div>';
+
+    var ppl=r.people||[];
+    h+='<h2 class="sec">By person</h2><div class="card tw"><table class="t"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">On site</th><th class="num">Driving</th><th class="num">Miles</th><th class="num">Wages</th><th class="num">Fuel</th><th class="num">Total</th></tr></thead><tbody>';
+    if(!ppl.length) h+='<tr><td colspan="8" style="color:var(--soft)">No confirmed labour on this yet.</td></tr>';
+    ppl.forEach(function(p){ h+='<tr><td>'+esc(p.name)+'</td><td class="num">'+(p.days||0)+'</td><td class="num">'+hm(p.siteMins)+'</td><td class="num">'+hm(p.driveMins)+'</td><td class="num">'+mi(p.miles)+'</td><td class="num">'+money(p.wages)+'</td><td class="num">'+money(p.fuel)+'</td><td class="num">'+money((p.wages||0)+(p.fuel||0))+'</td></tr>'; });
+    if(ppl.length>1) h+='<tr class="totr"><td>Total</td><td></td><td class="num">'+hm(r.siteMins)+'</td><td class="num">'+hm(r.driveMins)+'</td><td class="num">'+mi(r.miles)+'</td><td class="num">'+money((r.wagesSite||0)+(r.wagesDrive||0))+'</td><td class="num">'+money(r.fuel)+'</td><td class="num">'+money((r.wagesSite||0)+(r.wagesDrive||0)+(r.fuel||0))+'</td></tr>';
+    h+='</tbody></table></div>';
+
+    var days=r.byDay||[];
+    if(days.length){
+      h+='<h2 class="sec">Day by day</h2><div class="card tw"><table class="t"><thead><tr><th>Day</th><th>Who</th><th class="num">On site</th><th class="num">Driving</th><th class="num">Miles</th><th class="num">On-site wages</th><th class="num">Driving wages</th><th class="num">Fuel</th></tr></thead><tbody>';
+      days.forEach(function(d){ h+='<tr><td style="white-space:nowrap">'+esc(nice(d.day))+'</td><td>'+esc(d.name)+'</td><td class="num">'+hm(d.siteMins)+'</td><td class="num">'+hm(d.driveMins)+'</td><td class="num">'+mi(d.miles)+'</td><td class="num">'+money(d.wagesSite)+'</td><td class="num">'+money(d.wagesDrive)+'</td><td class="num">'+money(d.fuel)+'</td></tr>'; });
+      h+='</tbody></table></div>';
+    }
+
+    var pos=r.pos||[];
+    h+='<h2 class="sec">Purchase orders</h2><div class="card tw"><table class="t"><thead><tr><th>PO</th><th>Date</th><th>Supplier</th><th>For</th><th class="num">Cost (ex VAT)</th></tr></thead><tbody>';
+    if(!pos.length) h+='<tr><td colspan="5" style="color:var(--soft)">No purchase orders against this'+(j.poLinked===false?" — the PO system could not be read":"")+'.</td></tr>';
+    pos.forEach(function(p){ h+='<tr><td><a href="/po-office.html?search='+encodeURIComponent(p.po)+'">'+esc(p.po)+'</a></td><td style="white-space:nowrap">'+esc(nice(p.d))+'</td><td>'+esc(p.supplier)+(p.sub?' <span class="tag">subcontractor</span>':"")+'</td><td>'+esc(p.description)+'</td><td class="num">'+(p.cost==null?'<span class="wflag">not priced yet</span>':money(p.cost))+'</td></tr>'; });
+    if(pos.length>1) h+='<tr class="totr"><td colspan="4">Total priced</td><td class="num">'+money((r.materials||0)+(r.subcon||0))+'</td></tr>';
+    h+='</tbody></table></div>';
+    h+='<div class="foot">How this is worked out: wages are each confirmed day\'s pay (overtime included), shared across that day\'s jobs by paid time. Time on site stays with its job. Each journey — its driving time and its miles — is charged to the job driven to, and the drive home to the last job of the day. Materials and subcontractors are the purchase orders raised against the job, ex VAT.</div>';
+    v.innerHTML=h; wireBack();
+  }
+
+  // ── CSV of the list ──
+  function csvCell(v){ v=String(v==null?"":v); return /[",\n]/.test(v)?('"'+v.replace(/"/g,'""')+'"'):v; }
+  $("#csv").onclick=function(){
+    var head=["Type","Name","Code","Job ref","On-site wages (£)","Driving wages (£)","Fuel (£)","Materials (£)","Subcontractors (£)","Total (£)","Hours on site","Hours driving","Miles","POs","POs not priced","People"];
+    var lines=[head.map(csvCell).join(",")];
+    shown().forEach(function(r){ lines.push([r.type,r.name,r.code,r.ref,(r.wagesSite||0).toFixed(2),(r.wagesDrive||0).toFixed(2),(r.fuel||0).toFixed(2),(r.materials||0).toFixed(2),(r.subcon||0).toFixed(2),(r.total||0).toFixed(2),((r.siteMins||0)/60).toFixed(2),((r.driveMins||0)/60).toFixed(2),Math.round((r.miles||0)*10)/10,r.poCount||0,r.unpriced||0,(r.people||[]).join("; ")].map(csvCell).join(",")); });
+    try{
+      var blob=new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8"}), url=URL.createObjectURL(blob), a=document.createElement("a");
+      a.href=url; a.download="job-costs-"+(RANGE==="all"?"all-time":FROM+"_"+TO)+".csv"; document.body.appendChild(a); a.click();
+      setTimeout(function(){ document.body.removeChild(a); URL.revokeObjectURL(url); },100);
+    }catch(e){}
+  };
+
+  // ── hover / focus / tap: name, amount and share of a bar segment ──
+  var tip=$("#tip");
+  function showTip(el){ tip.textContent=el.dataset.tip; tip.hidden=false; var b=el.getBoundingClientRect(), w=tip.offsetWidth, x=Math.max(8,Math.min(window.innerWidth-w-8,b.left+b.width/2-w/2)); tip.style.left=x+"px"; tip.style.top=Math.max(8,b.top-tip.offsetHeight-10)+"px"; }
+  function hideTip(){ tip.hidden=true; }
+  document.addEventListener("mouseover",function(e){ var s=e.target.closest&&e.target.closest("[data-tip]"); if(s) showTip(s); else hideTip(); });
+  document.addEventListener("focusin",function(e){ var s=e.target.closest&&e.target.closest("[data-tip]"); if(s) showTip(s); else hideTip(); });
+  document.addEventListener("click",function(e){ var s=e.target.closest&&e.target.closest("[data-tip]"); if(s){ e.stopPropagation(); showTip(s); } else hideTip(); },true);
+  window.addEventListener("scroll",hideTip,{passive:true});
+
+  // ── boot ──
+  $$("[data-range]").forEach(function(b){ b.onclick=function(){ setRange(b.dataset.range); }; });
+  $("#go").onclick=function(){ var f=$("#from").value, t=$("#to").value; if(!f||!t) return; if(f>t){ var x=f; f=t; t=x; } FROM=f; TO=t; RANGE="custom"; $$("[data-range]").forEach(function(b){ b.classList.remove("on"); }); loadList(); };
+  $$("[data-type]").forEach(function(b){ b.onclick=function(){ TYPEF=b.dataset.type; $$("[data-type]").forEach(function(x){ x.classList.toggle("on",x===b); }); renderList(); }; });
+  var qt=null; $("#q").oninput=function(){ clearTimeout(qt); qt=setTimeout(renderList,150); };
+  var sp=new URLSearchParams(location.search);
+  if(sp.get("job")) openOne("job="+encodeURIComponent(sp.get("job")));            // from a job card: that job, all time
+  else if(sp.get("project")) openOne("project="+encodeURIComponent(sp.get("project"))+"&code="+encodeURIComponent(sp.get("code")||""));   // from a project hub: that project, all time
+  else if(sp.get("code")) openOne("code="+encodeURIComponent(sp.get("code")));
+  else setRange("thismonth");
+})();
+</script>
+</body>
+</html>

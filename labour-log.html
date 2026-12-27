@@ -216,6 +216,25 @@
   .prow{grid-template-columns:auto 1.2fr 1fr 1fr 1.6fr}
   @media(max-width:660px){.prow{grid-template-columns:auto 1fr 1fr} .prow .f.wide{grid-column:1/-1}}
   .node .times{flex-wrap:wrap;justify-content:flex-end}
+  /* journeys + people editor */
+  .leg .mibox{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-weight:700}
+  .leg .mibox input{width:74px;padding:5px 7px;border:1px solid #ccd5dd;border-radius:8px;font:700 13px var(--font);text-align:right;background:var(--card);color:var(--fg)}
+  .pcard{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);margin-bottom:9px;overflow:hidden}
+  .phead{display:flex;align-items:center;gap:10px;padding:11px 13px;cursor:pointer}
+  .phead .pwho{flex:1;min-width:0} .phead .pnm{font-weight:800;color:var(--brand);font-size:14px}
+  .phead .pchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+  .phead .caret{color:var(--soft);transition:transform .15s} .pcard.open .phead .caret{transform:rotate(90deg)}
+  .evtick{display:inline-flex;align-items:center;gap:6px;font:700 11.5px var(--font);color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:5px 10px;background:var(--bg);cursor:pointer;flex:none}
+  .evtick.on{background:var(--okbg);border-color:var(--okln);color:var(--ok)}
+  .pedit{border-top:1px solid var(--line);padding:12px 13px;display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:12px 16px;background:var(--bg)}
+  .pedit .fld{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .pedit .fld>label{font-size:10.5px;text-transform:uppercase;letter-spacing:.3px;color:var(--soft);font-weight:800}
+  .pedit .inl{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-weight:600;color:var(--fg)}
+  .pedit input[type=number],.pedit input[type=text],.pedit select{padding:7px 8px;border:1px solid #ccd5dd;border-radius:8px;font:600 13px var(--font);background:var(--card);color:var(--fg)}
+  .pedit input[type=number]{width:78px} .pedit input[type=text]{width:100%}
+  .pedit .wide{grid-column:1/-1}
+  .addnew{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 12px;padding:10px;border:1px dashed var(--chipln);border-radius:12px;background:var(--accentbg)}
+  .addnew input{flex:1;min-width:150px;padding:8px 9px;border:1px solid #ccd5dd;border-radius:8px;font:600 13px var(--font)}
 </style>
 </head>
 <body>
@@ -227,7 +246,7 @@
 <nav class="tabs" role="tablist" id="tabs" hidden>
   <button class="on" data-tab="day">📋 Daily entry</button>
   <button data-tab="cal">📅 Calendar</button>
-  <button data-tab="cost">📊 Job costing</button>
+  <button data-tab="cost">💷 Job costs</button>
   <button data-tab="week">💷 Weekly payroll</button>
   <button data-tab="report">📈 Reports</button>
   <button data-tab="people">👷 People</button>
@@ -274,21 +293,6 @@
     <div class="calgrid" id="calGrid"></div>
   </section>
   <!-- JOB COSTING -->
-  <section data-pane="cost" hidden>
-    <div class="note">Where the <b>confirmed</b> labour went — each signed-off day's paid time, pay &amp; fuel split across its sites by on-site time. Every stop is tied to its site number, so one site is always one row. This is built from confirmed days only; the main Job Costing page still works from live job-app and SiteLog time, so the two figures can differ.</div>
-    <div class="rptbar">
-      <div class="rptchips" id="costChips">
-        <button class="qbtn" data-range="thismonth">This month</button>
-        <button class="qbtn" data-range="lastmonth">Last month</button>
-        <button class="qbtn" data-range="thisweek">This week</button>
-        <button class="qbtn" data-range="lastweek">Last week</button>
-      </div>
-      <div class="rptdates"><label>From <input type="date" id="costFrom"></label><label>To <input type="date" id="costTo"></label><button class="btn ghost" id="costGo">Show</button></div>
-    </div>
-    <div id="costState" class="savestate" style="margin-bottom:8px"></div>
-    <div id="costWrap"></div>
-  </section>
-  <!-- WEEKLY PAYROLL -->
   <section data-pane="week" hidden>
     <div class="dayhdr">
       <button class="dstep" id="wkPrev" aria-label="Previous week">‹</button>
@@ -318,6 +322,7 @@
   <!-- PEOPLE / CONFIG -->
   <section data-pane="people" hidden>
     <div class="note"><b>Pin</b> people to the daily list and choose which hours count for each. Rates, overtime, lunch and the unpaid-travel deduction all come from <b>Engineer Timesheets → Settings</b> — change them there and they apply here too.</div>
+    <div class="seg" id="pplSeg" style="margin-bottom:12px"><button class="on" data-g="staff">👷 Engineers &amp; staff</button><button data-g="extra">🧰 Additional people</button></div>
     <div id="peopleList"></div>
     <div class="settings" id="fuelSettings"></div>
     <div id="cfgState" class="savestate"></div>
@@ -372,6 +377,7 @@
 
   var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=isFull, LOCKED=false, WEEKST="open", BANK="", TODAY=new Date();
   var selDate=prevWorking(TODAY);
+  var AUTOSTEP=6;      // the page picked the day itself → step back past bank holidays too (a day someone chose is left alone)
   var CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1), CALDATA={};
   var WK=null, WKMON=mondayOfDate(TODAY);
   function mondayOfDate(d){ var x=new Date(d); var dow=(x.getDay()+6)%7; x.setDate(x.getDate()-dow); x.setHours(12,0,0,0); return x; }
@@ -379,20 +385,23 @@
 
   // ── Day switching (any unsaved typing is flushed first) ──
   function setDayLabel(){ $("#dayBig").textContent=fmtLong(selDate); var pk=$("#dayPick"); if(pk)pk.value=iso(selDate); }
-  function goDay(d){ flushAll().then(function(){ selDate=d; setDayLabel(); loadDay(); }); }
+  function goDay(d,auto){ flushAll().then(function(){ AUTOSTEP=auto?6:0; selDate=d; setDayLabel(); loadDay(); }); }
   $("#dayPrev").onclick=function(){ var d=new Date(selDate); d.setDate(d.getDate()-1); goDay(d); };
   $("#dayNext").onclick=function(){ var d=new Date(selDate); d.setDate(d.getDate()+1); goDay(d); };
   $("#dayPick").onchange=function(e){ if(e.target.value) goDay(fromIso(e.target.value)); };
-  $("#dayYest").onclick=function(){ goDay(prevWorking(new Date())); };
+  $("#dayYest").onclick=function(){ goDay(prevWorking(new Date()),true); };
   $("#dayToday").onclick=function(){ goDay(new Date()); };
 
   // ── tabs ──
+  var DAYSTALE=false;
   function gotoTab(name){ $$("#tabs button").forEach(function(x){x.classList.toggle("on",x.dataset.tab===name);}); $$("[data-pane]").forEach(function(p){p.hidden=p.dataset.pane!==name;}); }
   function openDay(ds){ gotoTab("day"); goDay(fromIso(ds)); }
   $$("#tabs button").forEach(function(b){ b.onclick=function(){ flushAll().then(function(){
+    if(b.dataset.tab==="cost"){ location.href="/job-costs.html"; return; }
     gotoTab(b.dataset.tab);
     if(b.dataset.tab==="people") loadPeople(); else if(b.dataset.tab==="cal") loadMonth(); else if(b.dataset.tab==="week") loadWeek();
-    else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); } else if(b.dataset.tab==="cost"){ if(!COST) setCostRange("thismonth"); }
+    else if(b.dataset.tab==="day" && DAYSTALE){ DAYSTALE=false; loadDay(); }   // someone's rules or the everyday list changed
+    else if(b.dataset.tab==="report"){ if(!RPT) setRange("thisweek"); }
   }); }; });
 
   // ── load config + day ──
@@ -404,6 +413,9 @@
       if(!(r.ok&&r.j&&r.j.ok)){ $("#dayState").textContent=errText(r,"Couldn't load — try again."); $("#dayState").className="savestate bad"; return; }
       var j=r.j;
       DAYS=j.days||[]; SUGG=j.suggestions||[]; ALLU=j.allUsers||[]; CANMONEY=!!j.canMoney; LOCKED=!!j.locked; WEEKST=j.week||"open"; BANK=j.bankHoliday||"";
+      // "The last working day" is not a bank holiday: keep stepping back (Christmas, Easter…).
+      if(AUTOSTEP>0 && BANK){ AUTOSTEP--; selDate=prevWorking(selDate); setDayLabel(); return loadDay(); }
+      AUTOSTEP=0;
       applyRole();
       $("#dayState").textContent="";
       renderDay();
@@ -428,7 +440,7 @@
   function sumPay(d){ var c=d.computed||{}; return (CANMONEY && c.pay!=null && d.status!=="held")?money(c.pay):""; }
   function metaHtml(d){
     var rateTxt = (CANMONEY&&d.rate) ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
-    return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+
+    return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+(d.company?'<span class="pill rate">'+esc(d.company)+'</span>':"")+
       (d.employment==="Self-employed"?'<span class="pill rate">Self-employed</span>':"")+
       (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
       '<span class="pill rate" title="Which hours count">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span>'+
@@ -451,7 +463,7 @@
       card.className="card"+(d._open?" open":"")+(d.pinned?" pinned":"")+(isOk?" done":"")+(d.status==="held"?" held":"");
       card.innerHTML =
         '<div class="chead">'+
-          '<button class="pin '+(d.pinned?"on":"")+'" title="Pin — always show" data-act="pin">📌</button>'+
+          '<button class="pin '+(d.pinned?"on":"")+'" title="Everyday — always on this list" data-act="pin">📌</button>'+
           '<div class="who"><span class="nm">'+(isOk?'✓ ':'')+esc(d.name||d.username)+'</span><span class="meta">'+metaHtml(d)+'</span></div>'+
           '<div class="csum"><span class="hrs">'+sumHrs(d)+'</span><span class="pay">'+sumPay(d)+'</span><span class="cstate"></span></div>'+
           '<span class="caret">▶</span>'+
@@ -498,27 +510,45 @@
 
     var sb=$("#suggestBox");
     if(LOCKED){ sb.className=""; sb.innerHTML=""; return; }
-    var chips=(SUGG&&SUGG.length)?SUGG.slice().sort(byName).map(function(s){
-      return '<button class="schip" data-add="'+esc(s.username)+'">＋ <span class="nm">'+esc(s.name||s.username)+'</span> <span class="rz">· '+esc(s.reason||"")+'</span></button>';
+    var chips=(SUGG&&SUGG.length)?SUGG.slice().sort(byName).map(function(s,i){
+      return s.sitelogId
+        ? '<button class="schip" data-addsl="'+esc(s.sitelogId)+'">＋ <span class="nm">'+esc(s.name)+'</span> <span class="rz">· '+esc((s.company?s.company+" · ":"")+(s.reason||""))+'</span></button>'
+        : '<button class="schip" data-add="'+esc(s.username)+'">＋ <span class="nm">'+esc(s.name||s.username)+'</span> <span class="rz">· '+esc(s.reason||"")+'</span></button>';
     }).join(""):"";
     var shown={}; DAYS.forEach(function(d){shown[lcU(d)]=1;});
-    var opts=(ALLU||[]).filter(function(u){return !shown[lcU(u)];}).map(function(u){return '<option value="'+esc(u.name||u.username)+'">';}).join("");
+    var opts=(ALLU||[]).filter(function(u){return !shown[lcU(u)];}).map(function(u){return '<option value="'+esc(uLabel(u))+'">';}).join("");
     sb.className="suggest";
     sb.innerHTML='<div class="sh">Anyone else?</div>'+
-      (chips?('<div style="margin-bottom:8px">'+chips+'</div>'):'<div style="color:var(--soft);font-size:12px;margin-bottom:8px">No one else worked earlier this week.</div>')+
-      '<div class="addsearch"><input type="text" id="addSearch" list="addList" placeholder="Add someone who worked this day…"><datalist id="addList">'+opts+'</datalist><button class="btn ghost sm" id="addBtn">Add</button></div>';
+      (chips?('<div style="margin-bottom:8px">'+chips+'</div>'):'')+
+      '<div class="addsearch"><input type="text" id="addSearch" list="addList" placeholder="Add someone — engineer, labourer or subcontractor…"><datalist id="addList">'+opts+'</datalist><button class="btn ghost sm" id="addBtn">Add</button><button class="btn ghost sm" id="addNewBtn">＋ Add new</button></div>'+
+      '<div class="addnew" id="addNewBox" hidden style="margin-top:10px"><input type="text" id="anName" placeholder="Their name"><input type="text" id="anCo" placeholder="Company (optional)"><button class="btn sm" id="anGo">Add to today</button></div>';
     sb.querySelectorAll("[data-add]").forEach(function(b){ b.onclick=function(){ addPerson(b.dataset.add); }; });
+    sb.querySelectorAll("[data-addsl]").forEach(function(b){ b.onclick=function(){
+      var x=SUGG.filter(function(s){return s.sitelogId===b.dataset.addsl;})[0]; if(!x) return;
+      b.disabled=true; createPerson({name:x.name,company:x.company||"",sitelogId:x.sitelogId});
+    }; });
     var ab=$("#addBtn"); if(ab) ab.onclick=function(){
       var v=($("#addSearch").value||"").trim().toLowerCase(); if(!v) return;
-      var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || String(x.username).toLowerCase()===v; })[0];
-      if(u){ addPerson(u.username); $("#addSearch").value=""; } else toast("Pick a name from the list.");
+      var u=(ALLU||[]).filter(function(x){ return uLabel(x).toLowerCase()===v || String(x.name||"").toLowerCase()===v || String(x.username).toLowerCase()===v; })[0];
+      if(u){ addPerson(u.username); $("#addSearch").value=""; } else toast("Pick a name from the list — or use Add new.");
     };
+    $("#addNewBtn").onclick=function(){ var bx=$("#addNewBox"); bx.hidden=!bx.hidden; if(!bx.hidden){ $("#anName").value=($("#addSearch").value||"").trim(); $("#anName").focus(); } };
+    $("#anGo").onclick=function(){ var nm=($("#anName").value||"").trim(); if(nm.length<2){ toast("Enter their name."); return; } createPerson({name:nm,company:($("#anCo").value||"").trim()}); };
+  }
+  function uLabel(u){ return (u.name||u.username)+(u.company?" ("+u.company+")":""); }
+  // Add someone who isn't on the portal (a labourer / subcontractor) and put them on today's list.
+  function createPerson(body){
+    flushAll().then(function(){ return post("/labour/person",body); }).then(function(r){
+      if(!(r.ok&&r.j&&r.j.ok)){ toast(errText(r,"Couldn't add them.")); return; }
+      var un=r.j.person.username;
+      loadDay().then(function(){ addPerson(un); });
+    });
   }
 
   function blankDay(u){
     return { day:iso(selDate), username:u.username, name:u.name||u.username, role:u.role||"Field", status:"open",
-      payRule:(CFG&&CFG.payRules&&CFG.payRules[u.username])||"door", pinned:false, stops:[], leftHome:"", gotHome:"", homeSrc:"",
-      homeLeg:{}, fuel:(CFG&&CFG.fuelDefault&&CFG.fuelDefault[u.username])||"company", ev:{}, signal:{kind:"added"}, computed:{}, missing:["at least one site"], warn:[], ready:false, _open:true };
+      payRule:(CFG&&CFG.payRules&&CFG.payRules[u.username])||(u.extra?"onsite":"door"), pinned:false, stops:[], leftHome:"", gotHome:"", homeSrc:"",
+      homeLeg:{}, fuel:(CFG&&CFG.fuelDefault&&CFG.fuelDefault[u.username])||(u.extra?"none":"company"), extra:!!u.extra, company:u.company||"", ev:{}, signal:{kind:"added"}, computed:{}, missing:["at least one site"], warn:[], ready:false, _open:true };
   }
   function addPerson(username){
     if(!username) return; var k=String(username).toLowerCase();
@@ -601,7 +631,7 @@
     if(!sheet.length) html+='<tr><td colspan="'+cols+'" style="color:var(--soft)">No labour logged this week.</td></tr>';
     var grp="";
     sheet.forEach(function(p){
-      if(p.employment!==grp){ grp=p.employment; html+='<tr class="grp"><td colspan="'+cols+'">'+(grp==="Self-employed"?"Self-employed — paid on invoice":"Employed — PAYE")+'</td></tr>'; }
+      if(p.employment!==grp){ grp=p.employment; html+='<tr class="grp"><td colspan="'+cols+'">'+(grp==="Self-employed"?"Self-employed — paid on invoice":grp==="Additional"?"Additional labour — not on payroll":"Employed — PAYE")+'</td></tr>'; }
       var notes=[];
       if(p.pending) notes.push(p.pending+" to confirm");
       if(p.leaveMissing) notes.push(p.leaveMissing+" leave day"+(p.leaveMissing>1?"s":"")+" need hours");
@@ -615,7 +645,7 @@
     html+='<tr class="tot"><td>Total</td><td class="num">'+(tot.worked||0)+'</td><td class="num">'+hm(tot.paidMins)+'</td><td class="num">'+(tot.otMins?hm(tot.otMins):"–")+'</td><td class="num">'+(tot.leaveHours?tot.leaveHours+"h":"–")+'</td>'+
       (hasMoney?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.total!=null?tot.total:tot.pay)+'</td>'):'')+'</tr>';
     html+='</tbody></table>';
-    if(hasMoney) html+='<div class="hint" style="text-align:left">Pay includes overtime and paid leave. Fuel is shown separately.</div>';
+    if(hasMoney) html+='<div class="hint" style="text-align:left">Pay includes overtime and paid leave. Fuel is the own-vehicle allowance paid to the person — a company van\'s fuel is a job cost, not pay.</div>';
     return html;
   }
   function renderWeek(){
@@ -767,78 +797,6 @@
     dl("labour-detail-"+RPT.from+"_"+RPT.to+".csv", lines.join("\n"));
   }
 
-  // ── job costing ──
-  var COST=null;
-  function catName(c){ return c==="_mixed"?"Mixed":(c&&CATS[c]?CATS[c].n:"Uncategorised"); }
-  function catColour(c){ return c&&CATS[c]?CATS[c].c:"var(--soft)"; }
-  function catPill(c){ var cls=c==="_mixed"?"mixed":(c&&CATS[c]?"":"none"); var st=(c&&CATS[c])?(' style="background:'+CATS[c].c+'"'):""; return '<span class="catpill '+cls+'"'+st+'>'+esc(catName(c))+'</span>'; }
-  function wkShort(s){ var p=s.split("-"); return (+p[2])+"/"+p[1]; }
-  function setCostRange(key){
-    var r=rangeFor(key);
-    $("#costFrom").value=r[0]; $("#costTo").value=r[1];
-    $$("#costChips .qbtn").forEach(function(b){ b.classList.toggle("on",b.dataset.range===key); });
-    loadCosting();
-  }
-  function loadCosting(){
-    var f=$("#costFrom").value, t=$("#costTo").value;
-    if(!f||!t){ setCostRange("thismonth"); return; }
-    $("#costWrap").innerHTML='<div class="building">Loading…</div>';
-    return api("/labour/costing?from="+f+"&to="+t).then(function(r){
-      if(r.ok&&r.j&&r.j.ok){ COST=r.j; renderCosting(); }
-      else $("#costWrap").innerHTML='<div class="building">'+esc(errText(r,"Couldn't load."))+'</div>';
-    });
-  }
-  function renderCosting(){
-    if(!COST) return;
-    var sites=COST.sites||[], cats=COST.cats||[], weeks=COST.weeks||[], tot=COST.totals||{mins:0,pay:0,fuel:0,cost:0};
-    var html='<div class="note" style="margin-bottom:10px">Range <b>'+esc(fmtRangeLabel(COST.from,COST.to))+'</b> · '+(sites.length)+' site'+(sites.length===1?'':'s')+' · '+hm(tot.mins)+' total'+(CANMONEY?(' · '+money(tot.cost)+' labour+fuel'):'')+(COST.pending?(' · <span style="color:var(--warn)">'+COST.pending+' day'+(COST.pending>1?'s':'')+' unconfirmed (not costed)</span>'):'')+'</div>';
-    html+='<div class="cattiles">';
-    if(!cats.length) html+='<div class="cattile"><div class="cn">No labour</div><div class="cv">—</div></div>';
-    cats.forEach(function(c){
-      html+='<div class="cattile" style="border-left-color:'+catColour(c.cat)+'"><div class="cn">'+esc(catName(c.cat))+'</div><div class="cv">'+(CANMONEY?money(c.cost):hm(c.mins))+'</div><div class="cs">'+hm(c.mins)+(CANMONEY?(' · '+money(c.pay)+' pay · '+money(c.fuel)+' fuel'):'')+'</div></div>';
-    });
-    html+='</div>';
-    html+='<div class="costh">By site</div>';
-    html+='<table class="wktab"><thead><tr><th>Site</th><th>Category</th><th class="num">Visits</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Fuel</th><th class="num">Cost</th>':'')+'</tr></thead><tbody>';
-    if(!sites.length) html+='<tr><td colspan="'+(CANMONEY?6:4)+'" style="color:var(--soft)">No labour confirmed in this range.</td></tr>';
-    sites.forEach(function(s){
-      html+='<tr><td>'+esc(s.site||"—")+(s.code?' <span style="color:var(--soft);font-size:11px">'+esc(s.code)+'</span>':"")+
-        '<span class="eng">'+esc((s.engineers||[]).join(", "))+'</span></td>'+
-        '<td>'+catPill(s.cat)+'</td><td class="num">'+(s.visits||0)+'</td><td class="num">'+hm(s.mins)+'</td>'+
-        (CANMONEY?('<td class="num">'+money(s.fuel)+'</td><td class="num">'+money(s.cost)+'</td>'):'')+'</tr>';
-    });
-    html+='<tr class="tot"><td>Total</td><td></td><td class="num"></td><td class="num">'+hm(tot.mins)+'</td>'+
-      (CANMONEY?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.cost)+'</td>'):'')+'</tr>';
-    html+='</tbody></table>';
-    if(weeks.length>1){
-      html+='<div class="costh">Weekly split</div><table class="wktab"><thead><tr><th>Week of</th><th class="num">Hours</th>'+(CANMONEY?'<th class="num">Cost</th>':'')+'</tr></thead><tbody>';
-      weeks.forEach(function(w){
-        var wm=0, wc=0; sites.forEach(function(s){ var m=(s.weeks&&s.weeks[w])||0; wm+=m; if(s.mins>0) wc+=s.cost*(m/s.mins); });
-        html+='<tr><td>'+esc(wkShort(w))+'</td><td class="num">'+hm(wm)+'</td>'+(CANMONEY?('<td class="num">'+money(wc)+'</td>'):'')+'</tr>';
-      });
-      html+='</tbody></table>';
-    }
-    html+='<div class="rptexp"><button class="btn ghost" id="costCsv">⬇ Site costs CSV</button></div>';
-    $("#costWrap").innerHTML=html;
-    $("#costCsv").onclick=exportCostCsv;
-  }
-  function exportCostCsv(){
-    if(!COST) return;
-    var weeks=COST.weeks||[];
-    var head=["Site","Code","Category","Engineers","Visits","Hours"].concat(CANMONEY?["Fuel (£)","Pay+Fuel (£)"]:[]).concat(weeks.map(function(w){return "Hrs wk "+wkShort(w);}));
-    var lines=[head.map(csvCell).join(",")];
-    (COST.sites||[]).forEach(function(s){
-      var row=[s.site||"",s.code||"",catName(s.cat),(s.engineers||[]).join("; "),s.visits||0,hrsDec(s.mins)];
-      if(CANMONEY) row=row.concat([(s.fuel||0).toFixed(2),(s.cost||0).toFixed(2)]);
-      row=row.concat(weeks.map(function(w){ return hrsDec((s.weeks&&s.weeks[w])||0); }));
-      lines.push(row.map(csvCell).join(","));
-    });
-    var t=COST.totals||{};
-    var trow=["TOTAL","","","","",hrsDec(t.mins)]; if(CANMONEY) trow=trow.concat([(t.fuel||0).toFixed(2),(t.cost||0).toFixed(2)]); trow=trow.concat(weeks.map(function(){return "";}));
-    lines.push(trow.map(csvCell).join(","));
-    dl("labour-costing-"+COST.from+"_"+COST.to+".csv", lines.join("\n"));
-  }
-
   // ── the day card ──
   function flagsHtml(d){
     var out="";
@@ -854,7 +812,7 @@
   }
   function totHtml(d){
     var c=d.computed||{}, r=d.rules||{};
-    var h=row("Travel",hm(c.travelMin))+row("On site",hm(c.onSite))+((c.other)?row("Supplier stops",hm(c.other)):"")+row("Door-to-door",hm(c.dd));
+    var h=row("Driving",hm(c.travelMin))+(d.fuel==="none"?"":row("Miles",(Math.round((c.miles||0)*10)/10)+" mi"))+row("On site",hm(c.onSite))+((c.other)?row("Supplier stops",hm(c.other)):"")+row("Door-to-door",hm(c.dd));
     if(c.commute) h+=row("Unpaid travel",'−'+hm(c.commute));
     if(c.lunch) h+=row("Lunch",'−'+hm(c.lunch));
     if(r.lunch) h+='<label class="r nol"><span class="k"><input type="checkbox" data-nolunch'+(d.noLunch?" checked":"")+(LOCKED?" disabled":"")+'> No lunch taken</span><span class="v"></span></label>';
@@ -869,13 +827,12 @@
     if(d.status==="off") return flagsHtml(d);
     var c=d.computed||{}, ev=d.ev||{};
     var out='<div><div class="flags">'+flagsHtml(d)+'</div>';
-    out+='<div class="rowlabel">Vehicle</div><div class="seg" data-fuel><button class="'+((d.fuel||"company")==="company"?"on":"")+'" data-f="company">🚐 Company van</button><button class="'+(d.fuel==="allowance"?"on":"")+'" data-f="allowance">💷 Own vehicle</button><button class="'+(d.fuel==="none"?"on":"")+'" data-f="none">🧍 Passenger</button></div>';
-    out+='<div class="rowlabel" style="margin-top:12px">The day</div><div class="chain">';
-    out+=homeNode("Left home","leftHome",d.leftHome,d);
-    if((d.stops||[]).length) out+=leg(c.firstLeg,"home → first site");
-    (d.stops||[]).forEach(function(s,i){ out+=stopNode(s,i,d); });
-    if((d.stops||[]).length) out+=leg(c.lastLeg,"last site → home");
-    out+=homeNode("Got home","gotHome",d.gotHome,d);
+    out+='<div class="rowlabel">Vehicle</div><div class="seg" data-fuel><button class="'+((d.fuel||"company")==="company"?"on":"")+'" data-f="company">🚐 Company van</button><button class="'+(d.fuel==="allowance"?"on":"")+'" data-f="allowance">💷 Own vehicle</button><button class="'+(d.fuel==="none"?"on":"")+'" data-f="none">🧍 No vehicle / passenger</button></div>';
+    var travels=!(d.fuel==="none" && d.payRule==="onsite");   // no vehicle + on-site-only = SiteLog scans, no journeys to enter
+    out+='<div class="rowlabel" style="margin-top:12px">The day'+(travels?' <span class="mini">— the time and miles of each journey, from the tracker</span>':' <span class="mini">— on site only, from their SiteLog scans</span>')+'</div><div class="chain">';
+    if(travels) out+=homeNode("Left home","leftHome",d.leftHome,d);
+    (d.stops||[]).forEach(function(s,i){ out+=(travels?legRow(d,i):"")+stopNode(s,i,d); });
+    if(travels){ if((d.stops||[]).length) out+=legRow(d,"home"); out+=homeNode("Got home","gotHome",d.gotHome,d); }
     out+='</div>';
     if(!LOCKED){
       out+='<div class="actions"><button class="addstop" data-act="addstop">＋ Add a site</button><button class="addstop" data-act="addsupp">＋ Add a supplier stop</button>';
@@ -895,7 +852,7 @@
       evLine("SiteLog", ev.in ? (ev.in+" – "+(ev.out||"no sign-out")) : "", !!ev.in && !!ev.out)+
       evLine("Day clock", (ev.clockOn||ev.clockOff) ? ((ev.clockOn||"—")+" – "+(ev.clockOff||"not ended")) : "", !!ev.clockOn && !!ev.clockOff)+
       evLine("Job app", (ev.taps&&ev.taps.first) ? (ev.taps.first+" – "+(ev.taps.last||"—")) : "", false)+
-      '<div class="evline"><span class="tag">Van tracker</span><span class="val" style="color:var(--soft);font-weight:600">not connected yet</span></div></div>';
+      '<div class="evline"><span class="tag">Van tracker</span><span class="val" style="color:var(--soft);font-weight:600">typed in by the office</span></div></div>';
     side+='<div class="tot">'+totHtml(d)+'</div>';
     side+='<div class="actions">';
     if(LOCKED) side+='<span class="pill warn">🔒 Week '+(WEEKST==="run"?"run":"approved")+'</span>';
@@ -1043,7 +1000,22 @@
       '<div class="times"><span class="tlab">in</span><input type="time" step="60" value="'+esc(s.arrive||"")+'" data-k="arrive" data-si="'+i+'"'+(LOCKED?" disabled":"")+'><span class="tlab">out</span><input type="time" step="60" value="'+esc(s.leave||"")+'" data-k="leave" data-si="'+i+'" class="'+(needOut?"miss":"")+'"'+(LOCKED?" disabled":"")+'>'+
       (LOCKED?"":'<button type="button" class="xstop" data-rm="'+i+'" title="Remove this stop" aria-label="Remove this stop">✕</button>')+'</div></div>';
   }
-  function leg(min,txt){ return '<div class="leg">🚗 <b>'+(min==null?"—":hm(min))+'</b> <span style="color:var(--soft)">'+txt+'</span></div>'; }
+  // One journey: the drive INTO stop i (or "home"), timed from the times typed
+  // around it, plus its miles from the tracker.
+  function legMins(d,i){
+    var st=d.stops||[], cur=(i==="home")?toMin(d.gotHome):toMin((st[i]||{}).arrive), prev=null;
+    for(var k=(i==="home"?st.length:i)-1;k>=0;k--){ if(toMin(st[k].leave)!=null){ prev=toMin(st[k].leave); break; } }
+    if(prev==null) prev=toMin(d.leftHome);
+    if(cur==null||prev==null) return null;
+    var m=cur-prev; if(m<0) m+=1440;
+    return m>720?null:m;
+  }
+  function legRow(d,i){
+    var mi=(i==="home")?((d.homeLeg||{}).legMi||""):(((d.stops||[])[i]||{}).legMi||""), m=legMins(d,i);
+    return '<div class="leg">🚗 <b data-leg="'+i+'">'+(m==null?"—":hm(m))+'</b> <span style="color:var(--soft)">'+(i==="home"?"drive home":"drive here")+'</span>'+
+      (d.fuel==="none"?"":'<span class="mibox"><input type="number" inputmode="decimal" min="0" max="2000" step="0.1" value="'+esc(mi)+'" placeholder="0" data-mi="'+i+'" aria-label="Miles for this journey"'+(LOCKED?" disabled":"")+'> mi</span>')+'</div>';
+  }
+  function refreshLegs(card,d){ card.querySelectorAll("[data-leg]").forEach(function(b){ var i=b.dataset.leg, m=legMins(d,i==="home"?"home":+i); b.textContent=(m==null?"—":hm(m)); }); }
   function row(k,v){ return '<div class="r"><span class="k">'+k+'</span><span class="v tnum">'+v+'</span></div>'; }
 
   function wireCard(card,d){
@@ -1051,10 +1023,16 @@
       var k=inp.dataset.k, si=inp.dataset.si;
       if(si!=null){ var s=d.stops[+si]; if(!s) return; s[k]=inp.value; if(k==="leave"&&inp.value) inp.classList.remove("miss"); var du=card.querySelector('[data-dur="'+si+'"]'); if(du) du.textContent=durText(s); }
       else { d[k]=inp.value; d.homeSrc=""; }
+      refreshLegs(card,d);
+      markDirty(d);
+    }; });
+    card.querySelectorAll(".cbody input[data-mi]").forEach(function(inp){ inp.oninput=function(){
+      var v=parseFloat(inp.value); v=(isFinite(v)&&v>0)?v:0;
+      if(inp.dataset.mi==="home"){ d.homeLeg=d.homeLeg||{}; d.homeLeg.legMi=v; } else if(d.stops[+inp.dataset.mi]) d.stops[+inp.dataset.mi].legMi=v;
       markDirty(d);
     }; });
     card.querySelectorAll(".cbody select.stopcat").forEach(function(sel){ sel.onchange=function(){ var si=sel.dataset.si; if(si!=null&&d.stops[+si]){ d.stops[+si].cat=sel.value||null; markDirty(d); } }; });
-    var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.disabled=LOCKED; b.onclick=function(){ d.fuel=b.dataset.f; fuel.querySelectorAll("button").forEach(function(x){x.classList.toggle("on",x===b);}); markDirty(d); }; });
+    var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.disabled=LOCKED; b.onclick=function(){ d.fuel=b.dataset.f; renderDay(); markDirty(d); }; });
     card.querySelectorAll("[data-act]").forEach(function(b){ if(b.dataset.act==="pin") return; b.onclick=function(){
       var act=b.dataset.act;
       if(act==="addstop"){ d.stops=d.stops||[]; d.stops.push({kind:"site",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); renderDay(); markDirty(d); }
@@ -1138,9 +1116,7 @@
     if(q(".csum .pay")) q(".csum .pay").textContent=sumPay(d);
     if(q(".flags")) q(".flags").innerHTML=flagsHtml(d);
     var tot=q(".tot"); if(tot){ tot.innerHTML=totHtml(d); var nl=tot.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); }; }
-    var legs=card.querySelectorAll(".leg b"), c=d.computed||{};
-    if(legs[0]) legs[0].textContent=c.firstLeg==null?"—":hm(c.firstLeg);
-    if(legs[1]) legs[1].textContent=c.lastLeg==null?"—":hm(c.lastLeg);
+    refreshLegs(card,d);
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
     card.classList.toggle("done",d.status==="ok"||d.status==="matched");
@@ -1175,8 +1151,9 @@
     post("/labour/pins",{username:username,on:!!on}).then(function(r){ if(!(r.ok&&r.j&&r.j.ok)) toast(errText(r,"Couldn't save the pin.")); });
   }
 
-  // ── People / settings ──
-  var PEOPLE=null, SHOWOFFICE=false;
+  // ── People: everyone's rules. Rates, overtime, the travel rule and lunch are
+  //    ONE record shared with Engineer Timesheets — edit them here or there. ──
+  var PEOPLE=null, PGROUP="staff", POPEN="", SHOWOFFICE=false;
   function loadPeople(){
     $("#peopleList").innerHTML='<div class="building">Loading…</div>';
     return Promise.all([api("/labour/people"),loadCfg()]).then(function(a){
@@ -1185,39 +1162,89 @@
       PEOPLE=r.j.people||[]; renderPeople();
     });
   }
-  function ruleChips(p){
-    var r=p.rules||{}, out=[];
-    if(r.rateType==="day") out.push("day rate");
-    if(r.commute) out.push("first "+r.commute+"m each way unpaid");
-    if(r.lunch) out.push("lunch −"+r.lunch+"m after "+r.lunchAfterH+"h");
-    if(r.ot) out.push("overtime "+r.ot.mult+"× after "+r.ot.afterH+"h");
-    if(p.noRate) out.push("⚠ no pay rate");
-    return out.length?out.map(function(x){return '<span class="mini">'+esc(x)+'</span>';}).join(" "):'<span class="mini">no deductions or overtime set</span>';
+  function pChips(p){
+    var s=p.set||{}, out=[];
+    out.push(RULELAB[p.payRule]||"Door-to-door");
+    if(CANMONEY) out.push(p.rate?("£"+p.rate+(s.rateType==="day"?"/day":"/hr")):"⚠ no pay rate");
+    else if(p.noRate) out.push("⚠ no pay rate");
+    if(s.rateType!=="day" && s.otMult) out.push("overtime "+s.otMult+"× after "+s.otAfterH+"h");
+    if(s.travel && p.payRule==="door") out.push("first "+s.travelMins+"m each way unpaid");
+    if(s.lunch) out.push("lunch −"+s.lunchMins+"m");
+    out.push(p.fuel==="allowance"?"own vehicle — fuel paid":p.fuel==="none"?"no vehicle":"company van");
+    return out.map(function(x){ return '<span class="mini" style="border:1px solid var(--line2);border-radius:999px;padding:2px 8px;background:var(--bg)'+(x.charAt(0)==="⚠"?";color:var(--warn);border-color:var(--warnln)":"")+'">'+esc(x)+'</span>'; }).join("");
+  }
+  function pEditor(p){
+    var s=p.set||{}, o=function(v,l,cur){ return '<option value="'+v+'"'+(cur===v?" selected":"")+'>'+l+'</option>'; };
+    var h='<div class="pedit">';
+    if(p.extra) h+='<div class="fld"><label>Name</label><input type="text" data-f="name" value="'+esc(p.name)+'"></div><div class="fld"><label>Company</label><input type="text" data-f="company" value="'+esc(p.company||"")+'" placeholder="e.g. their firm, or Agency"></div>';
+    h+='<div class="fld"><label>Pay rate</label><div class="inl">£ <input type="number" min="0" step="0.01" data-f="rate" value="'+(p.rate||"")+'" placeholder="none"> per <select data-f="rateType">'+o("hour","hour",s.rateType)+o("day","day",s.rateType)+'</select></div></div>';
+    h+='<div class="fld"><label>Hours that count</label><select data-f="payRule">'+o("door","Door to door (home to home)",p.payRule)+o("onsite","On site only (no travel paid)",p.payRule)+o("capped","Travel paid up to 30 min each way",p.payRule)+'</select></div>';
+    h+='<div class="fld"><label>Travel rule</label><div class="inl"><input type="checkbox" data-f="travel"'+(s.travel?" checked":"")+'> first <input type="number" min="0" max="120" step="5" data-f="travelMins" value="'+(s.travelMins||30)+'"> min each way unpaid</div></div>';
+    h+='<div class="fld"><label>Overtime</label><div class="inl"><input type="number" min="0" max="5" step="0.25" data-f="otMult" value="'+(s.otMult||"")+'" placeholder="none"> × rate after <input type="number" min="1" max="24" step="0.5" data-f="otAfterH" value="'+(s.otAfterH||8)+'"> h a day</div></div>';
+    h+='<div class="fld"><label>Lunch</label><div class="inl"><input type="checkbox" data-f="lunch"'+(s.lunch?" checked":"")+'> take <input type="number" min="0" max="120" step="5" data-f="lunchMins" value="'+(s.lunchMins||30)+'"> min off a day of 6h or more</div></div>';
+    h+='<div class="fld"><label>Vehicle</label><select data-f="vehicle">'+o("company","🚐 Company van (fuel is our cost)",p.fuel)+o("allowance","💷 Own vehicle (fuel paid to them)",p.fuel)+o("none","🧍 No vehicle (SiteLog scans only)",p.fuel)+'</select></div>';
+    h+='<div class="fld"><label>Fuel rate</label><div class="inl">£ <input type="number" min="0" max="5" step="0.01" data-f="fuelRate" value="'+(p.fuelRate!=null?p.fuelRate:"")+'" placeholder="standard"> a mile</div></div>';
+    if(p.extra) h+='<div class="fld wide"><div class="inl"><button class="linkbtn" data-arch>Remove from Daily Labour</button><span class="mini">'+(p.sitelog?"Linked to their SiteLog record — their scans fill their day.":"Not linked to SiteLog — their days are typed in.")+' Days already confirmed are kept.</span></div></div>';
+    h+='<div class="fld wide"><span class="mini">'+(p.extra?"These rules are this person's own.":"Rate, overtime, the travel rule and lunch are the same record Engineer Timesheets uses — change them here or there.")+' Changes re-price any day not yet approved.</span></div>';
+    return h+'</div>';
   }
   function renderPeople(){
     var w=$("#peopleList"); if(!w||!PEOPLE) return;
-    var list=PEOPLE.filter(function(p){ return SHOWOFFICE || p.role!=="Office" || p.pinned; });
-    var html='<label class="hint" style="display:block;text-align:left;margin:0 0 10px"><input type="checkbox" id="showOffice"'+(SHOWOFFICE?" checked":"")+'> Show office staff too</label>';
+    $$("#pplSeg button").forEach(function(b){ b.classList.toggle("on",b.dataset.g===PGROUP); });
+    var extraN=PEOPLE.filter(function(p){return p.extra;}).length;
+    var list=PEOPLE.filter(function(p){ return PGROUP==="extra" ? p.extra : (!p.extra && (SHOWOFFICE || p.role!=="Office" || p.everyday)); });
+    var html="";
+    if(PGROUP==="extra") html+='<div class="hint" style="text-align:left;margin:0 0 10px">Labourers and subcontractors who aren\'t on the portal. Each has their own rate and rules. Add them here, or from the daily list.</div>'+
+      '<div class="addnew"><input type="text" id="pnName" placeholder="Name"><input type="text" id="pnCo" placeholder="Company (optional)"><button class="btn sm" id="pnGo">＋ Add new</button></div>';
+    else html+='<label class="hint" style="display:block;text-align:left;margin:0 0 10px"><input type="checkbox" id="showOffice"'+(SHOWOFFICE?" checked":"")+'> Show office staff too</label>';
+    if(!list.length) html+='<div class="building">'+(PGROUP==="extra"?"Nobody added yet.":"Nobody to show.")+'</div>';
     html+=list.map(function(p){
-      var ruleSel = CANMONEY ? '<select data-rule><option value="door"'+(p.payRule==="door"?" selected":"")+'>Door-to-door</option><option value="capped"'+(p.payRule==="capped"?" selected":"")+'>Capped 30m each way</option><option value="onsite"'+(p.payRule==="onsite"?" selected":"")+'>On site only</option></select>' : '<span class="vv">'+esc(RULELAB[p.payRule]||"Door-to-door")+'</span>';
-      var fuelSel = CANMONEY ? '<select data-fuel><option value="company"'+(p.fuel!=="allowance"?" selected":"")+'>🚐 Company van</option><option value="allowance"'+(p.fuel==="allowance"?" selected":"")+'>💷 Own vehicle</option></select>' : '<span class="vv">'+(p.fuel==="allowance"?"💷 Own vehicle":"🚐 Company van")+'</span>';
-      return '<div class="prow" data-u="'+esc(p.username)+'">'+
-        '<button class="pin '+(p.pinned?"on":"")+'" data-p title="Pin to the daily list">📌</button>'+
-        '<div class="f"><label>Name</label><span class="vv">'+esc(p.name||p.username)+'</span><span class="mini">'+esc(p.role)+' · '+esc(p.employment)+'</span></div>'+
-        '<div class="f"><label>Hours that count</label>'+ruleSel+'</div>'+
-        '<div class="f"><label>Usual vehicle</label>'+fuelSel+'</div>'+
-        '<div class="f wide"><label>From timesheet settings</label><span>'+ruleChips(p)+(CANMONEY&&p.rate?' <span class="mini">£'+p.rate+(p.rules&&p.rules.rateType==="day"?"/day":"/hr")+'</span>':'')+'</span></div>'+
-      '</div>';
+      var open=(POPEN===p.username)&&CANMONEY;
+      return '<div class="pcard'+(open?" open":"")+'" data-u="'+esc(p.username)+'">'+
+        '<div class="phead"><button class="evtick'+(p.everyday?" on":"")+'" data-ev title="Everyday people are on the daily list without being added">'+(p.everyday?"✓ Everyday":"Everyday")+'</button>'+
+        '<div class="pwho"><div class="pnm">'+esc(p.name)+' <span class="mini">'+esc(p.extra?(p.company||"Additional"):(p.role+" · "+p.employment))+'</span></div><div class="pchips">'+pChips(p)+'</div></div>'+
+        (CANMONEY?'<span class="caret">▶</span>':'')+'</div>'+(open?pEditor(p):"")+'</div>';
     }).join("");
+    if(PGROUP==="staff" && !extraN) html+='<div class="hint" style="text-align:left">Labourers or subcontractors with no portal login go under <b>Additional people</b>.</div>';
     w.innerHTML=html;
-    $("#showOffice").onchange=function(e){ SHOWOFFICE=e.target.checked; renderPeople(); };
-    w.querySelectorAll(".prow").forEach(function(r){
-      var u=r.dataset.u, p=PEOPLE.filter(function(x){return x.username===u;})[0];
-      r.querySelector("[data-p]").onclick=function(){ p.pinned=!p.pinned; togglePin(u,p.pinned); renderPeople(); };
-      var rs=r.querySelector("[data-rule]"); if(rs) rs.onchange=function(){ p.payRule=rs.value; var m={}; PEOPLE.forEach(function(x){ if(x.payRule&&x.payRule!=="door") m[x.username]=x.payRule; }); saveCfg({payRules:m}); };
-      var fs=r.querySelector("[data-fuel]"); if(fs) fs.onchange=function(){ p.fuel=fs.value; CFG=CFG||{}; CFG.fuelDefault=CFG.fuelDefault||{}; CFG.fuelDefault[u]=fs.value; saveCfg({fuelDefault:CFG.fuelDefault}); };
+    var so=$("#showOffice"); if(so) so.onchange=function(e){ SHOWOFFICE=e.target.checked; renderPeople(); };
+    var pg=$("#pnGo"); if(pg) pg.onclick=function(){
+      var nm=($("#pnName").value||"").trim(); if(nm.length<2){ toast("Enter their name."); return; }
+      savePerson({name:nm,company:($("#pnCo").value||"").trim()},function(p){ POPEN=p.username; });
+    };
+    w.querySelectorAll(".pcard").forEach(function(card){
+      var u=card.dataset.u, p=PEOPLE.filter(function(x){return x.username===u;})[0];
+      card.querySelector("[data-ev]").onclick=function(e){ e.stopPropagation(); savePerson({username:u,everyday:!p.everyday}); };
+      card.querySelector(".phead").onclick=function(){ if(!CANMONEY) return; POPEN=(POPEN===u?"":u); renderPeople(); };
+      card.querySelectorAll("[data-f]").forEach(function(el){ el.onchange=function(){
+        var f=el.dataset.f, body={username:u};
+        body[f]=(el.type==="checkbox")?el.checked:el.value;
+        savePerson(body,null,false,card);          // keep the editor on screen — only this person's summary line changes
+      }; });
+      var ar=card.querySelector("[data-arch]"); if(ar) ar.onclick=function(){
+        confirmBox("Remove "+p.name+" from Daily Labour? Days already confirmed are kept.",{title:"Remove person",okLabel:"Remove",danger:true}).then(function(ok){ if(ok) savePerson({username:u,active:false},null,true); });
+      };
     });
     renderSettings();
+  }
+  $$("#pplSeg button").forEach(function(b){ b.onclick=function(){ PGROUP=b.dataset.g; POPEN=""; renderPeople(); }; });
+  // Save one change to one person; the server sends back how they now stand.
+  function savePerson(body,after,gone,card){
+    $("#cfgState").textContent="Saving…"; $("#cfgState").className="savestate";
+    return post("/labour/person",body).then(function(r){
+      if(!(r.ok&&r.j&&r.j.ok)){ $("#cfgState").textContent=errText(r,"Not saved."); $("#cfgState").className="savestate bad"; renderPeople(); return; }
+      var np=r.j.person, i=-1; PEOPLE.forEach(function(x,k){ if(x.username===np.username) i=k; });
+      if(gone){ if(i>=0) PEOPLE.splice(i,1); } else if(i>=0) PEOPLE[i]=np; else { PEOPLE.push(np); PEOPLE.sort(function(a,b){return String(a.name).localeCompare(String(b.name));}); }
+      if(after) after(np);
+      $("#cfgState").textContent="Saved ✓"; $("#cfgState").className="savestate ok";
+      DAYSTALE=true;                               // rules changed → the day view re-prices next time it is opened
+      if(card && document.body.contains(card) && card.querySelector(".pchips")){
+        card.querySelector(".pchips").innerHTML=pChips(np);
+        var nmEl=card.querySelector(".pnm"); if(nmEl) nmEl.innerHTML=esc(np.name)+' <span class="mini">'+esc(np.extra?(np.company||"Additional"):(np.role+" · "+np.employment))+'</span>';
+        return;
+      }
+      renderPeople();
+    });
   }
   function saveCfg(body){
     $("#cfgState").textContent="Saving…"; $("#cfgState").className="savestate";
@@ -1230,10 +1257,10 @@
     var fs=$("#fuelSettings"); var cfg=CFG||{}, a=cfg.alerts||{};
     if(!CANMONEY){ fs.innerHTML='<div class="hint" style="text-align:left;margin:0">Pay rules, fuel rates and alerts are set by a director.</div>'; return; }
     var days=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
-    fs.innerHTML='<div class="sectlabel" style="margin:0">Fuel rates</div>'+
+    fs.innerHTML='<div class="sectlabel" style="margin:0">Standard fuel rates <span class="mini">— used unless a person has their own</span></div>'+
       '<div class="srow"><label>🚐 Company van — cost to us</label><input type="number" step="0.01" min="0" id="fuelCo" value="'+(cfg.fuelCompanyPerMile!=null?cfg.fuelCompanyPerMile:0.50)+'" style="width:90px"> £ / mile</div>'+
       '<div class="srow"><label>💷 Own vehicle — allowance paid to them</label><input type="number" step="0.01" min="0" id="fuelAl" value="'+(cfg.fuelAllowancePerMile!=null?cfg.fuelAllowancePerMile:0.45)+'" style="width:90px"> £ / mile</div>'+
-      '<div class="hint" style="text-align:left;margin:0">Fuel stays at £0 until miles come from the van tracker.</div>'+
+      '<div class="hint" style="text-align:left;margin:0">Fuel = the miles typed on each journey × the rate.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Alerts</div>'+
       '<div class="srow"><label><input type="checkbox" id="alApproved"'+(a.approved!==false?" checked":"")+'> Tell the office when I approve a week</label></div>'+
       '<div class="srow"><label><input type="checkbox" id="alExc"'+(a.exceptions?" checked":"")+'> Email the directors each weekday: who is still to confirm</label> at <input type="time" step="300" id="alExcTime" value="'+esc(a.exceptionsTime||"10:00")+'"></div>'+
@@ -1255,12 +1282,10 @@
   $("#wkThis").onclick=function(){ WKMON=mondayOfDate(new Date()); loadWeek(); };
   $$("[data-pane='report'] .rptchips .qbtn").forEach(function(b){ b.onclick=function(){ setRange(b.dataset.range); }; });
   $("#rptGo").onclick=function(){ $$("[data-pane='report'] .rptchips .qbtn").forEach(function(x){x.classList.remove("on");}); loadReport(); };
-  $$("#costChips .qbtn").forEach(function(b){ b.onclick=function(){ setCostRange(b.dataset.range); }; });
-  $("#costGo").onclick=function(){ $$("#costChips .qbtn").forEach(function(x){x.classList.remove("on");}); loadCosting(); };
   applyRole();
   // A notification can link straight to a day (#day=YYYY-MM-DD) or a week (#week=…).
   var hash=/^#(day|week)=(\d{4}-\d{2}-\d{2})$/.exec(location.hash||"");
-  if(hash&&hash[1]==="day") selDate=fromIso(hash[2]);
+  if(hash&&hash[1]==="day"){ selDate=fromIso(hash[2]); AUTOSTEP=0; }
   setDayLabel();
   $$("[data-pane]").forEach(function(p){ p.hidden=p.dataset.pane!=="day"; });
   loadCfg().then(function(){
