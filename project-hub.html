@@ -1250,7 +1250,7 @@
         }).join("")}
       </div>` : "";
       const poBtn = CAN ? `<button class="btn small ghost" id="poSyncBtn" title="Register this project's site in the PO system so a PO can pick it (add-only)">🔄 Sync to PO</button>` : "";
-      const body = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">${poBtn}<a class="btn small ghost" href="${costingHref}" title="Open this project in Job Costing">Open in Job Costing →</a></div>
+      let body = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">${poBtn}<a class="btn small ghost" href="${costingHref}" title="Open this project in Job Costing">Open in Job Costing →</a></div>
         ${pnlBlock}
         ${breakdown}
         ${s && s.engineers && s.engineers.length ? `<div style="margin-top:10px;"><b style="font-size:13px;">People</b>${s.engineers.map(e => `<div class="frow"><span>${esc(e.name || e.user || "")}</span><span>${money(e.cost || 0)}</span></div>`).join("")}</div>` : ""}
@@ -1259,6 +1259,10 @@
         ${manualForms}
         ${rowsHtml}
         ${finHtml}`;
+      // Full Access: the confirmed-labour breakdown for this project on the Job costs page.
+      try { const pp = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}");
+        if (String(pp.FullAccess || "").toLowerCase() === "yes" && P.id) body += `<p style="margin-top:10px;"><a class="btn ghost small" href="/job-costs.html?project=${encodeURIComponent(P.id)}&code=${encodeURIComponent(P.number || "")}">📊 Costs split by area — on site · driving · fuel · materials →</a></p>`;
+      } catch (e) {}
       card.innerHTML = sectCard("costing", "💷 Job costing &amp; P&amp;L", body, false);
       wireCollapse();
       if (CAN) wireCostForms();

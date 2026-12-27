@@ -2720,20 +2720,101 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour (routes/labour.js + labour-log.html — Dec 2026; REVIEW FIXES 27 Dec 2026)
+## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD 27 Dec 2026)
 Each morning the office CONFIRMS the PREVIOUS WORKING day's labour per engineer,
 cross-checked against what the portal already holds. The confirmed day
 (`labour_days`) is the source of truth for THIS module's job costing + the weekly
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (81 cases, real SQLite +
-a second DB standing in for SiteLog; made-up names only — the repo is public).
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (128 cases, real SQLite +
+second/third DBs standing in for SiteLog and the PO system; made-up names only —
+the repo is public).
+
+**JOB-COSTS BUILD (27 Dec 2026, later the same day — Jamie: "set rules for each
+employee… any job they are on needs to allocate the labour cost to that job…
+go into any project or job and see what it's costing me in what area… main input
+manual from Joanna checking the trackers… some guys are SiteLog-only… a really
+cool and easy page").** Where a bullet further down disagrees with this block,
+THIS BLOCK WINS (the older bullets are kept for the reasoning).
+- **Per-person rules are EDITED in Daily Labour → 👷 People** (director only):
+  rate (+ per hour/day), hours that count (door / on-site only / travel paid up to
+  30 min each way), **travel rule** (first N min each way unpaid, tick + minutes —
+  "normally on, a couple of exceptions"), overtime (× after h), lunch (tick +
+  minutes), vehicle (company van / own vehicle / no vehicle) and a personal fuel
+  £/mile. **Still ONE rule store:** rate/overtime/travel/lunch for a portal user
+  are written to the Engineer Timesheets record by `timesheets.js patchUserCfg`
+  (whitelisted merge into `engts:cfg.byUser`), so the two systems cannot disagree.
+  Daily-Labour-only bits stay in `labour:cfg` (`payRules`, `fuelDefault`,
+  **`fuelRate`** per person). **POST /labour/person** does all of it (one field per
+  call; the page saves on change and keeps the editor open — only the summary
+  chips update). Rules and rates are applied LIVE: changing one re-prices every
+  day not frozen in an approved sheet AND all job costs.
+- **Everyday list** — `everydaySet(cfg,P)`: until someone edits it, EVERY active
+  field engineer is on the daily list without being added (blank card if nothing
+  was recorded); the first tick/untick (People "✓ Everyday", or the card pin)
+  materialises it into `cfg.pins` + `cfg.pinsSet=true`. On a weekend or bank
+  holiday (`quiet`) only people with something recorded are listed. The office
+  (LabourLog) can tick Everyday; it sees no pay and no editor.
+- **Additional people** (labourers / subcontractors with no portal login) — table
+  **`labour_people`** (id `x:<8 hex>` = their "username" on labour_days; own rate +
+  `rules` JSON; optional `sitelog_person_id`). Own tab in People; created from the
+  day page ("＋ Add new", or ONE TAP on a SiteLog name) or the tab. Default rule
+  **on-site only, no vehicle** → no home times, no journeys, costed from SiteLog
+  scans. `sitelogDay` maps a scan to: a linked portal user → an Additional person
+  tied to that SiteLog record → a portal user/Additional person with the same
+  name, incl. `P.nearName` (same surname + one first name is the start of the
+  other, UNIQUE match — a "Steven" on SiteLog is the "Steve" of the same surname here). Anyone
+  SiteLog knows and Daily Labour doesn't comes back in `suggestions` with
+  `sitelogId` (the one-tap chips). A SiteLog scan and the engineer's own timesheet
+  hours for the SAME site are folded into one stop (scan times + job link; the
+  claim kept only as `claimMins`).
+- **Miles per journey (typed by the office from the tracker):** every stop has
+  `legMi` (the drive TO it) and the day has `homeLeg.legMi`; a 🚗 row before each
+  stop shows the drive time (derived from the times) + a miles box. Fuel is no
+  longer £0: miles × the person's own rate, else the standard company/allowance
+  rate. `computeDay` returns `fuel` (cost to us) and `fuelPaid` (allowance only —
+  what the weekly sheet pays). A booked job for a worked day is tied to the
+  job-less stop at that site, or added as a `booked` stop to be timed/removed.
+- **Cost goes to the JOB.** `allocateDay(d,c,eff,cfg)`: time on site → its job;
+  each journey's driving time + miles → the job driven TO; the drive home → the
+  last job; a supplier stop and its drive → the next site. The day's pay is split
+  pro-rata by PAID minutes into `wagesSite` / `wagesDrive` (sums exactly to the
+  day's pay, overtime included). `buildJobCosts` keys: a project on its own
+  P-number site `c:<p-number>` (`|<projectId>` when two share a number), a project
+  LINKED to an existing site `p:<projectId>` (never merged with other work at that
+  store), a job `j:<jobId>`, else the site `c:<code>` / `n:<name>`.
+  `jobCostsReport` adds the PO system (`po_log`, non-deleted, by issue date;
+  vehicle POs skipped): job-linked → that job (or its project), else the PO's site
+  NAME → a live project of that name, else the site register; `cost_category`
+  subcontractor → `subcon`, else `materials`; unpriced POs are COUNTED, never £0.
+  **GET /labour/jobcosts** (director only; replaces `/costing` + `buildCosting`):
+  list `?from=&to=` | `?all=1`; one `?job=` | `?project=<id>[&code=]` | `?code=` |
+  `?key=` (all time unless a range is given) → `row` with `people`, `byDay`, `pos`.
+- **job-costs.html** ("💷 Job costs" — the Daily Labour tab navigates to it; also
+  linked, Full Access only, from job-view's "Total cost to us" card
+  [`?job=<id>`] and project-hub's Job costing card [`?project=<id>&code=`]). NO
+  tile/sidebar entry (avoids a portal-config sweep). List: range chips, search,
+  Projects/Jobs/Sites, one headline £, five area tiles, a thin segmented bar per
+  row. One job: headline, areas, profit vs order value (jobs with `orderValue`),
+  By person, Day by day, Purchase orders. The five areas have FIXED colours
+  (on-site #257de0, driving #f47230, fuel #00b894, materials #f2a600,
+  subcontractors #ee7fac — validated set; never re-assign by rank).
+- **The opening day** steps back past bank holidays as well as weekends
+  (`AUTOSTEP` — only when the page picked the day itself).
+- **Still open after this build:** (1) the OLD Job Costing page, job-view's cost
+  box and project-hub P&L still use their own unconfirmed labour figures — the new
+  page is the confirmed-labour view, and only has labour from days confirmed in
+  Daily Labour; (2) no import of the tracker's journey export yet (Jamie to send
+  one day's export) — miles are typed; (3) no project contract value / valuations
+  on the new page; (4) Daily Labour and Engineer Timesheets are still two
+  sign-offs of the same hours; (5) duplicate project number P0926; (6) the legacy
+  test row (14 Dec) with an unnamed stop shows as "(unnamed site)" in job costs.
 - **Access:** tile + sidebar + page gate are now `["LabourLog"]` (Full Access sees
   all). The **LabourLog** tick-box is in Users Admin → "Time & hours"; it is in
   login.html PERM_KEYS + the portal-config slim list (`?v=60`, SW `mostlane-v167`).
   **Nobody but Full Access has it until Jamie ticks it** — that is the launch
-  switch. The header still says IN BUILD (fuel/miles are not live — see below).
+  switch. The header still says IN BUILD.
 - **Roles (server-gated in `handle`):** `canCapture` = FullAccess|LabourLog (days,
   calendar, pins, leave hours, mark payroll run — NO money on anything not yet
   approved); `isDirector` = FullAccess only (pay, costing, reports, pay rules,
@@ -2752,8 +2833,8 @@ a second DB standing in for SiteLog; made-up names only — the repo is public).
   timesheet "Fuel (mileage)" switch is on), fuel £/mile, `capMins`, `alerts`,
   `emailDow`/`emailTime`. POST /config is whitelisted + type-checked.
   - **Travel is DERIVED from the times** (home → first stop, gaps between stops,
-    last stop → home) — so `capped` pays real travel now. **Miles are still 0**
-    (van tracker / SiteLog miles not wired) so **fuel is £0** — still DEFERRED.
+    last stop → home) — so `capped` pays real travel now. Miles are typed per
+    journey (see the JOB-COSTS BUILD block above).
   - **NB "Capped 30m each way" as coded pays AT MOST 30 min of each end leg — the
     REVERSE of clause 5.4** (first 30 min unpaid). The contract rule is the door
     rule + the person's timesheet commute switch. Flagged to Jamie 27 Dec; left

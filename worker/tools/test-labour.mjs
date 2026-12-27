@@ -20,6 +20,7 @@ function d1(db) {
   return { prepare: wrap, async batch(s) { return Promise.all(s.map(x => x.run())); } };
 }
 const MON = "2026-11-02", TUE = "2026-11-03", WED = "2026-11-04", THU = "2026-11-05", FRI = "2026-11-06";   // GMT week
+const MON2 = "2026-11-09", TUE2 = "2026-11-10", SAT2 = "2026-11-14";                                          // the week after
 const mails = [], pushes = [];
 function makeEnv() {
   const db = new DatabaseSync(":memory:");
@@ -29,13 +30,13 @@ function makeEnv() {
     CREATE TABLE sla_jobs (id TEXT PRIMARY KEY, tenant_id INTEGER, helpdesk_ref TEXT, description TEXT, status TEXT, assigned_to TEXT, site_code TEXT, scheduled_at TEXT, created_at TEXT, data TEXT);
     CREATE TABLE job_time_segments (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, username TEXT, job_id TEXT, job_ref TEXT, site TEXT, postcode TEXT, started_at TEXT, ended_at TEXT, kind TEXT, auto_closed INTEGER, sitelog_visit_id TEXT, source TEXT);
     CREATE TABLE sites (tenant_id INTEGER, client TEXT, site_number TEXT, site_name TEXT, postcode TEXT, active INTEGER, archived INTEGER, job_number TEXT, data TEXT);
-    CREATE TABLE projects (id TEXT, tenant_id TEXT, number TEXT, name TEXT, status TEXT);
+    CREATE TABLE projects (id TEXT, tenant_id TEXT, number TEXT, name TEXT, status TEXT, site_number TEXT);
     CREATE TABLE holidays (id TEXT, tenant_id INTEGER, username TEXT, start_date TEXT, end_date TEXT, type TEXT, half TEXT, status TEXT);
     CREATE TABLE shifts (tenant_id INTEGER, username TEXT, date TEXT, clock_on_at TEXT, clock_off_at TEXT, data TEXT);
     CREATE TABLE eng_timesheets (tenant_id INTEGER, week TEXT, username TEXT, data TEXT);
     CREATE TABLE office_shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, username TEXT, date TEXT, clock_in TEXT, clock_out TEXT, edited_in TEXT, edited_out TEXT, voided INTEGER);`);
   const sl = new DatabaseSync(":memory:");
-  sl.exec(`CREATE TABLE people (id TEXT, portal_username TEXT);
+  sl.exec(`CREATE TABLE people (id TEXT, portal_username TEXT, first_name TEXT, last_name TEXT, company TEXT, is_transfer_pending INTEGER DEFAULT 0, hourly_rate REAL);
     CREATE TABLE visits (id TEXT, person_id TEXT, site_code TEXT, check_in_at TEXT, check_out_at TEXT, auto_checkout INTEGER, provided_site_name TEXT);`);
   const u = db.prepare("INSERT INTO users VALUES (1,?,?,?,?,'Active',?,?)");
   const add = (first, last, type, emp) => u.run(first + " " + last, first, last, first.toLowerCase() + "@x.test", emp || "Employed", JSON.stringify({ staffType: type }));
@@ -55,12 +56,17 @@ function makeEnv() {
   const site = db.prepare("INSERT INTO sites (tenant_id,client,site_number,site_name,postcode,active) VALUES (1,?,?,?,?,1)");
   site.run("retail", "0217", "Bearwood Store", "BH1 1AA"); site.run("els", "0674", "Liss Funeralcare", "GU1 1AA");
   site.run("projects", "P0922", "Advice Centre, 21 Long Road", "PO9 1AA"); site.run("projects", "P0926", "Depot Works", "PO1 1AA");
-  db.prepare("INSERT INTO projects VALUES ('PRJ-a','1.0','P0922','Advice Centre','live')").run();
-  db.prepare("INSERT INTO projects VALUES ('PRJ-b','1.0','P0926','Ram Raid Repair','live')").run();
-  db.prepare("INSERT INTO projects VALUES ('PRJ-c','1.0','P0926','Funeral Home Dilaps','live')").run();
+  db.prepare("INSERT INTO projects (id,tenant_id,number,name,status) VALUES ('PRJ-a','1.0','P0922','Advice Centre','live')").run();
+  db.prepare("INSERT INTO projects (id,tenant_id,number,name,status) VALUES ('PRJ-b','1.0','P0926','Ram Raid Repair','live')").run();
+  db.prepare("INSERT INTO projects (id,tenant_id,number,name,status) VALUES ('PRJ-c','1.0','P0926','Funeral Home Dilaps','live')").run();
+  // A project LINKED to an existing store (its own P-number, the store's site).
+  db.prepare("INSERT INTO projects (id,tenant_id,number,name,status,site_number) VALUES ('PRJ-z','1.0','P0930','Shop Refit','live','0217')").run();
   const job = db.prepare("INSERT INTO sla_jobs VALUES (?,1,?,?,?,?,?,?,?,?)");
   const J = (id, ref, status, who, code, when, data) => job.run(id, ref, "", status, who, code, when, "2026-10-30T09:00:00Z", JSON.stringify(data || {}));
-  J("J1", "00035202", "Complete", "Tom Taps", "0217", MON + "T08:00:00Z", { siteName: "Bearwood Store", assignedEngineers: ["Tom Taps"] });
+  J("J1", "00035202", "Complete", "Tom Taps", "0217", MON + "T08:00:00Z", { siteName: "Bearwood Store", assignedEngineers: ["Tom Taps"], orderValue: 950 });
+  J("J7", "00036777", "Pending", "", "0674", null, { siteName: "Liss Funeralcare" });
+  J("J9", "00037001", "Scheduled", "Sid Sitelog", "0217", MON2 + "T08:00:00Z", { siteName: "Bearwood Store", assignedEngineers: ["Sid Sitelog"] });
+  J("J10", "00037002", "Scheduled", "Sid Sitelog", "0674", MON2 + "T13:00:00Z", { siteName: "Liss Funeralcare", assignedEngineers: ["Sid Sitelog"] });
   J("J2", "Advice Centre", "Scheduled", "Sam Sheet", "P0922", MON + "T08:00:00Z", { siteName: "Advice Centre", projectId: "PRJ-a", assignedEngineers: ["Sam Sheet"] });
   J("J3", "Liss Funeralcare", "Scheduled", "Dana Dayrate", "0674", MON + "T08:00:00Z", { siteName: "Liss Funeralcare", elecTest: true, assignedEngineers: ["Dana Dayrate"] });
   J("J4", "Liss Funeralcare", "Scheduled", "Nia Norate", "0674", MON + "T09:00:00Z", { siteName: "Liss Funeralcare", assignedEngineers: ["Nia Norate"] });   // same ref as J3 → ambiguous
@@ -78,14 +84,37 @@ function makeEnv() {
   db.prepare("INSERT INTO shifts VALUES (1,'Tom Taps',?,?,?,NULL)").run(MON, MON + "T07:30:00Z", MON + "T16:45:00Z");
   db.prepare("INSERT INTO eng_timesheets VALUES (1,?,?,?)").run(MON, "Sam Sheet", JSON.stringify({ days: { [MON]: { start: "07:45", finish: "17:00", jobHours: { J2: 7.5 } } } }));
   // SiteLog: Sid scanned in Monday and was auto-signed-out (no real sign-out); Tuesday he signed out properly.
-  sl.prepare("INSERT INTO people VALUES ('p1','Sid Sitelog')").run();
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p1','Sid Sitelog','Sid','Sitelog','Mostlane')").run();
   sl.prepare("INSERT INTO visits VALUES ('v1','p1','P0922',?,?,1,NULL)").run(MON + " 07:10:00", MON + " 16:00:00");
   sl.prepare("INSERT INTO visits VALUES ('v2','p1','Advice Centre, 21 Long Road',?,?,0,NULL)").run(TUE + " 07:15:00", TUE + " 15:50:00");   // SiteLog often keys a scan by site NAME
+  // The week after: Sid scans in and out at the store he is booked at; and "Zed
+  // Scanner" — a labourer SiteLog knows but the portal doesn't — scans at the project.
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company,hourly_rate) VALUES ('p2',NULL,'Zed','Scanner','Zed Labour Ltd',14)").run();
+  sl.prepare("INSERT INTO visits VALUES ('v3','p1','0217',?,?,0,NULL)").run(MON2 + " 08:02:00", MON2 + " 12:00:00");
+  sl.prepare("INSERT INTO visits VALUES ('v4','p2','P0922',?,?,0,NULL)").run(TUE2 + " 08:00:00", TUE2 + " 16:00:00");
+  // SiteLog has him as "Samuel", the portal as "Sam" — never linked.
+  sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p3',NULL,'Samuel','Sheet','Mostlane')").run();
+  sl.prepare("INSERT INTO visits VALUES ('v5','p3','0217',?,?,0,NULL)").run("2026-11-11 08:00:00", "2026-11-11 15:00:00");
+  // …and he ALSO put 6 hours on his own timesheet for a job at that store that day.
+  J("J11", "00035300", "Scheduled", "Sam Sheet", "0217", "2026-11-11T08:00:00Z", { siteName: "Bearwood Store", assignedEngineers: ["Sam Sheet"] });
+  seg.run("Sam Sheet", "J11", "00035300", "Bearwood Store", "2026-11-11T09:00:00Z", "2026-11-11T15:00:00Z", "onsite", null, null, "timesheet");
   // Hal is on approved leave Tue–Wed.
   db.prepare("INSERT INTO holidays VALUES ('h1',1,'Hal Holiday',?,?,'Holiday','','Approved')").run(TUE, WED);
   // Olly's office clock, Monday.
   db.prepare("INSERT INTO office_shifts (tenant_id,username,date,clock_in,clock_out,voided) VALUES (1,'Olly Office',?,?,?,0)").run(MON, MON + "T09:00:00Z", MON + "T17:00:00Z");
-  const env = { DB: d1(db), SITELOG_DB: d1(sl), __labourMail: async m => { mails.push(m); return { ok: true }; }, __labourPush: async (u, p) => { pushes.push({ u, ...p }); } };
+  // The PO system's own database: two POs raised from job J1 (one not priced yet),
+  // materials + a subcontractor against the project's site, and a van's own PO.
+  const po = new DatabaseSync(":memory:");
+  po.exec("CREATE TABLE po_log (po_number INTEGER, supplier TEXT, site TEXT, description TEXT, cost_ex_vat REAL, cost_category TEXT, job_id TEXT, job_ref TEXT, vehicle_reg TEXT, issued_at TEXT, deleted INTEGER)");
+  const P = po.prepare("INSERT INTO po_log VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+  P.run(10100, "Trade Counter", "Bearwood Store", "Cable and clips", 120, "materials", "J1", "00035202", null, MON + "T10:00:00Z", 0);
+  P.run(10101, "Trade Counter", "Bearwood Store", "Light fitting", null, "materials", "J1", "00035202", null, TUE + "T10:00:00Z", 0);
+  P.run(10102, "Timber Yard", "Advice Centre, 21 Long Road", "Studwork timber", 300, null, null, null, null, WED + "T10:00:00Z", 0);
+  P.run(10103, "Ceiling Co", "Advice Centre, 21 Long Road", "Suspended ceiling", 900, "subcontractor", null, null, null, WED + "T11:00:00Z", 0);
+  P.run(10104, "Fuel Stop", "AB12 CDE van", "AdBlue", 60, "materials", null, null, "AB12 CDE", THU + "T10:00:00Z", 0);
+  P.run(10105, "Trade Counter", "Bearwood Store", "Raised in error", 999, "materials", "J1", "00035202", null, THU + "T10:00:00Z", 1);
+  P.run(10106, "Shopfitters Supply", "Shop Refit", "Counter units", 50, "materials", null, null, null, MON2 + "T10:00:00Z", 0);   // raised against the linked project by NAME
+  const env = { DB: d1(db), SITELOG_DB: d1(sl), PO_DB: d1(po), __labourMail: async m => { mails.push(m); return { ok: true }; }, __labourPush: async (u, p) => { pushes.push({ u, ...p }); } };
   return { env, db };
 }
 const ctx = { waitUntil(p) { ctx.last = p; } };
@@ -103,7 +132,7 @@ const who = (r, name) => (r.j.days || []).find(d => d.username === name);
 const stop = (a, l, x = {}) => ({ kind: "site", name: "Bearwood Store", code: "0217", arrive: a, leave: l, ...x });
 
 const { env, db } = makeEnv();
-const { computeDay, missingFor, buildCosting, prevWorkingDay, NO_EFF } = labour.__test;
+const { computeDay, missingFor, allocateDay, buildJobCosts, everydaySet, prevWorkingDay, NO_EFF } = labour.__test;
 const cfg0 = { capMins: 30, fuelCompanyPerMile: 0.5, fuelAllowancePerMile: 0.45, payRules: {} };
 
 // ── pay maths ───────────────────────────────────────────────────────────────
@@ -138,7 +167,7 @@ ok("timesheet hours arrive as a duration, labelled self-reported, never as clock
 ok("the timesheet stop still costs to the project (code + project id)", samMon.stops[0].code === "P0922" && samMon.stops[0].projectId === "PRJ-a" && samMon.stops[0].cat === "project", samMon.stops[0]);
 ok("a SiteLog auto sign-out is NOT a finish — the day is held", sidMon && sidMon.status === "held" && sidMon.stops[0].noSignOut === true && sidMon.stops[0].leave === "" && sidMon.stops[0].autoOut === "16:00" && sidMon.ev.in === "07:10", sidMon && sidMon.stops[0]);
 ok("the SiteLog stop is linked to its site code", sidMon.stops[0].code === "P0922" && sidMon.stops[0].siteLog === true);
-ok("a cancelled booking doesn't put someone on the list", !who(r, "Mo Mate"));
+ok("a cancelled booking gives no stop — Mo is only there as an everyday engineer with a blank day", who(r, "Mo Mate") && who(r, "Mo Mate").stops.length === 0 && who(r, "Mo Mate").signal.kind === "pinned", who(r, "Mo Mate"));
 const danaMon = who(r, "Dana Dayrate"), niaMon = who(r, "Nia Norate");
 ok("booked people are listed to confirm, with the job linked", danaMon && danaMon.stops[0].jobId === "J3" && danaMon.stops[0].cat === "compliance" && danaMon.ready === false, danaMon && danaMon.stops[0]);
 ok("someone with no pay rate is flagged", niaMon && niaMon.warn.some(w => w.k === "norate") && niaMon.computed.noRate === true, niaMon && niaMon.warn);
@@ -203,7 +232,7 @@ const liveTom = r.j.live.sheet.find(p => p.username === "Tom Taps");
 ok("the office gets the live sheet without pay", r.status === 200 && liveTom && liveTom.pay === undefined && liveTom.paidMins > 0 && r.j.frozen === null, liveTom);
 ok("office-clock hours are on the weekly sheet", r.j.office.some(o => o.username === "Olly Office" && o.clocked === 8 * 3600), r.j.office);
 ok("reports are directors-only", (await call(env, OFF, "GET", "/labour/report")).status === 403);
-ok("costing is directors-only", (await call(env, OFF, "GET", "/labour/costing")).status === 403);
+ok("job costs are directors-only", (await call(env, OFF, "GET", "/labour/jobcosts")).status === 403);
 ok("settings are directors-only", (await call(env, OFF, "POST", "/labour/config", { capMins: 10 })).status === 403);
 ok("pinning is open to the office", (await call(env, OFF, "POST", "/labour/pins", { username: "Hal Holiday", on: true })).status === 200);
 ok("no access at all without LabourLog", (await call(env, "Tom Taps", "GET", "/labour/day?date=" + MON)).status === 403);
@@ -251,21 +280,136 @@ r = await call(env, OFF, "POST", "/labour/payroll/run", { week: MON });
 ok("the office marks the approved week as run", r.status === 200 && r.j.status === "run");
 ok("…once only", (await call(env, OFF, "POST", "/labour/payroll/run", { week: MON })).status === 409);
 
-// ── job costing: one site = one row, however the stop arrived ───────────────
-const row = (day, username, data) => ({ id: day + ":" + username, day, username, status: "ok", pay_rule: "onsite", data: JSON.stringify(data) });
+// ── charging a day to its jobs ───────────────────────────────────────────────
+const row = (day, username, data, status = "ok") => ({ id: day + ":" + username, day, username, status, pay_rule: "door", data: JSON.stringify(data) });
+const fakeP = { effOf: () => tom, person: u => ({ username: u, name: u }), all: [] };
+const cfgOn = { ...cfg0, payRules: { "Tom Taps": "onsite" } };
+const near = (a, b) => Math.abs(a - b) < 0.011;
+// Tom (£20/h, door-to-door, no deductions): home 07:00 → A 07:30–11:30 (12 mi) → B 12:30–16:30 (40 mi) → home 17:30 (50 mi).
+const twoJobs = { leftHome: "07:00", gotHome: "17:30", fuel: "company", homeLeg: { legMi: 50 }, stops: [
+  { kind: "site", name: "Bearwood Store", code: "0217", jobId: "J1", ref: "00035202", arrive: "07:30", leave: "11:30", legMi: 12 },
+  { kind: "site", name: "Liss Funeralcare", code: "0674", jobId: "J3", ref: "Liss", arrive: "12:30", leave: "16:30", legMi: 40 }] };
+let cd = computeDay(twoJobs, "door", tom, cfg0);
+let al = allocateDay(twoJobs, cd, tom, cfg0);
+ok("the day is 10h30 paid, £215 with overtime, 102 miles = £51 fuel", cd.paid === 630 && cd.pay === 215 && cd.miles === 102 && cd.fuel === 51, cd);
+ok("each journey is charged to the job it was driven TO; the drive home to the LAST job", al.length === 2 && al[0].driveMins === 30 && al[1].driveMins === 120 && al[0].miles === 12 && al[1].miles === 90, al.map(a => [a.driveMins, a.miles]));
+ok("time on site stays with its own job", al[0].siteMins === 240 && al[1].siteMins === 240);
+ok("the jobs add back up to the day's pay and fuel exactly", near(al.reduce((t, a) => t + a.wagesSite + a.wagesDrive, 0), 215) && near(al.reduce((t, a) => t + a.fuel, 0), 51), al);
+ok("fuel follows the miles (12 mi → £6, 90 mi → £45)", near(al[0].fuel, 6) && near(al[1].fuel, 45));
+ok("driving wages are split out from on-site wages", near(al[0].wagesDrive, 215 * 30 / 630) && near(al[1].wagesSite, 215 * 240 / 630), al.map(a => [a.wagesSite, a.wagesDrive]));
+// The 30-minute rule: Cara's first 30 min each way is unpaid, so it costs the job nothing.
+const caraDay = { leftHome: "07:00", gotHome: "16:30", stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J6", arrive: "07:40", leave: "16:00", legMi: 20 }], homeLeg: { legMi: 20 } };
+cd = computeDay(caraDay, "door", cara, cfg0); al = allocateDay(caraDay, cd, cara, cfg0);
+ok("the unpaid first 30 minutes each way is not charged to the job", cd.commute === 60 && near(al[0].wagesDrive, cd.pay * 10 / (10 + 470)) && al[0].driveMins === 70, [cd.commute, cd.paid, al[0]]);
+// On-site-only (no vehicle): no driving wages at all.
+const osDay = { stops: [{ kind: "site", name: "Advice Centre", code: "P0922", arrive: "08:00", leave: "16:00" }], fuel: "none" };
+cd = computeDay(osDay, "onsite", tom, cfg0); al = allocateDay(osDay, cd, tom, cfg0);
+ok("an on-site-only person costs the job their time on site and nothing for travel or fuel", al[0].wagesDrive === 0 && al[0].fuel === 0 && near(al[0].wagesSite, cd.pay), al[0]);
+// A supplier stop belongs to the next job.
+const supDay = { leftHome: "07:00", gotHome: "16:00", stops: [
+  { kind: "supplier", name: "The Merchant", arrive: "07:20", leave: "07:40", legMi: 8 },
+  { kind: "site", name: "Bearwood Store", code: "0217", jobId: "J1", arrive: "08:00", leave: "15:30", legMi: 6 }], homeLeg: { legMi: 14 } };
+cd = computeDay(supDay, "door", tom, cfg0); al = allocateDay(supDay, cd, tom, cfg0);
+ok("a supplier stop, and the drive to it, is charged to the next job", al.length === 1 && al[0].miles === 28 && al[0].driveMins === 20 + 20 + 20 + 30 && near(al[0].wagesSite + al[0].wagesDrive, cd.pay), al);
+// A person's own fuel rate beats the standard one; an own-vehicle allowance is paid to them, a van's fuel is not.
+cd = computeDay({ ...twoJobs, username: "Tom Taps" }, "door", tom, { ...cfg0, fuelRate: { "Tom Taps": 0.3 } });
+ok("a person's own £/mile is used when set", near(cd.fuel, 30.6) && cd.fuelPaid === 0, [cd.fuel, cd.fuelPaid]);
+cd = computeDay({ ...twoJobs, fuel: "allowance" }, "door", tom, cfg0);
+ok("an own-vehicle allowance is PAID to the person; a company van's fuel is only a job cost", near(cd.fuel, 45.9) && near(cd.fuelPaid, 45.9));
+// Grouping: project by number, reactive by job, otherwise by site.
 const pick = { stops: [{ kind: "site", name: "Advice Centre", code: "P0922", projectId: "PRJ-a", arrive: "08:00", leave: "12:00", cat: "project" }] };
 const viaSl = { stops: [{ kind: "site", name: "Advice Centre, 21 Long Road", code: "P0922", arrive: "08:00", leave: "12:00", cat: "project" }] };
-const fakeP = { effOf: () => tom, person: u => ({ username: u, name: u }) };
-let cost = buildCosting([row(MON, "Tom Taps", pick), row(TUE, "Tom Taps", viaSl), row(WED, "Tom Taps", samMon)], cfg0, fakeP);
-ok("a project reached three ways (picked, SiteLog name, timesheet) is ONE costing row", cost.sites.length === 1 && cost.sites[0].code === "P0922" && Math.round(cost.sites[0].mins) === 240 + 240 + 450, cost.sites.map(s => [s.site, s.code, s.mins]));
+let jc = buildJobCosts([row(MON, "Tom Taps", pick), row(TUE, "Tom Taps", viaSl), row(WED, "Tom Taps", samMon), row(THU, "Tom Taps", twoJobs), row(FRI, "Tom Taps", twoJobs, "open")], cfgOn, fakeP);
+let keys = [...jc.map.keys()].sort();
+ok("a project reached three ways (picked, SiteLog name, timesheet) is ONE row; each reactive job is its own row", keys.join() === "c:p0922,j:J1,j:J3" && Math.round(jc.map.get("c:p0922").siteMins) === 240 + 240 + 450, keys);
+ok("an unconfirmed day costs nothing and is counted as pending", jc.pending === 1 && jc.map.get("j:J1").visits === 1);
 const dupA = { stops: [{ kind: "site", name: "Ram Raid Repair", code: "P0926", projectId: "PRJ-b", arrive: "08:00", leave: "10:00" }] };
 const dupB = { stops: [{ kind: "site", name: "Funeral Home Dilaps", code: "P0926", projectId: "PRJ-c", arrive: "08:00", leave: "11:00" }] };
-cost = buildCosting([row(MON, "Tom Taps", dupA), row(TUE, "Tom Taps", dupB)], cfg0, fakeP);
-ok("two projects sharing one number are kept apart", cost.sites.length === 2, cost.sites.map(s => s.site));
-r = await call(env, DIR, "GET", "/labour/costing?from=" + MON + "&to=" + FRI);
-ok("live costing keys the tapped store by its code", r.j.sites.some(s => s.code === "0217") && r.j.sites.some(s => s.code === "P0922"), r.j.sites.map(s => [s.site, s.code]));
+jc = buildJobCosts([row(MON, "Tom Taps", dupA), row(TUE, "Tom Taps", dupB)], cfgOn, fakeP);
+ok("two projects sharing one number are kept apart", jc.map.size === 2, [...jc.map.keys()]);
+const refit = { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", projectId: "PRJ-z", arrive: "08:00", leave: "12:00" }] };
+const plain = { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", arrive: "13:00", leave: "15:00" }] };
+jc = buildJobCosts([row(MON, "Tom Taps", refit), row(TUE, "Tom Taps", plain)], cfgOn, fakeP);
+ok("a project linked to an existing store is costed on its own — not merged with other work at that store", [...jc.map.keys()].sort().join() === "c:0217,p:PRJ-z" && jc.map.get("p:PRJ-z").type === "project", [...jc.map.keys()]);
+
+// ── the job costs report: labour + purchase orders, by project / job ────────
+r = await call(env, DIR, "GET", "/labour/jobcosts?from=" + MON + "&to=" + FRI);
+const jrow = k => r.j.rows.find(x => x.key === k);
+ok("the report lists the tapped job and the project", !!jrow("j:J1") && !!jrow("c:p0922"), r.j.rows.map(x => x.key));
+ok("a PO raised from the job lands on that job as materials", jrow("j:J1").materials === 120 && jrow("j:J1").poCount === 2 && jrow("j:J1").unpriced === 1, jrow("j:J1"));
+ok("a PO against a project's site name lands on the project; a subcontractor PO is kept apart from materials", jrow("c:p0922").materials === 300 && jrow("c:p0922").subcon === 900, jrow("c:p0922"));
+ok("a van's own PO is not a job cost", !r.j.rows.some(x => /van/i.test(x.name)) && r.j.totals.materials === 420, r.j.totals);
+ok("each row totals wages + fuel + POs", near(jrow("j:J1").total, jrow("j:J1").wagesSite + jrow("j:J1").wagesDrive + jrow("j:J1").fuel + 120), jrow("j:J1"));
+ok("the job row carries its reference, site and order value", jrow("j:J1").ref === "00035202" && jrow("j:J1").code === "0217" && jrow("j:J1").value === 950, jrow("j:J1"));
+r = await call(env, DIR, "GET", "/labour/jobcosts?job=J1");
+ok("one job's breakdown: who, which days, which POs", r.j.row && r.j.row.people.length >= 1 && r.j.row.byDay.length >= 1 && r.j.row.pos.length === 2 && r.j.row.pos.some(p => p.cost == null), r.j.row && [r.j.row.people.length, r.j.row.byDay.length, r.j.row.pos]);
+r = await call(env, DIR, "GET", "/labour/jobcosts?job=J2");
+ok("a project's job opens the PROJECT's costs", r.j.row && r.j.row.key === "c:p0922" && r.j.row.type === "project", r.j.row && r.j.row.key);
+r = await call(env, DIR, "GET", "/labour/jobcosts?job=J7");
+ok("a job with nothing against it yet still opens, at £0", r.j.row && r.j.row.total === 0 && r.j.row.ref === "00036777", r.j.row);
+r = await call(env, DIR, "GET", "/labour/jobcosts?code=P0922");
+ok("a project opens by its number", r.j.row && r.j.row.key === "c:p0922");
 r = await call(env, DIR, "GET", "/labour/sites?q=liss");
 ok("the picker finds an incident by its SITE NAME", r.j.results.some(x => x.type === "incident" && x.code === "0674"), r.j.results.map(x => x.type));
+
+// ── everyday engineers, additional people, per-person rules ─────────────────
+const cfgNow = () => JSON.parse(db.prepare("SELECT value FROM app_config WHERE key='labour:cfg:1'").get().value);
+const engNow = () => JSON.parse(db.prepare("SELECT value FROM app_config WHERE key='engts:cfg:1'").get().value);
+r = await call(env, OFF, "GET", "/labour/day?date=" + MON2);
+ok("every field engineer is on the list by default — the office isn't", ["Tom Taps", "Sam Sheet", "Dana Dayrate", "Nia Norate", "Sid Sitelog", "Mo Mate", "Cara Commute", "Hal Holiday"].every(nm => who(r, nm)) && !who(r, "Olly Office"), r.j.days.map(d => d.username));
+const sid2 = who(r, "Sid Sitelog");
+ok("a job the person is booked on is tied to the SiteLog stop at that site, so the time costs to the JOB", sid2.stops[0].src === "sitelog" && sid2.stops[0].jobId === "J9" && sid2.stops[0].leave === "12:00", sid2.stops);
+ok("…and a booked job with no time recorded is added to the card to be timed or removed", sid2.stops.length === 2 && sid2.stops[1].src === "booked" && sid2.stops[1].jobId === "J10" && sid2.ready === false, sid2.stops.map(s => [s.src, s.jobId]));
+r = await call(env, OFF, "GET", "/labour/day?date=" + SAT2);
+ok("on a weekend nobody is listed unless something was recorded", r.j.days.length === 0, r.j.days.map(d => d.username));
+r = await call(env, OFF, "GET", "/labour/day?date=" + TUE2);
+ok("someone SiteLog knows and Daily Labour doesn't is offered as a one-tap add", r.j.suggestions.some(x => x.sitelogId === "p2" && x.name === "Zed Scanner" && /08:00–16:00/.test(x.reason)) && !r.j.days.some(d => /Zed/.test(d.name)), r.j.suggestions);
+r = await call(env, OFF, "GET", "/labour/day?date=2026-11-11");
+const samD = r.j.days.find(d => d.username === "Sam Sheet");
+ok("a SiteLog name that is the long form of a portal user's (Samuel / Sam, same surname) fills THAT person's day — no duplicate offered",
+  samD && samD.stops.length === 1 && samD.stops[0].src === "sitelog" && samD.stops[0].leave === "15:00" && !r.j.suggestions.some(x => x.sitelogId === "p3"), [samD && samD.stops, r.j.suggestions]);
+ok("his SiteLog scan and his own timesheet hours for the same store are ONE stop: the scan's times, the job's link, the claim kept only as a note",
+  samD && samD.stops[0].jobId === "J11" && samD.stops[0].arrive === "08:00" && samD.stops[0].mins === undefined && samD.stops[0].claimMins === 360, samD && samD.stops);
+r = await call(env, OFF, "POST", "/labour/person", { name: "Zed Scanner", company: "Zed Labour Ltd", sitelogId: "p2" });
+const zed = r.j.person && r.j.person.username;
+ok("the office can add them — no pay shown to the office", r.status === 200 && /^x:/.test(zed) && r.j.person.extra === true && r.j.person.rate === undefined && /Added Zed Scanner/.test(r.note), r.j);
+ok("adding the same person twice gives the same record", (await call(env, OFF, "POST", "/labour/person", { name: "Zed Scanner", company: "Zed Labour Ltd", sitelogId: "p2" })).j.person.username === zed);
+r = await call(env, OFF, "GET", "/labour/day?date=" + TUE2);
+const zd = r.j.days.find(d => d.username === zed);
+ok("their day fills from their SiteLog scans: on site only, no vehicle, ready to confirm", zd && zd.stops.length === 1 && zd.stops[0].src === "sitelog" && zd.stops[0].code === "P0922" && zd.payRule === "onsite" && zd.fuel === "none" && zd.ready === true && zd.missing.length === 0, zd);
+r = await call(env, OFF, "POST", "/labour/day", { date: TUE2, username: zed, mode: "confirm", day: zd });
+ok("…and confirms without any travel times", r.status === 200 && r.j.status === "ok", r.j);
+ok("the office cannot set anyone's rate", (await call(env, OFF, "POST", "/labour/person", { username: zed, rate: 30 })).status === 403);
+r = await call(env, DIR, "GET", "/labour/people");
+const zp = r.j.people.find(x => x.username === zed);
+ok("a director sees them with the rate SiteLog held, under Additional", zp && zp.extra && zp.rate === 14 && zp.employment === "Additional" && zp.everyday === false, zp);
+r = await call(env, DIR, "POST", "/labour/person", { username: zed, rate: 16, lunch: true, otMult: 1.5, otAfterH: 9 });
+const zrow = db.prepare("SELECT rate, rules FROM labour_people WHERE id=?").get(zed);
+ok("an additional person's rate and rules are their own", r.j.person.rate === 16 && zrow.rate === 16 && JSON.parse(zrow.rules).lunch === true && JSON.parse(zrow.rules).overtimeMult === 1.5 && r.j.person.set.otAfterH === 9, [r.j.person, zrow]);
+r = await call(env, DIR, "POST", "/labour/person", { username: "Tom Taps", rate: 22, travel: true, travelMins: 30, otMult: 2, otAfterH: 9, lunch: true, vehicle: "allowance", fuelRate: 0.4, payRule: "door" });
+const tomEng = engNow().byUser["Tom Taps"];
+ok("a portal engineer's rate, overtime, travel rule and lunch are written to the Engineer Timesheets record — one rule set", tomEng.rate === 22 && tomEng.commute === true && tomEng.overtimeMult === 2 && tomEng.overtimeThresholdH === 9 && tomEng.lunch === true, tomEng);
+ok("…their vehicle and own fuel rate are kept with Daily Labour", cfgNow().fuelDefault["Tom Taps"] === "allowance" && cfgNow().fuelRate["Tom Taps"] === 0.4 && r.j.person.set.travel === true && r.j.person.fuel === "allowance" && /pay rules/.test(r.note), [cfgNow().fuelDefault, r.note]);
+// Tom, the week after: home 07:00 → store 07:40–16:00 (10 mi) → home 16:40 (10 mi). First 30 min each way unpaid, lunch off.
+const tom2 = { leftHome: "07:00", gotHome: "16:40", fuel: "allowance", homeLeg: { legMi: 10 }, stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J1", arrive: "07:40", leave: "16:00", legMi: 10 }] };
+r = await call(env, DIR, "POST", "/labour/day", { date: MON2, username: "Tom Taps", mode: "confirm", day: tom2 });
+ok("the new rules price the day: 9h40 door-to-door − 1h unpaid travel − 30m lunch = 8h10 at £22", r.j.day.computed.paid === 490 && r.j.day.computed.commute === 60 && r.j.day.computed.lunch === 30 && Math.abs(r.j.day.computed.pay - 179.67) < 0.01 && r.j.day.computed.fuel === 8, r.j.day.computed);
+r = await call(env, DIR, "POST", "/labour/person", { username: "Mo Mate", everyday: false });
+ok("taking someone off the everyday list keeps everyone else on it", r.j.person.everyday === false && cfgNow().pinsSet === true && cfgNow().pins.includes("Tom Taps") && !cfgNow().pins.includes("Mo Mate"), cfgNow().pins);
+r = await call(env, OFF, "GET", "/labour/day?date=" + MON2);
+ok("…and they drop off the daily list", !who(r, "Mo Mate") && !!who(r, "Cara Commute"));
+r = await call(env, DIR, "GET", "/labour/week?week=" + MON2);
+const sh2 = r.j.live.sheet;
+ok("the weekly sheet lists additional labour last, as its own group", sh2[sh2.length - 1].username === zed && sh2[sh2.length - 1].employment === "Additional" && sh2[sh2.length - 1].pay === 16 * 7.5, sh2.map(p => [p.name, p.employment, p.pay]));
+ok("the sheet's fuel is the allowance PAID to the person (20 mi at their own 40p)", sh2.find(p => p.username === "Tom Taps").fuel === 8, sh2.find(p => p.username === "Tom Taps"));
+r = await call(env, DIR, "GET", "/labour/jobcosts?code=P0922&from=" + MON2 + "&to=" + SAT2);
+ok("the additional person's time is charged to the project they scanned at", r.j.row && r.j.row.people.some(p => p.name === "Zed Scanner" && p.wages === 120 && p.siteMins === 480), r.j.row && r.j.row.people);
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-z&code=P0930&from=" + MON2 + "&to=" + SAT2);
+ok("a PO raised against a linked project's NAME lands on that project, shown by its own name and number", r.j.row && r.j.row.key === "p:PRJ-z" && r.j.row.materials === 50 && r.j.row.name === "Shop Refit" && r.j.row.code === "P0930", r.j.row);
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&code=P0922");
+ok("a project on its own site opens from the project hub, named as the project", r.j.row && r.j.row.key === "c:p0922" && r.j.row.name === "Advice Centre" && r.j.row.projectId === "PRJ-a", r.j.row && [r.j.row.key, r.j.row.name]);
+r = await call(env, DIR, "GET", "/labour/jobcosts?job=J1&from=" + MON2 + "&to=" + SAT2);
+ok("Tom's job gets his on-site wages, his paid driving and his fuel", r.j.row && r.j.row.fuel === 8 && r.j.row.miles === 20 && r.j.row.driveMins === 80 && Math.abs(r.j.row.wagesSite + r.j.row.wagesDrive - 179.67) < 0.011 && r.j.row.wagesDrive > 0, r.j.row && [r.j.row.fuel, r.j.row.miles, r.j.row.driveMins, r.j.row.wagesSite, r.j.row.wagesDrive]);
 
 // ── alerts: nothing sends until switched on, then once a day ────────────────
 mails.length = 0;

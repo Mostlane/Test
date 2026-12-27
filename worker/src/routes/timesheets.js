@@ -627,6 +627,20 @@ async function saveCfg(env, tid, cfg) {
   await env.DB.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
     .bind(tid, CFG_KEY(tid), JSON.stringify(cfg)).run();
 }
+// One person's pay settings changed from ANOTHER screen (Daily Labour → People).
+// It writes the SAME record the Engineer Timesheets settings edit, so there is
+// only ever one rate / overtime / travel / lunch rule per person.
+export async function patchUserCfg(env, tid, username, v) {
+  const cfg = await getCfg(env, tid);
+  const mine = cfg.byUser[username] || (cfg.byUser[username] = {});
+  for (const k of ["commute", "lunch"]) if (k in v) mine[k] = v[k] === true;
+  for (const k of ["commuteMins", "lunchMins", "lunchThresholdH", "rate", "overtimeMult", "overtimeThresholdH"]) {
+    if (k in v) { const n = parseFloat(v[k]); if (isFinite(n) && n >= 0) mine[k] = n; else delete mine[k]; }
+  }
+  if ("rateType" in v && (v.rateType === "hour" || v.rateType === "day")) mine.rateType = v.rateType;
+  await saveCfg(env, tid, cfg);
+  return mine;
+}
 async function userRow(env, tid, username) {
   return env.DB.prepare("SELECT username, first_name, last_name, employment_type, status, profile FROM users WHERE tenant_id=? AND username=?")
     .bind(tid, username).first();
