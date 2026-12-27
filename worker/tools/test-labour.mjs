@@ -198,7 +198,7 @@ ok("the SiteLog stop is linked to its site code", sidMon.stops[0].code === "P092
 ok("a cancelled booking gives no stop — Mo is only there as an everyday engineer with a blank day", who(r, "Mo Mate") && who(r, "Mo Mate").stops.length === 0 && who(r, "Mo Mate").signal.kind === "pinned", who(r, "Mo Mate"));
 const danaMon = who(r, "Dana Dayrate"), niaMon = who(r, "Nia Norate");
 ok("booked people are listed to confirm, with the job linked", danaMon && danaMon.stops[0].jobId === "J3" && danaMon.stops[0].cat === "compliance" && danaMon.ready === false, danaMon && danaMon.stops[0]);
-ok("someone with no pay rate is flagged", niaMon && niaMon.warn.some(w => w.k === "norate") && niaMon.computed.noRate === true, niaMon && niaMon.warn);
+ok("someone with no pay rate is flagged — the day needs one before it can be signed off", niaMon && niaMon.needRate === true && niaMon.missing.some(m => /pay rate/.test(m)) && niaMon.computed.noRate === true && niaMon.ready === false, niaMon && niaMon.missing);
 r = await call(env, DIR, "GET", "/labour/day?date=" + TUE);
 ok("one-minute taps are flagged and never ready", who(r, "Tom Taps").warn.some(w => w.k === "short") && who(r, "Tom Taps").ready === false, who(r, "Tom Taps").warn);
 ok("a real SiteLog sign-out gives verified times", who(r, "Sid Sitelog").status === "est" && who(r, "Sid Sitelog").stops[0].leave === "15:50" && who(r, "Sid Sitelog").ev.out === "15:50");
@@ -553,11 +553,88 @@ r = await call(env, OFF, "POST", "/labour/day", { date: T4, username: "Mo Mate",
 ok("typing the finish in lets the office confirm it", r.j.ok && r.j.status === "ok" && r.j.day.noSign === false, [r.status, r.j]);
 r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
 ok("…and it drops off the list", !r.j.days.some(x => x.day === T4 && x.username === "Mo Mate"), r.j.days);
-// someone with no rate
-r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Nia Norate", mode: "confirm", day: { stops: [stop("08:00", "12:00", { name: "Advice Centre", code: "P0922" })], fuel: "none", basis: "site" } });
+
+// ── no pay rate: asked for at sign-off — or "not paid by us, on a subcontractor's PO" ──
+const niaDay = { stops: [stop("08:00", "12:00", { name: "Advice Centre", code: "P0922" })], fuel: "none", basis: "site" };
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Nia Norate", mode: "confirm", day: niaDay });
+ok("a day can't be signed off for someone with no pay rate — the reply asks for it", r.status === 400 && r.j.needRate === true && r.j.missing.some(m => /pay rate/.test(m)), [r.status, r.j]);
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Nia Norate", mode: "save", day: niaDay });
+ok("…the draft says so on its card and is never 'ready'", r.j.ok && r.j.status === "open" && r.j.day.needRate === true && r.j.day.ready === false && r.j.day.missing.join() === "a pay rate for this person (or mark them as not paid by us)", r.j.day && r.j.day.missing);
+r = await call(env, OFF, "POST", "/labour/person", { username: "Nia Norate", rate: 18, rateType: "hour" });
+ok("the office can't set a pay rate", r.status === 403, r.status);
+r = await call(env, OFF, "POST", "/labour/person", { username: "Nia Norate", noCost: true });
+ok("…nor mark someone on the portal as not paid by us", r.status === 403, r.status);
+r = await call(env, DIR, "POST", "/labour/day/match", { date: T4, lead: "Mo Mate", mate: "Nia Norate" });
+ok("someone with no rate can't be matched onto a confirmed day either", r.status === 400 && r.j.needRate === true, [r.status, r.j]);
+r = await call(env, DIR, "POST", "/labour/person", { username: "Nia Norate", rate: 18, rateType: "hour", noCost: false });
+ok("a director sets the rate from the prompt", r.j.ok && r.j.person.rate === 18 && r.j.person.noRate === false, r.j);
+r = await call(env, DIR, "POST", "/labour/day", { date: T4, username: "Nia Norate", mode: "confirm", day: niaDay });
+ok("…and the day then confirms at that rate (4h × £18)", r.j.ok && r.j.status === "ok" && r.j.day.computed.pay === 72 && r.j.day.needRate === false, r.j.day && r.j.day.computed);
+// a labourer added by the office who is on a subcontractor's PO
+r = await call(env, OFF, "POST", "/labour/person", { name: "Pia Subbie", company: "Ceiling Co" });
+const pia = r.j.person.username;
+const piaDay = { stops: [stop("08:00", "16:00", { name: "Advice Centre", code: "P0922" })], fuel: "company" };
+r = await call(env, OFF, "POST", "/labour/day", { date: T4, username: pia, mode: "confirm", day: piaDay });
+ok("an added labourer with no rate can't be signed off either", r.status === 400 && r.j.needRate === true, [r.status, r.j]);
+r = await call(env, OFF, "POST", "/labour/person", { username: pia, noCost: true });
+ok("the office can mark an additional person as not paid by us — on a subcontractor's PO", r.j.ok && r.j.person.noCost === true && r.j.person.noRate === false && /not paid by us/.test(r.note), [r.j, r.note]);
+r = await call(env, OFF, "POST", "/labour/day", { date: T4, username: pia, mode: "confirm", day: piaDay });
+ok("…and their day then confirms, hours counted", r.j.ok && r.j.status === "ok" && r.j.day.noCost === true && r.j.day.needRate === false && r.j.day.computed.paid === 480, r.j.day && [r.j.day.missing, r.j.day.computed]);
+r = await call(env, DIR, "GET", "/labour/day?date=" + T4);
+ok("…at no labour or fuel cost", who(r, pia).computed.pay === 0 && who(r, pia).computed.fuel === 0 && who(r, pia).computed.noCost === true && who(r, pia).computed.noRate === false, who(r, pia).computed);
 r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&from=" + T4 + "&to=" + T4);
-ok("job costs say when someone's hours are at £0 because they have no rate", r.j.row && r.j.row.noRate === 1 && r.j.row.people.some(p => p.name === "Nia Norate" && p.noRate === true && p.wages === 0 && p.siteMins === 240), r.j.row && r.j.row.people);
-for (const [d, u] of [[M4, "Mo Mate"], [T4, "Mo Mate"], [M4, "Lee Leaver"], [T4, "Nia Norate"]]) await call(env, DIR, "POST", "/labour/day/remove", { date: d, username: u });
+ok("job costs show their hours tagged as on a PO — not as a missing rate", r.j.row && r.j.row.noCost === 1 && r.j.row.noRate === 0 && r.j.row.people.some(p => p.name === "Pia Subbie" && p.noCost === true && !p.noRate && p.wages === 0 && p.siteMins === 480), r.j.row && r.j.row.people);
+r = await call(env, DIR, "GET", "/labour/week?week=" + M4);
+const piaW = r.j.live.sheet.find(p => p.username === pia);
+ok("the weekly sheet lists them as on a PO, not as 'no pay rate'", piaW && piaW.noCost === true && piaW.noRate === false && piaW.pay === 0 && r.j.live.totals.noRate === 0, [piaW, r.j.live.totals]);
+r = await call(env, DIR, "GET", "/labour/people");
+ok("People shows the mark", r.j.people.some(p => p.username === pia && p.noCost === true && p.noRate === false));
+r = await call(env, OFF, "POST", "/labour/person", { username: pia, noCost: false });
+ok("taking the mark off puts them back to needing a rate", r.j.ok && r.j.person.noCost === false && r.j.person.noRate === true, r.j.person);
+// a day confirmed BEFORE this rule (the loaded SiteLog days) still shows as £0, flagged
+await call(env, DIR, "POST", "/labour/person", { username: "Nia Norate", rate: "" });
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a&from=" + T4 + "&to=" + T4);
+ok("job costs say when someone's hours are at £0 because they have no rate", r.j.row && r.j.row.noRate === 2 && r.j.row.people.some(p => p.name === "Nia Norate" && p.noRate === true && p.wages === 0 && p.siteMins === 240), r.j.row && r.j.row.people);
+r = await call(env, DIR, "GET", "/labour/day?date=" + T4);
+ok("…and the confirmed card says it still needs the rate", who(r, "Nia Norate").status === "ok" && who(r, "Nia Norate").needRate === true && who(r, "Nia Norate").missing.some(m => /pay rate/.test(m)), who(r, "Nia Norate").missing);
+await call(env, DIR, "POST", "/labour/day/remove", { date: T4, username: pia });
+await call(env, DIR, "POST", "/labour/person", { username: pia, active: false });
+
+// ── directors' own site time: visits and hours on the project, never a cost ──
+await env.SITELOG_DB.prepare("INSERT INTO visits VALUES ('v12','p7','P0922',?,?,0,NULL)").bind("2026-11-23 10:00:00", "2026-11-23 11:30:00").run();
+r = await call(env, DIR, "GET", "/labour/jobcosts?project=PRJ-a");
+const dvs = (r.j.row && r.j.row.directors) || [], dv = dvs.find(x => x.name === "Dee Director");
+ok("a director's own visits show on the project — how many and how long", dv && dv.visits === 2 && dv.mins === 90 && dv.noOut === 1 && dv.first === M4 && dv.last === T4, dvs);
+ok("…only directors are listed there", dvs.length === 1, dvs.map(x => x.name));
+ok("…and they add nothing to the project's cost", !r.j.row.people.some(p => p.name === "Dee Director"));
+r = await call(env, DIR, "GET", "/labour/jobcosts?all=1");
+ok("the list of every job doesn't carry them", r.j.ok && !r.j.rows.some(x => x.directors));
+
+// ── start date: older days are left alone ──
+const TH4 = "2026-11-26";
+await env.SITELOG_DB.prepare("INSERT INTO visits VALUES ('v11','p5','P0922',?,NULL,0,NULL)").bind(TH4 + " 07:45:00").run();
+r = await call(env, DIR, "GET", "/labour/day?date=" + TH4);
+await call(env, DIR, "POST", "/labour/day", { date: TH4, username: "Mo Mate", mode: "save", day: bodyOf(who(r, "Mo Mate"), "site") });
+r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
+ok("a new sign-in with no sign-out is on the list", r.j.days.some(x => x.day === TH4 && x.username === "Mo Mate"), r.j.days);
+r = await call(env, DIR, "GET", "/labour/jobcosts?from=2026-11-23&to=2026-11-30");
+const pendBefore = r.j.pending;
+r = await call(env, OFF, "POST", "/labour/config", { startDate: "2026-11-27" });
+ok("only a director can set the start date", r.status === 403, r.status);
+r = await call(env, DIR, "POST", "/labour/config", { startDate: "2026-11-27" });
+ok("a director sets it", r.j.ok && r.j.config.startDate === "2026-11-27", r.j.config && r.j.config.startDate);
+r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
+ok("no-sign-out days before the start date are no longer listed", r.j.ok && r.j.days.length === 0 && r.j.startDate === "2026-11-27", r.j.days);
+r = await call(env, OFF, "GET", "/labour/month?month=2026-11");
+ok("…the calendar chases nothing before it, but still counts what was confirmed", Object.values(r.j.days).every(c => c.held === 0 && c.outstanding === 0) && r.j.days[T4].confirmed >= 1 && r.j.startDate === "2026-11-27", r.j.days);
+r = await call(env, DIR, "GET", "/labour/jobcosts?from=2026-11-23&to=2026-11-30");
+ok("…and job costs stop counting those drafts as 'still to confirm'", pendBefore >= 1 && r.j.pending === 0, [pendBefore, r.j.pending]);
+r = await call(env, DIR, "GET", "/labour/day?date=" + TH4);
+ok("the day itself can still be opened and finished", who(r, "Mo Mate") && who(r, "Mo Mate").noSign === true);
+await call(env, DIR, "POST", "/labour/config", { startDate: "" });
+r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
+ok("clearing the start date chases everything again", r.j.days.some(x => x.day === TH4), r.j.days);
+for (const [d, u] of [[M4, "Mo Mate"], [T4, "Mo Mate"], [TH4, "Mo Mate"], [M4, "Lee Leaver"], [T4, "Nia Norate"]]) await call(env, DIR, "POST", "/labour/day/remove", { date: d, username: u });
 
 // ── alerts: nothing sends until switched on, then once a day ────────────────
 mails.length = 0;

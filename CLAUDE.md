@@ -2720,14 +2720,14 @@ travel caps), devices(device_token→person_id), visits. R2 (JOB_FILES): `fleetr
 hrdocs. All fleet tables are self-migrating (CREATE TABLE IF
 NOT EXISTS + ALTER on read) — no manual SQL needed.
 
-## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD + JOB PICKER + SITELOG BACK-LOAD 27 Dec 2026 — the picker and the back-load are the last two blocks of this section)
+## Daily Labour + Job costs (routes/labour.js + labour-log.html + job-costs.html — Dec 2026; REVIEW FIXES + JOB-COSTS BUILD + JOB PICKER + SITELOG BACK-LOAD + RATE-AT-SIGN-OFF 27 Dec 2026 — the picker, the back-load and "a day needs a pay rate" are the last three blocks of this section; where an older bullet disagrees with a later block, the LATER BLOCK WINS)
 Each morning the office CONFIRMS the PREVIOUS WORKING day's labour per engineer,
 cross-checked against what the portal already holds. The confirmed day
 (`labour_days`) is the source of truth for THIS module's job costing + the weekly
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (180 cases, real SQLite +
+Test: **`node --no-warnings worker/tools/test-labour.mjs`** (208 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -3049,6 +3049,58 @@ finish; and his own engineers' scans load as "site time only").**
   `office_from_scan`); a specific typed time was accepted, a shared round 16:00 was not.
 - Old days are priced at TODAY's rate and rules (no rate history). Loaded days sit in old weekly
   sheets as unapproved weeks — nobody is paid from them.
+
+**A DAY NEEDS A PAY RATE TO BE SIGNED OFF · "NOT PAID BY US" · START DATE · DIRECTORS' VISITS (27 Dec
+2026, fifth build — Jamie, on the back-load's no-rate hours: "I would need to be prompted to enter these
+rates before signing the day off, sometimes they wouldn't be paid by myself and would be part of a sub
+contractor on a separate PO so I wouldn't need to include a cost so that needs to be an option"; "all older
+scans can be forgotten"; directors' own site time "would be nice to show how many visits and time
+spent").**
+- **No rate = can't be confirmed.** `missingFor` adds `NEED_RATE` ("a pay rate for this person (or mark
+  them as not paid by us)") when the person has no rate and isn't marked no-cost; `finishDay` sets
+  `d.needRate` (and `d.noCost`); such a day is never `ready`; POST /day `confirm` → 400 `needRate:true`;
+  /day/match refuses a mate with no rate. The `norate` WARNING is gone (it is on the needs list now).
+  A day confirmed before the rule (the back-load left some) stays stored `ok`, shows "Confirmed, but
+  incomplete" with a **💷 Set the pay rate** button, and still counts in job costs at £0 flagged "no rate".
+  An autosave on such a day demotes it to a draft like any other incomplete day.
+- **"Not paid by us — on a subcontractor's PO" (`cfg.noCost[username]=true` in `labour:cfg`)**: the
+  person's hours count, their labour AND fuel cost £0 here (the cost is the subcontractor's PO, already in
+  job costs as `subcon`). `loadPeople(env,tid,cfg?)` reads the map and `P.effOf` returns
+  `{…, rate:null, noCost:true}` for them — so every money path (computeDay → `pay:0, noCost:true,
+  noRate:false`; buildSheet; buildJobCosts) follows without its own check. POST **/labour/person
+  `{username, noCost:true|false}`**: a director for anyone; the OFFICE (LabourLog) only for an Additional
+  person (`x:`), 403 for a portal user. A rate typed for a marked person does nothing until the mark is
+  taken off (the prompt sends `noCost:false` with the rate). Shown as: card pill "🧾 On a PO" + grey note,
+  Pay "on a PO"; People chip + a tick in the editor; weekly sheet "on a PO — not paid by us" (not counted
+  in `totals.noRate`); job costs `row.noCost` (people), `people[].noCost`, `byDay[].noCost`, tag "on a PO".
+- **The prompt (labour-log.html `openRatePrompt(d, then)`)** opens on ✓ Confirm day (and the card's Set
+  the pay rate button) whenever `d.needRate`: a director gets £ + per hour/day → "Save rate and confirm"
+  (POST /labour/person `{rate, rateType, noCost:false}` — a portal user's rate goes to the Engineer
+  Timesheets record via `patchUserCfg`, an Additional person's to `labour_people`), and/or "Not paid by us
+  — on a subcontractor's PO"; the office gets no rate box — a "a director needs to add the rate" message,
+  plus the not-paid-by-us button for an Additional person only. Then the normal confirm runs.
+- **Start date (`cfg.startDate`, People → settings "Daily Labour starts from", POST /config `startDate`,
+  director)**: days BEFORE it are not chased — /nosign starts there, /month returns `outstanding:0, held:0`
+  for them (confirmed still counted), job costs' `pending` ignores their drafts. The days themselves still
+  open and can be finished; nothing is deleted. Blank = chase everything. **Live value: 2026-12-07** (the
+  first scan at the one current project Jamie wants chased).
+- **Directors' visits** — `directorVisits(env,tid,P,from,to,projByCode)`: SiteLog scans by Full Access
+  users (matched on `portal_username` or first+last name), resolved to the same cost key labour uses
+  (`costKeyOf`, lifted out of buildJobCosts), per person `{name, visits, mins, noOut, first, last}` — a scan
+  with no real sign-out (or over 14h) counts as a visit with no time. Attached as `row.directors` ONLY on
+  the one-job/project request (`jobCostsReport(..., {directors:true})`), never on the list, never costed.
+  job-costs.html shows "Directors on site — visits and time from SiteLog, not costed". A director with
+  no SiteLog record never appears, and a scan at a place with no cost row is not shown anywhere.
+- **Live data changed in this build (same audit label `SiteLog load 27 Dec 2026`, `updated_at`
+  `2026-12-27T17:12:00.000Z` — that pair finds the rows; names and figures are in the database, never
+  in this public repo)**: 24 drafts confirmed on Jamie's say-so — 20 days of one day-rate engineer (his
+  no-sign-out days, plus two whose scans overlapped; on two days a duplicate second sign-in at the same
+  site was dropped) and four engineer days whose sign-out was after 6pm ("sometimes late days"). A
+  day-rate day with no finish carries the day rate but 0 hours on site. Left alone on Jamie's word: the
+  old project with no portal site, the two 4pm-sharp days, the late days of someone with no rate, and
+  lunch for labourers (none taken off).
+- Still true: nobody but Full Access has the Labour Log tick; no rate history (old days price at today's
+  rate); the old Job Costing page still uses its own unconfirmed labour.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a
