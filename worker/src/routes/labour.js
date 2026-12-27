@@ -397,6 +397,8 @@ function warnFor(day, c) {
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
+  // Booked off for the whole day, yet time was recorded: one of the two is wrong.
+  if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded — check they worked, and cancel the leave if they did` });
   return w;
 }
 
@@ -1130,20 +1132,28 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     }, extra || {}));
   };
 
-  // 1) Off today (field engineers + pinned only — so the office isn't chasing them).
-  for (const u of fieldOrPinned) { const k = lc(u.username); if (offLeave[k]) push(u, { status: "off", leave: offLeave[k] }); }
-  // 2) Worked today — anyone with job-app time or a SiteLog scan, unless on leave.
+  // Recorded work beats a leave booking: someone booked off who has job-app time
+  // or a SiteLog scan that day is shown as WORKED (flagged, see warnFor) — a
+  // holiday must never hide a real sign-in. Only a booking with nothing recorded
+  // against it reads as "off".
   const workedKeys = new Set([...segs.keys(), ...(sl ? sl.keys() : [])]);
+  const hasWork = k => {
+    const g = segs.get(k), s = sl ? sl.get(k) : null;
+    return !!((g && (g.stops || []).length) || (sl ? (s && (s.stops || []).length) : (g && (g.slStops || []).length)));
+  };
+  // 1) Off today (field engineers + pinned only — so the office isn't chasing them).
+  for (const u of fieldOrPinned) { const k = lc(u.username); if (offLeave[k] && !hasWork(k)) push(u, { status: "off", leave: offLeave[k] }); }
+  // 2) Worked today — anyone with job-app time or a SiteLog scan (on leave or not).
   const builtStops = [];
   for (const k of workedKeys) {
-    if (inDay.has(k) || offLeave[k]) continue;
+    if (inDay.has(k)) continue;
     const g = segs.get(k) || { username: (sl && sl.get(k) && sl.get(k).username) || k, stops: [], slStops: [], first: "", last: "" };
     const u = P.byLc.get(k) || { username: g.username };
     const stops = g.stops.slice();
     const slStops = sl ? ((sl.get(k) || {}).stops || []) : g.slStops;   // live SiteLog when reachable, else the reconciled rows
     if (!stops.length && !slStops.length) continue;
     builtStops.push(stops, slStops);
-    push(u, { status: "est", stops, _sl: slStops, ev: Object.assign({ taps: { first: g.first || "", last: g.last || "" } }, { clockOn: (clock.get(k) || {}).on || "", clockOff: (clock.get(k) || {}).off || "" }) });
+    push(u, { status: "est", stops, _sl: slStops, leave: offLeave[k] || null, ev: Object.assign({ taps: { first: g.first || "", last: g.last || "" } }, { clockOn: (clock.get(k) || {}).on || "", clockOff: (clock.get(k) || {}).off || "" }) });
   }
   // 3) Booked today (no time recorded) — a site + scheduled time to confirm.
   for (const [k, jobs] of booked) {
@@ -1943,6 +1953,8 @@ export async function handle(request, env, ctx, url, sess) {
       } catch {}
     }
     const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
+    // Booked off that day? Carry it onto the card (never stored) so its warning survives the save.
+    try { const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr); for (const un of Object.keys(lv || {})) if (lc(un) === lc(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr]; } catch {}
     try { await annotateDays(env, tid, dayStr, P, linker, [outDay]); } catch {}   // card-only extras, worked out AFTER the save (never stored)
     const out = finishDay(outDay, cfg, P);
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? "Marked as not worked:" : mode === "reopen" ? "Reopened" : (demoted ? "Edited (no longer complete — back to draft):" : "Saved a draft for");

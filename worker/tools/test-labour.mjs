@@ -636,6 +636,33 @@ r = await call(env, OFF, "GET", "/labour/nosign?from=2026-11-01");
 ok("clearing the start date chases everything again", r.j.days.some(x => x.day === TH4), r.j.days);
 for (const [d, u] of [[M4, "Mo Mate"], [T4, "Mo Mate"], [TH4, "Mo Mate"], [M4, "Lee Leaver"], [T4, "Nia Norate"]]) await call(env, DIR, "POST", "/labour/day/remove", { date: d, username: u });
 
+// ── booked off, but signed in: a holiday must never hide a real scan ─────────
+{
+  const L1 = "2026-12-01", L2 = "2026-12-02", L3 = "2026-12-03";
+  await env.DB.prepare("INSERT INTO holidays VALUES ('h2',1,'Mo Mate',?,?,'Holiday','','Approved')").bind(L1, L1).run();        // a full day off…
+  await env.SITELOG_DB.prepare("INSERT INTO visits VALUES ('v13','p5','P0922',?,?,1,NULL)").bind(L1 + " 07:05:00", L1 + " 16:00:00").run();   // …yet he signed in (never out)
+  await env.DB.prepare("INSERT INTO holidays VALUES ('h3',1,'Mo Mate',?,?,'Holiday','AM','Approved')").bind(L2, L2).run();      // a half day off, worked the afternoon
+  await env.SITELOG_DB.prepare("INSERT INTO visits VALUES ('v14','p5','P0922',?,?,0,NULL)").bind(L2 + " 12:30:00", L2 + " 16:30:00").run();
+  await env.DB.prepare("INSERT INTO holidays VALUES ('h4',1,'Mo Mate',?,?,'Holiday','','Approved')").bind(L3, L3).run();        // a full day off, nothing recorded
+  r = await call(env, DIR, "GET", "/labour/day?date=" + L1);
+  let m = who(r, "Mo Mate");
+  ok("booked off but signed in on SiteLog → shown as worked, not hidden as off", m && m.status !== "off" && m.stops.length === 1 && m.stops[0].code === "P0922", m && { status: m.status, stops: m.stops });
+  ok("…still held for the missing sign-out", m && m.noSign === true && m.ready === false);
+  ok("…and flagged: booked off that day but time was recorded", m && m.warn.some(w => w.k === "leave" && /holiday/.test(w.msg)), m && m.warn);
+  let sv = await call(env, DIR, "POST", "/labour/day", { date: L1, username: "Mo Mate", mode: "save", day: { stops: m.stops.map(s => Object.assign({}, s, { leave: "15:30" })), leftHome: "06:30", gotHome: "16:15", fuel: "company" } });
+  ok("…the flag survives a save", sv.j.ok && sv.j.day.warn.some(w => w.k === "leave"), sv.j);
+  r = await call(env, DIR, "GET", "/labour/day?date=" + L1);
+  ok("…and a reload", who(r, "Mo Mate").warn.some(w => w.k === "leave") && who(r, "Mo Mate").ready === false);
+  sv = await call(env, DIR, "POST", "/labour/day", { date: L1, username: "Mo Mate", mode: "confirm", day: { stops: m.stops.map(s => Object.assign({}, s, { leave: "15:30" })), leftHome: "06:30", gotHome: "16:15", fuel: "company" } });
+  ok("…a person can still confirm it", sv.j.ok && sv.j.status === "ok", sv.j);
+  r = await call(env, DIR, "GET", "/labour/day?date=" + L2);
+  m = who(r, "Mo Mate");
+  ok("a half-day's leave with the other half worked is a normal day, not flagged", m && m.status === "est" && m.leave && m.leave.half === "AM" && !m.warn.some(w => w.k === "leave"), m && { status: m.status, leave: m.leave, warn: m.warn });
+  r = await call(env, DIR, "GET", "/labour/day?date=" + L3);
+  ok("booked off with nothing recorded is still just off", who(r, "Mo Mate") && who(r, "Mo Mate").status === "off");
+  await call(env, DIR, "POST", "/labour/day/remove", { date: L1, username: "Mo Mate" });
+}
+
 // ── alerts: nothing sends until switched on, then once a day ────────────────
 mails.length = 0;
 let s = await labour.sweepLabourAlerts(env, 1, new Date(TUE + "T10:05:00Z"));

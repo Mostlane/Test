@@ -57366,6 +57366,7 @@ function warnFor(day, c) {
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
+  if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded \u2014 check they worked, and cancel the leave if they did` });
   return w;
 }
 function stripMoney2(d) {
@@ -58363,21 +58364,25 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
       signal: null
     }, extra || {}));
   };
+  const workedKeys = /* @__PURE__ */ new Set([...segs.keys(), ...sl ? sl.keys() : []]);
+  const hasWork = (k) => {
+    const g = segs.get(k), s = sl ? sl.get(k) : null;
+    return !!(g && (g.stops || []).length || (sl ? s && (s.stops || []).length : g && (g.slStops || []).length));
+  };
   for (const u of fieldOrPinned) {
     const k = lc4(u.username);
-    if (offLeave[k]) push(u, { status: "off", leave: offLeave[k] });
+    if (offLeave[k] && !hasWork(k)) push(u, { status: "off", leave: offLeave[k] });
   }
-  const workedKeys = /* @__PURE__ */ new Set([...segs.keys(), ...sl ? sl.keys() : []]);
   const builtStops = [];
   for (const k of workedKeys) {
-    if (inDay.has(k) || offLeave[k]) continue;
+    if (inDay.has(k)) continue;
     const g = segs.get(k) || { username: sl && sl.get(k) && sl.get(k).username || k, stops: [], slStops: [], first: "", last: "" };
     const u = P.byLc.get(k) || { username: g.username };
     const stops = g.stops.slice();
     const slStops = sl ? (sl.get(k) || {}).stops || [] : g.slStops;
     if (!stops.length && !slStops.length) continue;
     builtStops.push(stops, slStops);
-    push(u, { status: "est", stops, _sl: slStops, ev: Object.assign({ taps: { first: g.first || "", last: g.last || "" } }, { clockOn: (clock.get(k) || {}).on || "", clockOff: (clock.get(k) || {}).off || "" }) });
+    push(u, { status: "est", stops, _sl: slStops, leave: offLeave[k] || null, ev: Object.assign({ taps: { first: g.first || "", last: g.last || "" } }, { clockOn: (clock.get(k) || {}).on || "", clockOff: (clock.get(k) || {}).off || "" }) });
   }
   for (const [k, jobs] of booked) {
     if (inDay.has(k) || offLeave[k]) continue;
@@ -59466,6 +59471,11 @@ async function handle48(request, env, ctx, url, sess) {
       }
     }
     const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
+    try {
+      const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr);
+      for (const un of Object.keys(lv || {})) if (lc4(un) === lc4(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr];
+    } catch {
+    }
     try {
       await annotateDays(env, tid, dayStr, P, linker, [outDay]);
     } catch {
