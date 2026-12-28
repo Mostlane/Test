@@ -934,6 +934,15 @@ CREATE TABLE IF NOT EXISTS labour_people (
   rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
   active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT
 );
+-- An engineer's query on a day the office entered for them (one per person-day,
+-- id = "<day>:<lower username>"; status open | resolved). Open queries are listed
+-- before a director approves the week.
+CREATE TABLE IF NOT EXISTS labour_queries (
+  id TEXT PRIMARY KEY, tenant_id INTEGER, day TEXT, username TEXT,
+  text TEXT, status TEXT, created_at TEXT,
+  reply TEXT, resolved_by TEXT, resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_labour_queries_day ON labour_queries (tenant_id, day);
 
 -- Daily Labour asks "what was booked / worked on this day" on every day load and
 -- every job-picker search — indexed so it reads that day's rows, not the table.
