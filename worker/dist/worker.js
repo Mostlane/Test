@@ -9709,7 +9709,8 @@ __export(labour_exports, {
   __test: () => __test,
   approvedWeekFor: () => approvedWeekFor,
   handle: () => handle8,
-  sweepLabourAlerts: () => sweepLabourAlerts
+  sweepLabourAlerts: () => sweepLabourAlerts,
+  sweepLabourReminders: () => sweepLabourReminders
 });
 async function ensureTables__raw(env) {
   await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_days (
@@ -9773,7 +9774,22 @@ async function getCfg2(env, tid) {
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf4(cfg.officeEntryFrom) : "";
+  cfg.mustAccount = cfg.mustAccount !== false;
+  cfg.absenceTypes = cleanAbsences(cfg.absenceTypes) || DEFAULT_ABSENCES.map((a) => Object.assign({}, a));
   return cfg;
+}
+function cleanAbsences(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [], seen = /* @__PURE__ */ new Set();
+  for (const a of list.slice(0, 20)) {
+    const label2 = String(a && a.label || "").trim().slice(0, 40);
+    if (label2.length < 2) continue;
+    let id = String(a && a.id || "").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) || label2.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) || "reason";
+    while (seen.has(id)) id += "x";
+    seen.add(id);
+    out.push({ id, label: label2, paid: !!(a && a.paid) });
+  }
+  return out.length ? out : null;
 }
 async function saveCfg(env, tid, cfg) {
   const db = tenantDB(env, tid);
@@ -11256,6 +11272,7 @@ function finishDay(d, cfg, P) {
   d.needRate = live && !e.rate && !e.noCost;
   d.noCost = !!e.noCost;
   d.noSign = live && !PAID(d.status) && d.stops.some((s) => s.noSignOut && !s.leave);
+  d.needReason = d.status === "none" && !absenceOf(d) && !!d.pinned && accountScope(cfg, d.day);
   return d;
 }
 async function assembleDay(env, tid, dayStr, cfg, P) {
@@ -11348,6 +11365,8 @@ async function buildSheet(env, tid, from, to, cfg, P) {
         leaveHours: 0,
         leavePay: 0,
         leaveMissing: 0,
+        absDays: 0,
+        absences: {},
         perDay: {}
       };
       people.set(k, p);
@@ -11358,7 +11377,8 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     const d = shapeDay(r);
     const k = lc(d.username);
     if (!k) continue;
-    if (d.leaveHours != null) {
+    const ab = d.status === "none" ? absenceOf(d) : null;
+    if (d.leaveHours != null && !ab) {
       if (!storedLeave.has(k)) storedLeave.set(k, {});
       storedLeave.get(k)[d.day] = Number(d.leaveHours) || 0;
     }
@@ -11377,7 +11397,21 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.miles += c.miles || 0;
       p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuelPaid || 0, miles: c.miles || 0 };
     } else if (d.status === "none") {
-      p.perDay[d.day] = { status: "none" };
+      if (ab) {
+        p.absDays++;
+        p.absences[ab.label] = (p.absences[ab.label] || 0) + 1;
+        let hours = null;
+        if (ab.paid) {
+          hours = d.leaveHours != null ? Number(d.leaveHours) || 0 : null;
+          if (hours == null) p.leaveMissing++;
+          else {
+            const e = P.effOf(d.username);
+            p.leaveHours += hours;
+            if (e.rate && e.rateType !== "day") p.leavePay += hours * e.rate;
+          }
+        }
+        p.perDay[d.day] = { status: "none", absence: ab.label, paid: !!ab.paid, hours };
+      } else p.perDay[d.day] = { status: "none" };
     } else {
       p.pending++;
       p.perDay[d.day] = { status: d.status || "open" };
@@ -11405,6 +11439,10 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     for (const date of dates) {
       const lv = mine[date], bh = !e.selfEmployed && bank[date] ? bank[date] : null;
       if (!lv && !bh) continue;
+      {
+        const pp = people.get(k);
+        if (pp && pp.perDay[date] && pp.perDay[date].absence) continue;
+      }
       const has = stored[date] != null ? stored[date] : ts[date] != null ? ts[date] : null;
       if (workedOn.has(k + "|" + date) && has == null) continue;
       if (isWeekend(date) && has == null) continue;
@@ -11422,7 +11460,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.perDay[date] = { status: "off", leave: type, half, hours };
     }
   }
-  const sheet = [...people.values()].filter((p) => p.worked || p.pending || p.leaveDays).map((p) => {
+  const sheet = [...people.values()].filter((p) => p.worked || p.pending || p.leaveDays || p.absDays).map((p) => {
     p.pay = r2(p.pay);
     p.otPay = r2(p.otPay);
     p.fuel = r2(p.fuel);
@@ -11430,7 +11468,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     p.total = r2(p.pay + p.leavePay);
     return p;
   }).sort((a, b) => (EMP_ORDER[a.employment] ?? 9) - (EMP_ORDER[b.employment] ?? 9) || String(a.name).localeCompare(String(b.name)));
-  const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, total: 0, noRate: 0 };
+  const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, absDays: 0, total: 0, noRate: 0 };
   const totals = sheet.reduce((t, p) => {
     for (const k of Object.keys(zero)) t[k] += k === "noRate" ? p.noRate && (p.worked || p.leaveHours) ? 1 : 0 : Number(p[k]) || 0;
     return t;
@@ -11542,8 +11580,18 @@ async function myWeek(env, tid, who, monday, cfg, P) {
       }
     } else if (d && d.status === "none") {
       o.state = "none";
+      const ab = absenceOf(d);
+      if (ab) {
+        o.absence = ab.label;
+        if (ab.paid) {
+          const hours = fd && fd.status === "none" && fd.hours != null ? fd.hours : d.leaveHours != null ? Number(d.leaveHours) : null;
+          o.state = "leave";
+          o.leave = { type: ab.label, half: "", hours: hours == null ? null : hours, absence: true };
+          if (hours != null) tot.leaveHours += Number(hours) || 0;
+        }
+      }
     }
-    if (o.state !== "entered" && (lv || bh)) {
+    if (o.state !== "entered" && !o.absence && (lv || bh)) {
       const hours = fd && fd.status === "off" ? fd.hours : d && d.leaveHours != null ? Number(d.leaveHours) : null;
       o.state = "leave";
       o.leave = { type: bh ? bh.label || "Bank holiday" : lv.type || "Holiday", half: !bh && lv && lv.half || "", hours: hours == null ? null : hours };
@@ -11602,6 +11650,7 @@ async function approvedWeekFor(env, tid, username, monday) {
       const names = d ? [...new Set((d.stops || []).filter((s) => s.kind !== "supplier").map((s) => s.name || s.code).filter(Boolean))] : [];
       out.lines.push({ date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.miles || 0 : 0 });
     } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
+    else if (pd.status === "none" && pd.paid && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.absence || "Leave", hours: Number(pd.hours) });
   }
   return out;
 }
@@ -11982,6 +12031,276 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   out.sort((a, b) => b.total - a.total || b.siteMins - a.siteMins);
   return { from, to, rows: out, totals, pending, poLinked: pos != null };
 }
+async function rangeTally(env, tid, first, last, cfg, P) {
+  const db = tenantDB(env, tid);
+  const { startIso } = dayWindowIso(first);
+  const { endIso } = dayWindowIso(last);
+  let srows = [], segRows = [], jobRows = [], slRows = [], leave = {}, bank = {};
+  try {
+    srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || [];
+  } catch {
+  }
+  try {
+    segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+  } catch {
+  }
+  try {
+    jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || [];
+  } catch {
+  }
+  try {
+    leave = await approvedLeaveInRange(env, tid, first, last);
+  } catch {
+  }
+  try {
+    bank = await bankHolidaysInRange(env, tid, first, last) || {};
+  } catch {
+  }
+  if (env.SITELOG_DB) {
+    try {
+      slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || [];
+    } catch {
+    }
+  }
+  const today = londonDay(env && env.__labourNow ? new Date(env.__labourNow) : /* @__PURE__ */ new Date()), everyday = everydaySet(cfg, P);
+  const map = {};
+  const cell = (d) => map[d] || (map[d] = { expected: /* @__PURE__ */ new Set(), confirmed: /* @__PURE__ */ new Set(), off: /* @__PURE__ */ new Set(), none: /* @__PURE__ */ new Set(), bare: /* @__PURE__ */ new Set(), touched: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Set(), must: /* @__PURE__ */ new Set() });
+  for (const r of srows) {
+    const d = r.day;
+    if (!d) continue;
+    const k = lc(r.username);
+    const g = cell(d);
+    if (r.status === "off") {
+      g.off.add(k);
+      continue;
+    }
+    g.expected.add(k);
+    if (PAID(r.status)) g.confirmed.add(k);
+    else if (r.status === "none") {
+      if (absenceOf(safeParse(r.data))) g.none.add(k);
+      else g.bare.add(k);
+    } else if (stillNoSignOut(r.data)) g.held.add(k);
+    else g.touched.add(k);
+  }
+  for (const r of segRows) {
+    const d = londonDateOf(r.started_at);
+    if (!d || d < first || d > last) continue;
+    const k = lc(r.username);
+    if (k) cell(d).expected.add(k);
+  }
+  for (const r of jobRows) {
+    const d = londonDateOf(r.scheduled_at);
+    if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
+    let data = {};
+    try {
+      data = JSON.parse(r.data || "{}") || {};
+    } catch {
+    }
+    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
+    for (const e of engs) {
+      const u = P.nameMap[normId(e)];
+      if (u) cell(d).expected.add(lc(u));
+    }
+  }
+  for (const r of slRows) {
+    const d = londonDateOf(r.check_in_at);
+    const u = sitelogWho(P, r);
+    if (d && u && d >= first && d <= last) {
+      cell(d).expected.add(lc(u));
+      if (Number(r.nosign)) cell(d).held.add(lc(u));
+    }
+  }
+  for (let d = first; d <= last; d = addDays2(d, 1)) {
+    if (d >= today || bank[d] || !accountScope(cfg, d)) continue;
+    const g = cell(d);
+    for (const k of everyday) {
+      const per = P.byLc.get(k);
+      if (per && per.active !== false) {
+        g.expected.add(k);
+        g.must.add(k);
+      }
+    }
+  }
+  for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) {
+    if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) {
+      map[d].off.add(lc(un));
+    }
+  }
+  const days = {}, detail = {};
+  const nameOf = (k) => (P.byLc.get(k) || {}).name || k;
+  for (const d of Object.keys(map)) {
+    const g = map[d];
+    const resolved = (k) => g.confirmed.has(k) || g.none.has(k) || g.off.has(k) || g.bare.has(k) && !g.must.has(k);
+    const who = [];
+    let outstanding = 0, held = 0;
+    for (const k of g.expected) {
+      if (resolved(k)) continue;
+      const isHeld = g.held.has(k) && !g.touched.has(k);
+      if (isHeld) held++;
+      else outstanding++;
+      who.push({
+        username: (P.byLc.get(k) || {}).username || k,
+        name: nameOf(k),
+        must: g.must.has(k),
+        why: g.bare.has(k) ? "marked as not in \u2014 needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered"
+      });
+    }
+    let expected = [...g.expected].filter((k) => !g.none.has(k) && !g.bare.has(k) && !g.off.has(k)).length;
+    if (cfg.startDate && d < cfg.startDate) {
+      outstanding = 0;
+      held = 0;
+      expected = g.confirmed.size;
+      who.length = 0;
+    }
+    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size, held, outstanding };
+    detail[d] = who.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+  return { days, detail, bank };
+}
+async function weekAccount(env, tid, weekStart, cfg, P, tally) {
+  const on = !!(cfg.mustAccount && cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom);
+  if (!on) return { on: false, missing: [] };
+  const days = weekDays2(weekStart);
+  const t = tally || await rangeTally(env, tid, days[0], days[6], cfg, P);
+  const missing = [];
+  for (const d of days) for (const w of t.detail[d] || []) if (w.must) missing.push({ day: d, username: w.username, name: w.name, why: w.why });
+  return { on: true, missing };
+}
+async function labourState(env, tid, cfg, P, now2 = nowOf(env)) {
+  const today = londonDay(now2), hm = londonHM2(now2.toISOString());
+  const hit = STATE_MEMO.get(tid);
+  if (hit && hit.key === today + hm.slice(0, 2) && Date.now() - hit.at < 6e4 && !env.__labourNoMemo) return hit.value;
+  const out = { enter: null, approve: null };
+  const from0 = cfg.officeEntryFrom;
+  if (from0 && today >= from0) {
+    const db = tenantDB(env, tid);
+    const thisMon = mondayOf4(today);
+    let first = addDays2(thisMon, -28);
+    if (first < from0) first = from0;
+    if (cfg.startDate && cfg.startDate > first) first = cfg.startDate;
+    const last = addDays2(today, -1);
+    let tally = null, approved = /* @__PURE__ */ new Set();
+    try {
+      for (const r of (await db.prepare("SELECT id, status FROM labour_week WHERE tenant_id=? AND id>=?").bind(tid, mondayOf4(first)).all()).results || []) if (r.status && r.status !== "open") approved.add(r.id);
+    } catch {
+    }
+    if (first <= last) tally = await rangeTally(env, tid, first, last, cfg, P);
+    if (tally) {
+      const open = [];
+      for (let d = last; d >= first; d = addDays2(d, -1)) {
+        if (approved.has(mondayOf4(d))) continue;
+        const who = tally.detail[d] || [];
+        if (who.length) open.push({ day: d, count: who.length, names: who.map((w) => w.name) });
+      }
+      if (open.length) out.enter = { day: open[0].day, count: open[0].count, names: open[0].names.slice(0, 6), older: open.slice(1).map((x) => ({ day: x.day, count: x.count })) };
+      const weeks = [];
+      for (let w = addDays2(thisMon, -7); w >= mondayOf4(first) && w >= from0; w = addDays2(w, -7)) {
+        if (approved.has(w)) continue;
+        let pending = 0;
+        for (const d of weekDays2(w)) pending += (tally.detail[d] || []).length;
+        let queries = 0;
+        try {
+          queries = (await queriesIn(env, tid, w, addDays2(w, 6), { openOnly: true })).length;
+        } catch {
+        }
+        weeks.push({ week: w, pending, queries, ready: !pending && !queries });
+      }
+      const due = weeks.filter((x) => x.week < addDays2(thisMon, -7) || today > thisMon || (toMin(hm) || 0) >= APPROVE_FROM_HOUR * 60);
+      if (due.length) out.approve = Object.assign({ older: due.length - 1 }, due[0]);
+    }
+  }
+  STATE_MEMO.set(tid, { key: today + hm.slice(0, 2), at: Date.now(), value: out });
+  return out;
+}
+async function officeCapture(env, tid, P) {
+  const db = tenantDB(env, tid);
+  const out = [];
+  try {
+    const rows = (await db.prepare("SELECT DISTINCT username FROM user_permissions WHERE tenant_id=? AND permission='LabourLog' AND value=1 AND username NOT IN (SELECT username FROM user_permissions WHERE tenant_id=? AND permission='FullAccess' AND value=1)").bind(tid, tid).all()).results || [];
+    for (const r of rows) {
+      const per = P.person(r.username);
+      if (per && per.active !== false && !per.extra) out.push(per.username);
+    }
+  } catch {
+  }
+  return out;
+}
+async function lockedNote(env, tid, me, cfg, P) {
+  if (!cfg.officeEntryFrom || cfg.alerts.locked === false) return null;
+  const per = P.person(me);
+  if (!per || per.extra) return null;
+  const db = tenantDB(env, tid);
+  const since = new Date(nowOf(env).getTime() - 14 * 864e5).toISOString();
+  let wk = null, row = null;
+  try {
+    const rows = (await db.prepare("SELECT id, data, approved_by, approved_at FROM labour_week WHERE tenant_id=? AND status<>'open' AND id>=? AND approved_at>=? ORDER BY id DESC LIMIT 3").bind(tid, cfg.officeEntryFrom, since).all()).results || [];
+    for (const r of rows) {
+      const x = ((safeParse(r.data) || {}).sheet || []).find((p) => lc(p.username) === lc(per.username));
+      if (x && (x.worked || x.leaveHours || x.absDays)) {
+        wk = r;
+        row = x;
+        break;
+      }
+    }
+  } catch {
+    return null;
+  }
+  if (!wk) return null;
+  const id = lockKey(wk.id, row);
+  let seen = "";
+  try {
+    const u = await db.prepare("SELECT json_extract(profile,'$.prefs.labourLockSeen') AS v FROM users WHERE tenant_id=? AND username=?").bind(tid, per.username).first();
+    seen = u && u.v || "";
+  } catch {
+  }
+  if (seen === id) return null;
+  const e = P.effOf(per.username);
+  const note = {
+    kind: "locked",
+    id,
+    week: wk.id,
+    days: row.worked || 0,
+    paidMins: Math.round(row.paidMins || 0),
+    otMins: Math.round(row.otMins || 0),
+    leaveHours: Number(row.leaveHours) || 0,
+    approvedBy: (P.person(wk.approved_by) || {}).name || wk.approved_by || "",
+    at: wk.approved_at || "",
+    selfEmployed: !!e.selfEmployed,
+    updated: !!seen && seen.split("|")[0] === wk.id
+  };
+  if (e.selfEmployed) {
+    note.total = r2((Number(row.total != null ? row.total : row.pay) || 0) + (Number(row.fuel) || 0));
+    try {
+      const inv = await db.prepare("SELECT number, total FROM eng_invoices WHERE tenant_id=? AND username=? AND week=?").bind(tid, per.username, wk.id).first();
+      if (inv) note.invoice = { number: inv.number, total: inv.total };
+    } catch {
+    }
+    note.canInvoice = !note.invoice && !row.noCost && !row.noRate && note.total > 0;
+  }
+  return note;
+}
+async function attentionFor(env, tid, me, perms, cfg, P) {
+  const notes = [];
+  const isDir = perms.FullAccess === "Yes", isCap = !isDir && perms.LabourLog === "Yes";
+  if (cfg.officeEntryFrom && (isDir || isCap)) {
+    const now2 = nowOf(env);
+    const st = await labourState(env, tid, cfg, P, now2);
+    const a = cfg.alerts || {};
+    const hour = Math.floor((toMin(londonHM2(now2.toISOString())) || 0) / 60), wd = !isWeekend(londonDay(now2));
+    if (st.enter && a.enter !== false && wd && hour >= ENTER_FROM_HOUR) {
+      if (isCap) notes.push(Object.assign({ kind: "enter", id: "enter:" + st.enter.day }, st.enter));
+      else if (!(await officeCapture(env, tid, P)).length) notes.push(Object.assign({ kind: "enter", id: "enter:" + st.enter.day, nobody: true }, st.enter));
+    }
+    if (st.approve && a.approve !== false && isDir) notes.push(Object.assign({ kind: "approve", id: "approve:" + st.approve.week }, st.approve));
+  }
+  try {
+    const ln = await lockedNote(env, tid, me, cfg, P);
+    if (ln) notes.push(ln);
+  } catch {
+  }
+  return notes;
+}
 async function directors(env, tid) {
   const db = tenantDB(env, tid);
   try {
@@ -12001,26 +12320,111 @@ async function mail(env, tid, to, subject, html) {
     return { ok: false, error: String(e && e.message || e) };
   }
 }
-async function pushTo(env, tid, usernames, payload) {
+async function pushTo(env, tid, usernames, payload, opts) {
   try {
     if (env.__labourPush) {
-      for (const u of usernames) await env.__labourPush(u, payload);
+      for (const u of usernames) await env.__labourPush(u, payload, opts || {});
       return;
     }
-    const { sendToUser: sendToUser2 } = await Promise.resolve().then(() => (init_push(), push_exports));
+    const { sendToUser: sendToUser2, remindUser: remindUser2 } = await Promise.resolve().then(() => (init_push(), push_exports));
     for (const u of usernames) {
       try {
-        await sendToUser2(env, tid, u, payload);
+        await (opts && opts.remind ? remindUser2 : sendToUser2)(env, tid, u, payload);
       } catch {
       }
     }
   } catch {
   }
 }
+async function resolveTag(env, tid, tag, outcome) {
+  try {
+    if (env.__labourResolve) return void await env.__labourResolve(tag, outcome);
+    const { resolveNotificationsByTag: resolveNotificationsByTag2 } = await Promise.resolve().then(() => (init_push(), push_exports));
+    await resolveNotificationsByTag2(env, tid, tag, outcome);
+  } catch {
+  }
+}
+async function sweepLabourReminders(env, tid = 1, now2 = /* @__PURE__ */ new Date()) {
+  try {
+    await ensureTables(env);
+    const cfg = await getCfg2(env, tid);
+    const a = cfg.alerts || {};
+    if (!cfg.officeEntryFrom || a.enter === false && a.approve === false) return { skipped: "off" };
+    const today = londonDay(now2), hm = londonHM2(now2.toISOString()), hour = Math.floor((toMin(hm) || 0) / 60);
+    if (today < cfg.officeEntryFrom || isWeekend(today) || hour < APPROVE_FROM_HOUR || hour > REMIND_TO_HOUR) return { skipped: "not due" };
+    if (await isBankDay(env, tid, today)) return { skipped: "bank holiday" };
+    const db = tenantDB(env, tid);
+    const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, REMIND_KEY(tid)).first();
+    const state = row && safeParse(row.value) || {};
+    const slot = today + " " + String(hour).padStart(2, "0");
+    const wantEnter = a.enter !== false && hour >= ENTER_FROM_HOUR && state.enterSlot !== slot;
+    const wantApprove = a.approve !== false && (hour - APPROVE_FROM_HOUR) % 2 === 0 && state.approveSlot !== slot;
+    if (!wantEnter && !wantApprove) return { skipped: "sent this hour" };
+    if (wantEnter) state.enterSlot = slot;
+    if (wantApprove) state.approveSlot = slot;
+    const save = () => db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, REMIND_KEY(tid), JSON.stringify(state)).run();
+    await save();
+    const P = await loadPeople(env, tid, cfg);
+    const st = await labourState(env, tid, cfg, P, now2);
+    const sent = [];
+    if (wantEnter) {
+      const x = st.enter;
+      if (state.enterDay && (!x || x.day !== state.enterDay)) {
+        await resolveTag(env, tid, "labour-enter:" + state.enterDay, { body: niceDay(state.enterDay) + " \u2014 all entered." });
+        state.enterDay = "";
+      }
+      if (x) {
+        let to = await officeCapture(env, tid, P), nobody = false;
+        if (!to.length) {
+          to = (await directors(env, tid)).map((d) => d.username);
+          nobody = true;
+        }
+        const first = state.enterDay !== x.day;
+        const more = x.older.length ? ` (+${x.older.length} earlier day${x.older.length > 1 ? "s" : ""})` : "";
+        await pushTo(env, tid, to, {
+          title: `\u23F1 ${niceDay(x.day)}: ${x.count} ${x.count === 1 ? "person's hours" : "people's hours"} still to enter`,
+          body: (nobody ? "Nobody in the office has the Labour Log tick, so no one is entering hours. " : "") + x.names.slice(0, 4).join(", ") + (x.count > 4 ? "\u2026" : "") + more,
+          url: "/labour-log.html#day=" + x.day,
+          tag: "labour-enter:" + x.day,
+          actionable: true
+        }, first ? null : { remind: true });
+        state.enterDay = x.day;
+        sent.push("enter");
+      }
+    }
+    if (wantApprove) {
+      const x = st.approve;
+      if (state.approveWeek && (!x || x.week !== state.approveWeek)) state.approveWeek = "";
+      if (x) {
+        const to = (await directors(env, tid)).map((d) => d.username);
+        const first = state.approveWeek !== x.week;
+        const waiting = [x.pending ? `${x.pending} day${x.pending > 1 ? "s" : ""} not entered` : "", x.queries ? `${x.queries} quer${x.queries > 1 ? "ies" : "y"} open` : ""].filter(Boolean).join(", ");
+        await pushTo(env, tid, to, {
+          title: x.ready ? `\u2705 Week of ${niceDay(x.week)} is ready to approve` : `\u23F3 Week of ${niceDay(x.week)} \u2014 not ready to approve yet`,
+          body: x.ready ? "Every day is in. Check the hours and the week's spend, then approve to lock it." : "Still waiting on: " + waiting + ".",
+          url: "/labour-log.html#week=" + x.week,
+          tag: "labour-approve:" + x.week,
+          actionable: true
+        }, first ? null : { remind: true });
+        state.approveWeek = x.week;
+        sent.push("approve");
+      }
+    }
+    await save();
+    return { sent };
+  } catch (e) {
+    console.error("labour reminders:", e && e.message);
+    return { error: String(e && e.message || e) };
+  }
+}
 async function dayExceptions(env, tid, dayStr, cfg, P) {
   const { days } = await assembleDay(env, tid, dayStr, cfg, P);
   const out = [];
   for (const d of days) {
+    if (d.needReason) {
+      out.push({ name: d.name, why: "marked as not in \u2014 needs a reason" });
+      continue;
+    }
     if (PAID(d.status) || d.status === "off" || d.status === "none") continue;
     const why = d.status === "held" ? "held \u2014 no SiteLog sign-out" : d.missing.length ? "needs " + d.missing[0] : (d.warn.find((w) => w.k !== "norate") || {}).msg || "not confirmed yet";
     out.push({ name: d.name, why });
@@ -12077,6 +12481,14 @@ async function sweepLabourAlerts(env, tid = 1, now2 = /* @__PURE__ */ new Date()
     console.error("labour alerts:", e && e.message);
     return { error: String(e && e.message || e) };
   }
+}
+async function weekInvoices(env, tid, weekStart) {
+  const out = /* @__PURE__ */ new Map();
+  try {
+    for (const r of (await tenantDB(env, tid).prepare("SELECT username, number, total, emailed_at FROM eng_invoices WHERE tenant_id=? AND week=?").bind(tid, weekStart).all()).results || []) out.set(lc(r.username), { number: r.number, total: Number(r.total) || 0, emailed: !!r.emailed_at });
+  } catch {
+  }
+  return out;
 }
 async function handle8(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
@@ -12142,6 +12554,12 @@ async function handle8(request, env, ctx, url, sess) {
     }
     return reply({ ok: true }, 200, `Withdrew their query for ${niceDay(dayStr)}`);
   }
+  if (sub === "/attention" && method === "GET") {
+    const cfg = await getCfg2(env, tid);
+    if (!cfg.officeEntryFrom) return reply({ ok: true, notes: [] });
+    const P = await loadPeople(env, tid, cfg);
+    return reply({ ok: true, notes: await attentionFor(env, tid, me, perms, cfg, P) });
+  }
   if (!canCapture) return error("Labour log access required", 403, env, request);
   const lockedFor = async (dayStr) => {
     if (isDirector) return null;
@@ -12183,12 +12601,25 @@ async function handle8(request, env, ctx, url, sess) {
         next.fuelDefault = {};
         for (const k of Object.keys(b.fuelDefault)) if (FUELS.includes(b.fuelDefault[k])) next.fuelDefault[str(k, 80)] = b.fuelDefault[k];
       }
-      if (b.alerts && typeof b.alerts === "object") next.alerts = {
-        approved: b.alerts.approved !== false,
-        exceptions: b.alerts.exceptions === true,
-        weekly: b.alerts.weekly === true,
-        exceptionsTime: hmOr(b.alerts.exceptionsTime) || next.alerts.exceptionsTime || "10:00"
-      };
+      if (b.alerts && typeof b.alerts === "object") {
+        const cur = next.alerts || {};
+        const keep = (k) => k in b.alerts ? b.alerts[k] !== false : cur[k] !== false;
+        next.alerts = {
+          approved: b.alerts.approved !== false,
+          exceptions: b.alerts.exceptions === true,
+          weekly: b.alerts.weekly === true,
+          exceptionsTime: hmOr(b.alerts.exceptionsTime) || cur.exceptionsTime || "10:00",
+          enter: keep("enter"),
+          approve: keep("approve"),
+          locked: keep("locked")
+        };
+      }
+      if ("mustAccount" in b) next.mustAccount = b.mustAccount !== false;
+      if (Array.isArray(b.absenceTypes)) {
+        const list = cleanAbsences(b.absenceTypes);
+        if (!list) return error("Keep at least one reason on the list.", 400, env, request);
+        next.absenceTypes = list;
+      }
       if ("startDate" in b) next.startDate = DATE_RE.test(String(b.startDate || "")) ? b.startDate : "";
       if ("officeEntryFrom" in b) next.officeEntryFrom = DATE_RE.test(String(b.officeEntryFrom || "")) ? mondayOf4(b.officeEntryFrom) : "";
       if ("emailDow" in b) next.emailDow = Math.round(numIn(b.emailDow, 0, 6));
@@ -12431,6 +12862,16 @@ async function handle8(request, env, ctx, url, sess) {
       payload.stops = [];
       payload.leftHome = "";
       payload.gotHome = "";
+      delete payload.leaveHours;
+      const ab = b.absence && typeof b.absence === "object" ? b.absence : b.absence ? { type: b.absence } : null;
+      const t = ab ? cfg.absenceTypes.find((x) => x.id === String(ab.type || "")) : null;
+      if (t) {
+        payload.absence = { type: t.id, label: t.label, paid: !!t.paid };
+        const why = str(ab.note, 200).trim();
+        if (why) payload.absence.note = why;
+        if (t.paid && ab.hours != null && ab.hours !== "") payload.leaveHours = numIn(ab.hours, 0, 24);
+      } else if (accountScope(cfg, dayStr) && everydaySet(cfg, P).has(lc(username)) && !await isBankDay(env, tid, dayStr))
+        return reply({ ok: false, needReason: true, error: `Pick the reason ${String(per.name).split(" ")[0]} wasn't in \u2014 every working day has to be accounted for.` }, 400);
     } else if (mode === "confirm") {
       if (missing.length) return reply({ ok: false, error: "Can't confirm yet \u2014 this day still needs " + missing.join(", ") + ".", missing, needRate: missing.includes(NEED_RATE) }, 400);
       status = wasMatched && payload.matchTo ? "matched" : "ok";
@@ -12464,7 +12905,7 @@ async function handle8(request, env, ctx, url, sess) {
       } catch {
       }
     }
-    const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
+    const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true, pinned: everydaySet(cfg, P).has(lc(username)) }, payload);
     try {
       const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr);
       for (const un of Object.keys(lv || {})) if (lc(un) === lc(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr];
@@ -12479,7 +12920,7 @@ async function handle8(request, env, ctx, url, sess) {
     } catch {
     }
     const out = finishDay(outDay, cfg, P);
-    const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? "Marked as not worked:" : mode === "reopen" ? "Reopened" : demoted ? "Edited (no longer complete \u2014 back to draft):" : "Saved a draft for";
+    const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? `Marked as not in${payload.absence ? " (" + payload.absence.label + ")" : ""}:` : mode === "reopen" ? "Reopened" : demoted ? "Edited (no longer complete \u2014 back to draft):" : "Saved a draft for";
     return reply({ ok: true, id, status, demoted, day: canMoney2 ? out : stripMoney(out) }, 200, `${verb} ${per.name} \u2014 ${niceDay(dayStr)}`);
   }
   if (sub === "/query/resolve" && method === "POST") {
@@ -12590,103 +13031,10 @@ async function handle8(request, env, ctx, url, sess) {
   if (sub === "/month" && method === "GET") {
     const monthStr = q.get("month") || londonDay().slice(0, 7);
     const { first, last } = monthRange(monthStr);
-    const { startIso } = dayWindowIso(first);
-    const { endIso } = dayWindowIso(last);
-    let srows = [], segRows = [], jobRows = [], slRows = [], leave = {};
-    try {
-      srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || [];
-    } catch {
-    }
-    try {
-      segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
-    } catch {
-    }
-    try {
-      jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || [];
-    } catch {
-    }
-    try {
-      leave = await approvedLeaveInRange(env, tid, first, last);
-    } catch {
-    }
-    if (env.SITELOG_DB) {
-      try {
-        slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || [];
-      } catch {
-      }
-    }
     const cfg = await getCfg2(env, tid);
     const P = await loadPeople(env, tid, cfg);
-    const map = {};
-    const cell = (d) => map[d] || (map[d] = { expected: /* @__PURE__ */ new Set(), confirmed: /* @__PURE__ */ new Set(), off: /* @__PURE__ */ new Set(), none: /* @__PURE__ */ new Set(), touched: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Set() });
-    for (const r of srows) {
-      const d = r.day;
-      if (!d) continue;
-      const k = lc(r.username);
-      const g = cell(d);
-      if (r.status === "off") {
-        g.off.add(k);
-        continue;
-      }
-      g.expected.add(k);
-      if (PAID(r.status)) g.confirmed.add(k);
-      else if (r.status === "none") g.none.add(k);
-      else if (stillNoSignOut(r.data)) g.held.add(k);
-      else g.touched.add(k);
-    }
-    for (const r of segRows) {
-      const d = londonDateOf(r.started_at);
-      if (!d || d < first || d > last) continue;
-      const k = lc(r.username);
-      if (k) cell(d).expected.add(k);
-    }
-    for (const r of jobRows) {
-      const d = londonDateOf(r.scheduled_at);
-      if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
-      let data = {};
-      try {
-        data = JSON.parse(r.data || "{}") || {};
-      } catch {
-      }
-      if (data.fallbackTemplate || data.seriesSkipped) continue;
-      const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
-      for (const e of engs) {
-        const u = P.nameMap[normId(e)];
-        if (u) cell(d).expected.add(lc(u));
-      }
-    }
-    for (const r of slRows) {
-      const d = londonDateOf(r.check_in_at);
-      const u = sitelogWho(P, r);
-      if (d && u && d >= first && d <= last) {
-        cell(d).expected.add(lc(u));
-        if (Number(r.nosign)) cell(d).held.add(lc(u));
-      }
-    }
-    for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) {
-      if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) {
-        map[d].off.add(lc(un));
-      }
-    }
-    const days = {};
-    for (const d of Object.keys(map)) {
-      const g = map[d];
-      const resolved = (k) => g.confirmed.has(k) || g.none.has(k) || g.off.has(k);
-      let outstanding = 0, held = 0;
-      for (const k of g.expected) {
-        if (resolved(k)) continue;
-        if (g.held.has(k) && !g.touched.has(k)) held++;
-        else outstanding++;
-      }
-      let expected = [...g.expected].filter((k) => !g.none.has(k) && !g.off.has(k)).length;
-      if (cfg.startDate && d < cfg.startDate) {
-        outstanding = 0;
-        held = 0;
-        expected = g.confirmed.size;
-      }
-      days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size, held, outstanding };
-    }
-    return reply({ ok: true, month: monthStr, days, canMoney: canMoney2, startDate: cfg.startDate || "" });
+    const t = await rangeTally(env, tid, first, last, cfg, P);
+    return reply({ ok: true, month: monthStr, days: t.days, canMoney: canMoney2, startDate: cfg.startDate || "" });
   }
   if (sub === "/week" && method === "GET") {
     const weekStart = mondayOf4(DATE_RE.test(q.get("week") || "") ? q.get("week") : londonDay());
@@ -12704,6 +13052,35 @@ async function handle8(request, env, ctx, url, sess) {
     }
     const drift = !!(frozen && frozen.sheet && fingerprint(frozen) !== fingerprint(Object.assign({}, live, { office: Array.isArray(frozen.office) ? office : void 0 })));
     const queries = (await queriesIn(env, tid, days[0], days[6], { openOnly: true })).map((x) => Object.assign({ name: (P.person(x.username) || {}).name || x.username }, x));
+    let account = { on: false, missing: [] };
+    try {
+      account = await weekAccount(env, tid, weekStart, cfg, P);
+    } catch {
+    }
+    const officeEntered = !!cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom;
+    const invoices = [];
+    if (officeEntered) {
+      const inv = await weekInvoices(env, tid, weekStart);
+      let eng = { byUser: {} };
+      try {
+        eng = await getCfg(env, tid);
+      } catch {
+      }
+      const shown = status !== "open" && frozen && frozen.sheet ? frozen.sheet : live.sheet;
+      for (const p of shown) {
+        if (p.employment !== "Self-employed") continue;
+        const x = inv.get(lc(p.username)), auto = !!((eng.byUser || {})[p.username] || {}).autoInvoice;
+        if (!x && !auto && status === "open") continue;
+        invoices.push({
+          username: p.username,
+          name: p.name,
+          auto,
+          number: x ? x.number : null,
+          emailed: !!(x && x.emailed),
+          stale: !!(x && status !== "open" && Math.abs(x.total - invoiceTotal(p)) > 5e-3)
+        });
+      }
+    }
     return reply({
       ok: true,
       weekStart,
@@ -12714,6 +13091,10 @@ async function handle8(request, env, ctx, url, sess) {
       office,
       queries,
       canMoney: canMoney2,
+      account,
+      invoices,
+      officeEntered,
+      absenceTypes: cfg.absenceTypes,
       officeEntryFrom: cfg.officeEntryFrom || "",
       approvedBy: wk ? wk.approved_by : null,
       approvedAt: wk ? wk.approved_at : null,
@@ -12735,6 +13116,13 @@ async function handle8(request, env, ctx, url, sess) {
         error: `${openQ.length} quer${openQ.length > 1 ? "ies from engineers have" : "y from an engineer has"} not been answered yet.`,
         openQueries: openQ.map((x) => ({ id: x.id, day: x.day, name: (P.person(x.username) || {}).name || x.username, text: x.text }))
       }, 409);
+    const account = await weekAccount(env, tid, weekStart, cfg, P);
+    if (account.missing.length)
+      return reply({
+        ok: false,
+        error: `${account.missing.length} working day${account.missing.length > 1 ? "s are" : " is"} not accounted for \u2014 enter the day, or pick the reason they weren't in.`,
+        unaccounted: account.missing
+      }, 409);
     const sheet = Object.assign({ days }, await buildSheet(env, tid, days[0], days[6], cfg, P));
     try {
       sheet.office = await officeRows(env, tid, weekStart);
@@ -12742,7 +13130,7 @@ async function handle8(request, env, ctx, url, sess) {
       sheet.office = [];
     }
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
-    const before = await db.prepare("SELECT status FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    const before = await db.prepare("SELECT status, data FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
     await db.prepare(`INSERT INTO labour_week (id,tenant_id,week_start,status,data,approved_by,approved_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status='approved', data=excluded.data, approved_by=excluded.approved_by, approved_at=excluded.approved_at, run_by=NULL, run_at=NULL, updated_at=excluded.updated_at`).bind(weekStart, tid, weekStart, "approved", JSON.stringify(sheet), me, now2, now2).run();
@@ -12760,18 +13148,66 @@ async function handle8(request, env, ctx, url, sess) {
       if (ctx && ctx.waitUntil) ctx.waitUntil(run);
       else await run;
     }
-    if (cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom && !(before && before.status && before.status !== "open")) {
-      const tellSE = (async () => {
-        try {
-          const names = (sheet.sheet || []).filter((p) => p.employment === "Self-employed" && (p.worked || p.leaveHours) && (P.person(p.username) || {}).active).map((p) => p.username);
-          await pushTo(env, tid, names, { title: "\u2713 Your hours are approved", body: `Week of ${niceDay(weekStart)} \u2014 check them and send your invoice.`, url: "/engineer-timesheet.html?week=" + weekStart, tag: ("lappr:" + weekStart).slice(0, 60) });
-        } catch {
+    const officeEntered = !!cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom;
+    const reapproved = !!(before && before.status && before.status !== "open");
+    const autoInvoices = [], staleInvoices = [];
+    if (officeEntered) {
+      const done = resolveTag(env, tid, "labour-approve:" + weekStart, { body: `Week of ${niceDay(weekStart)} \u2014 approved by ${(P.person(me) || {}).name || me}.` });
+      if (ctx && ctx.waitUntil) ctx.waitUntil(done);
+      else await done;
+      STATE_MEMO.delete(tid);
+      const inv = await weekInvoices(env, tid, weekStart);
+      let eng = { byUser: {} };
+      try {
+        eng = await getCfg(env, tid);
+      } catch {
+      }
+      for (const p of sheet.sheet || []) {
+        if (p.employment !== "Self-employed") continue;
+        const per = P.person(p.username);
+        if (!per || per.extra || per.active === false) continue;
+        const have = inv.get(lc(p.username));
+        if (have) {
+          if (Math.abs(have.total - invoiceTotal(p)) > 5e-3) staleInvoices.push({ username: p.username, name: p.name, number: have.number });
+          continue;
         }
-      })();
-      if (ctx && ctx.waitUntil) ctx.waitUntil(tellSE);
-      else await tellSE;
+        if (!((eng.byUser || {})[p.username] || {}).autoInvoice) continue;
+        if (!(p.worked || p.leaveHours) || p.noCost || p.noRate || !(invoiceTotal(p) > 0)) continue;
+        try {
+          const r = await createApprovedInvoice(env, tid, p.username, weekStart, { auto: true });
+          if (r && r.ok) autoInvoices.push({ username: p.username, name: p.name, number: r.number });
+          else autoInvoices.push({ username: p.username, name: p.name, error: r && r.error || "could not be made" });
+        } catch (e) {
+          autoInvoices.push({ username: p.username, name: p.name, error: String(e && e.message || e) });
+        }
+      }
+      if (cfg.alerts.locked !== false) {
+        const was = new Map(((reapproved && safeParse(before.data) || {}).sheet || []).map((p) => [lc(p.username), lockKey(weekStart, p)]));
+        const made = new Map(autoInvoices.filter((x) => x.number).map((x) => [lc(x.username), x.number]));
+        const by = (P.person(me) || {}).name || me;
+        const tell = (async () => {
+          for (const p of sheet.sheet || []) {
+            const per = P.person(p.username);
+            if (!per || per.extra || per.active === false) continue;
+            if (!(p.worked || p.leaveHours || p.absDays)) continue;
+            const k = lc(p.username), changed = reapproved && was.get(k) !== lockKey(weekStart, p);
+            if (reapproved && !changed) continue;
+            const hrs = hmTxt(p.paidMins) + (p.leaveHours ? ` + ${p.leaveHours}h leave` : "");
+            const se = p.employment === "Self-employed";
+            const tail = !se ? "" : made.has(k) ? ` Invoice ${made.get(k)} has been sent for you.` : inv.has(k) ? "" : " Check them and send your invoice.";
+            await pushTo(env, tid, [per.username], {
+              title: reapproved ? "\u{1F512} Your hours were updated" : "\u{1F512} Your hours are locked in",
+              body: `Week of ${niceDay(weekStart)}: ${hrs} \u2014 approved by ${by}.${tail}`,
+              url: "/engineer-timesheet.html?week=" + weekStart,
+              tag: ("lappr:" + weekStart).slice(0, 60)
+            });
+          }
+        })();
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
+        else await tell;
+      }
     }
-    return reply({ ok: true, weekStart, status: "approved", notified }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
+    return reply({ ok: true, weekStart, status: "approved", notified, autoInvoices, staleInvoices }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
   }
   if (sub === "/payroll" && method === "GET") {
     const weekStart = mondayOf4(DATE_RE.test(q.get("week") || "") ? q.get("week") : londonDay());
@@ -12848,18 +13284,19 @@ async function handle8(request, env, ctx, url, sess) {
       } else row = byCode(q.get("code"));
       return reply({ ok: true, from: rep.from, to: rep.to, row, pending: rep.pending, poLinked: rep.poLinked });
     }
+    const detail = q.get("detail") === "1";
     const slim = rep.rows.map((r) => {
       const o = Object.assign({}, r);
       delete o.byDay;
       delete o.pos;
-      o.people = r.people.map((p) => p.name);
+      if (!detail) o.people = r.people.map((p) => p.name);
       return o;
     });
     return reply({ ok: true, from: rep.from, to: rep.to, rows: slim, totals: rep.totals, pending: rep.pending, poLinked: rep.poLinked });
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY2, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_CFG, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc, r2, normId, naive, DATE_RE, HM_RE, NO_EFF, defRule, ruleOfDay, rulesOf, fuelDefaultFor, NEED_RATE, hmOr, str, numIn, COOP_CLIENTS, ELS_CLIENTS, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, escH, niceDay, __test;
+var CFG_KEY2, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc, r2, normId, naive, DATE_RE, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, NEED_RATE, hmOr, str, numIn, COOP_CLIENTS, ELS_CLIENTS, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay, invoiceTotal, __test;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -12871,7 +13308,25 @@ var init_labour = __esm({
     init_costing();
     CFG_KEY2 = (tid) => `labour:cfg:${tid}`;
     ALERT_KEY = (tid) => `labour:alerted:${tid}`;
-    DEFAULT_ALERTS = { approved: true, exceptions: false, exceptionsTime: "10:00", weekly: false };
+    DEFAULT_ALERTS = {
+      approved: true,
+      exceptions: false,
+      exceptionsTime: "10:00",
+      weekly: false,
+      enter: true,
+      // the office is reminded (hourly) until the previous working day's hours are all in
+      approve: true,
+      // the directors are reminded from Monday morning until last week is approved
+      locked: true
+    };
+    DEFAULT_ABSENCES = [
+      { id: "unpaid", label: "Unpaid leave", paid: false },
+      { id: "sick", label: "Sick", paid: false },
+      { id: "paternity", label: "Paternity leave", paid: false },
+      { id: "compassionate", label: "Compassionate leave", paid: false },
+      { id: "training", label: "College / training", paid: true },
+      { id: "notneeded", label: "Not needed that day", paid: false }
+    ];
     DEFAULT_CFG = {
       fuelCompanyPerMile: 0.5,
       // 🚐 company van — cost to us
@@ -12899,8 +13354,12 @@ var init_labour = __esm({
       // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
       startDate: "",
       // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
-      officeEntryFrom: ""
+      officeEntryFrom: "",
       // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
+      mustAccount: true,
+      // everyday people: every working day needs a confirmed day, booked holiday, or a reason (office-entered weeks)
+      absenceTypes: null
+      // [{id,label,paid}] — the reasons the office can pick (null = DEFAULT_ABSENCES)
     };
     PAY_RULES = ["door", "capped", "onsite"];
     FUELS = ["company", "allowance", "none"];
@@ -12931,6 +13390,16 @@ var init_labour = __esm({
     };
     defRule = (cfg, P, username) => PAY_RULES.includes(cfg.payRules[username]) ? cfg.payRules[username] : (P.person(username) || {}).extra ? "onsite" : "door";
     ruleOfDay = (d, cfg, P, username) => d && d.basis === "site" ? "onsite" : defRule(cfg, P, username);
+    accountScope = (cfg, dayStr) => !!(cfg && cfg.mustAccount && cfg.officeEntryFrom && DATE_RE.test(dayStr || "") && mondayOf4(dayStr) >= cfg.officeEntryFrom && !isWeekend(dayStr) && !(cfg.startDate && dayStr < cfg.startDate));
+    isBankDay = async (env, tid, dayStr) => {
+      try {
+        const b = await bankHolidaysInRange(env, tid, dayStr, dayStr);
+        return !!(b && b[dayStr]);
+      } catch {
+        return false;
+      }
+    };
+    absenceOf = (d) => d && d.absence && d.absence.type ? d.absence : null;
     rulesOf = (e) => ({
       rateType: e.rateType === "day" ? "day" : "hour",
       commute: e.commute ? e.commuteMins || 30 : 0,
@@ -12976,7 +13445,7 @@ var init_labour = __esm({
     DEAD_JOB = (s) => /cancel/i.test(String(s || ""));
     EMP_ORDER = { "Employed": 0, "Self-employed": 1, "Additional": 2 };
     fingerprint = (sh) => JSON.stringify([
-      (sh && sh.sheet || []).map((p) => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0]),
+      (sh && sh.sheet || []).map((p) => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0, p.absDays || 0]),
       sh && Array.isArray(sh.office) ? sh.office.map((o) => [lc(o.username), Math.round(o.paid || 0)]) : null
     ]);
     queryId = (dayStr, username) => `${dayStr}:${lc(username)}`;
@@ -13034,9 +13503,36 @@ var init_labour = __esm({
       if (code) return { type: "site", key: "c:" + code };
       return { type: "site", key: "n:" + String(s.name || "").trim().toLowerCase() };
     };
+    STATE_MEMO = /* @__PURE__ */ new Map();
+    ENTER_FROM_HOUR = 8;
+    APPROVE_FROM_HOUR = 7;
+    REMIND_TO_HOUR = 17;
+    nowOf = (env) => env && env.__labourNow ? new Date(env.__labourNow) : /* @__PURE__ */ new Date();
+    lockKey = (week, row) => `${week}|${Math.round(row && row.paidMins || 0)}|${Number(row && row.leaveHours || 0)}|${Math.round((Number(row && row.total) || 0) * 100)}`;
+    REMIND_KEY = (tid) => `labour:reminded:${tid}`;
     escH = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     niceDay = (d) => (/* @__PURE__ */ new Date(d + "T12:00:00Z")).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-    __test = { computeDay, missingFor, warnFor, allocateDay, buildJobCosts, everydaySet, workCatFor, prevWorkingDay, nearestJobDay, jobDesc, NO_EFF, clearPickMemo: () => PICK_MEMO.clear() };
+    invoiceTotal = (p) => r2((Number(p && (p.total != null ? p.total : p.pay)) || 0) + (Number(p && p.fuel) || 0));
+    __test = {
+      computeDay,
+      missingFor,
+      warnFor,
+      allocateDay,
+      buildJobCosts,
+      everydaySet,
+      workCatFor,
+      prevWorkingDay,
+      nearestJobDay,
+      jobDesc,
+      NO_EFF,
+      clearPickMemo: () => PICK_MEMO.clear(),
+      clearState: () => STATE_MEMO.clear(),
+      accountScope,
+      rangeTally,
+      weekAccount,
+      labourState,
+      cleanAbsences
+    };
   }
 });
 
@@ -13788,7 +14284,10 @@ function effectiveCfg(cfg, u) {
     homePostcode: String(mine.homePostcode || "").toUpperCase(),
     details: Array.isArray(mine.details) ? mine.details : [],
     // extra lines under their name on the invoice
-    nextNumber: Number(mine.nextNumber) || null
+    nextNumber: Number(mine.nextNumber) || null,
+    // Self-employed, office-entered weeks: make and send my invoice by itself the
+    // moment a director approves my hours (the person switches this on themselves).
+    autoInvoice: mine.autoInvoice === true
   };
 }
 function cleanDays(monday, days) {
@@ -14590,7 +15089,9 @@ async function sweepTimesheetReminders(env, tid = 1) {
     pm.setUTCDate(pm.getUTCDate() - 7);
     const prevMon = pm.toISOString().slice(0, 10);
     const dl = tsDeadlineFor(prevMon, cfg);
-    if (Date.now() > dl.ms + 24 * 36e5) return;
+    const entryFrom = await officeEntryFrom(env, tid);
+    const officeWk = !!entryFrom && prevMon >= entryFrom;
+    if (!officeWk && Date.now() > dl.ms + 24 * 36e5) return;
     const key = "ts:reminded:" + tid;
     let sent = [];
     try {
@@ -14601,7 +15102,6 @@ async function sweepTimesheetReminders(env, tid = 1) {
     const slot = prevMon + ":" + L2.date;
     if (sent.includes(slot)) return;
     const { results: users } = await env.DB.prepare("SELECT username FROM users WHERE tenant_id=? AND status='Active'").bind(tid).all();
-    const entryFrom = await officeEntryFrom(env, tid);
     for (const u of users || []) {
       const st = await reminderStateFor(env, tid, cfg, u.username, prevMon, entryFrom);
       if (st.mode === "off" || !st.due) continue;
@@ -15012,6 +15512,51 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
   doc.text(L2, y, "Generated via the Mostlane Portal on " + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ".", { size: 8, grey: true });
   return doc.bytes();
 }
+async function createApprovedInvoice(env, tid, username, monday, opts = {}) {
+  await ensureTables2(env);
+  const u = await userRow(env, tid, username);
+  if (!u || !isSelfEmployed(u)) return { ok: false, status: 403, error: "Invoices are only for self-employed engineers." };
+  const existing = await invoiceFor(env, tid, username, monday);
+  if (existing) return { ok: false, status: 409, error: "Invoice " + existing.number + " already exists for this week.", existing: existing.number };
+  const { approvedWeekFor: approvedWeekFor2 } = await Promise.resolve().then(() => (init_labour(), labour_exports));
+  const ap = await approvedWeekFor2(env, tid, username, monday);
+  if (!ap.approved) return { ok: false, status: 409, error: "Your hours for this week haven't been approved yet \u2014 you can send your invoice once a director has approved them." };
+  const row = ap.row;
+  if (!row || !(row.worked || row.leaveHours)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
+  if (row.noCost) return { ok: false, status: 400, error: "This week isn't paid by Mostlane directly \u2014 speak to the office." };
+  if (row.noRate) return { ok: false, status: 400, error: "No pay rate is set for you \u2014 ask the office to add it, then the week needs approving again." };
+  const cfg = await getCfg(env, tid);
+  const p22 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const labour = p22(row.total != null ? row.total : row.pay), mileagePay = p22(row.fuel), total = p22(labour + mileagePay);
+  const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
+  const effI = effectiveCfg(cfg, u);
+  const number = await nextInvoiceNumber(env, tid, username, effI);
+  const pdf = buildSheetInvoicePdf({
+    number,
+    name: displayName(u),
+    details: effI.details,
+    company: cfg.defaults.company,
+    monday,
+    row,
+    lines: ap.lines,
+    miles,
+    labour,
+    mileagePay,
+    total,
+    approvedBy: ap.approvedBy,
+    approvedAt: ap.approvedAt
+  });
+  const key = `${INV_PREFIX(tid)}${encodeURIComponent(username)}/INV-${number}-${monday}.pdf`;
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  await env.JOB_FILES.put(key, pdf, {
+    httpMetadata: { contentType: "application/pdf" },
+    customMetadata: { by: opts.auto ? "auto-invoice" : username, number: String(number), week: monday, at, source: "daily-labour" }
+  });
+  await env.DB.prepare(
+    "INSERT INTO eng_invoices (tenant_id, username, number, week, hours, miles, labour, mileage, total, r2_key, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(tid, username, number, monday, p22((row.paidMins || 0) / 60), miles, labour, mileagePay, total, key, at).run();
+  return { ok: true, number, total, key };
+}
 async function handle9(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/ts(?=\/|$)/, "") || "/";
@@ -15080,6 +15625,16 @@ async function handle9(request, env, ctx, url, sess) {
     if ("rateType" in b && (b.rateType === "hour" || b.rateType === "day")) mine.rateType = b.rateType;
     await saveCfg2(env, tid, cfg);
     return json({ ok: true }, {}, env, request);
+  }
+  if (sub === "/auto-invoice" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const u = await userRow(env, tid, me);
+    if (!isSelfEmployed(u)) return error("Auto-invoice is only for self-employed engineers.", 403, env, request);
+    const mine = cfg.byUser[me] || (cfg.byUser[me] = {});
+    if (b.on === true) mine.autoInvoice = true;
+    else delete mine.autoInvoice;
+    await saveCfg2(env, tid, cfg);
+    return json({ ok: true, autoInvoice: mine.autoInvoice === true }, { headers: { "X-Audit-Note": encodeURIComponent(`Turned auto-invoice ${b.on === true ? "on" : "off"}`) } }, env, request);
   }
   if (sub === "/outstanding" && method === "GET") {
     const curMon = mondayOf5((/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
@@ -15738,42 +16293,9 @@ async function handle9(request, env, ctx, url, sess) {
     const existing = await invoiceFor(env, tid, me, monday);
     if (existing) return error("Invoice " + existing.number + " already exists for this week.", 409, env, request);
     if (officeWeek(monday)) {
-      const { approvedWeekFor: approvedWeekFor2 } = await Promise.resolve().then(() => (init_labour(), labour_exports));
-      const ap = await approvedWeekFor2(env, tid, me, monday);
-      if (!ap.approved) return error("Your hours for this week haven't been approved yet \u2014 you can send your invoice once a director has approved them.", 409, env, request);
-      const row = ap.row;
-      if (!row || !(row.worked || row.leaveHours)) return error("There are no approved hours for you this week.", 400, env, request);
-      if (row.noCost) return error("This week isn't paid by Mostlane directly \u2014 speak to the office.", 400, env, request);
-      if (row.noRate) return error("No pay rate is set for you \u2014 ask the office to add it, then the week needs approving again.", 400, env, request);
-      const p22 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-      const labour = p22(row.total != null ? row.total : row.pay), mileagePay = p22(row.fuel), total = p22(labour + mileagePay);
-      const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
-      const effI = effectiveCfg(cfg, u);
-      const number2 = await nextInvoiceNumber(env, tid, me, effI);
-      const pdf2 = buildSheetInvoicePdf({
-        number: number2,
-        name: displayName(u),
-        details: effI.details,
-        company: cfg.defaults.company,
-        monday,
-        row,
-        lines: ap.lines,
-        miles,
-        labour,
-        mileagePay,
-        total,
-        approvedBy: ap.approvedBy,
-        approvedAt: ap.approvedAt
-      });
-      const key2 = `${INV_PREFIX(tid)}${encodeURIComponent(me)}/INV-${number2}-${monday}.pdf`;
-      await env.JOB_FILES.put(key2, pdf2, {
-        httpMetadata: { contentType: "application/pdf" },
-        customMetadata: { by: me, number: String(number2), week: monday, at: (/* @__PURE__ */ new Date()).toISOString(), source: "daily-labour" }
-      });
-      await env.DB.prepare(
-        "INSERT INTO eng_invoices (tenant_id, username, number, week, hours, miles, labour, mileage, total, r2_key, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-      ).bind(tid, me, number2, monday, p22((row.paidMins || 0) / 60), miles, labour, mileagePay, total, key2, (/* @__PURE__ */ new Date()).toISOString()).run();
-      return json({ ok: true, number: number2, total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", key2) }, {}, env, request);
+      const r = await createApprovedInvoice(env, tid, me, monday);
+      if (!r.ok) return error(r.error, r.status || 400, env, request);
+      return json({ ok: true, number: r.number, total: r.total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", r.key) }, {}, env, request);
     }
     if (b.rate != null) {
       const n = parseFloat(b.rate);
@@ -62050,6 +62572,7 @@ var worker = {
     ctx.waitUntil(sweepStatusNudges(env, 1).catch((e) => console.error("scheduled status nudges:", e)));
     ctx.waitUntil(sweepFallbacks(env, 1).catch((e) => console.error("scheduled fallback sweep:", e)));
     ctx.waitUntil(sweepLabourAlerts(env, 1).catch((e) => console.error("scheduled labour alerts:", e)));
+    ctx.waitUntil(sweepLabourReminders(env, 1).catch((e) => console.error("scheduled labour reminders:", e)));
     ctx.waitUntil(sweepOffloadRaSigs(env, 1).catch((e) => console.error("scheduled RA-signature offload:", e)));
     ctx.waitUntil(runHealthChecks(env, 1).catch((e) => console.error("scheduled health probe:", e)));
     ctx.waitUntil(sweepSitelogTimesheets(env, 1).catch((e) => console.error("scheduled sitelog timesheets:", e)));

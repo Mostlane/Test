@@ -34,13 +34,26 @@ import { permissionsFor } from "../lib/auth.js";
 import { tenantDB } from "../lib/tenantdb.js";
 import { onceMigration } from "../lib/once.js";
 import { approvedLeaveInRange, bankHolidaysInRange } from "./holidays.js";
-import { getCfg as getEngCfg, effectiveCfg, dayCalc, patchUserCfg } from "./timesheets.js";   // the ONE pay-rule store
+import { getCfg as getEngCfg, effectiveCfg, dayCalc, patchUserCfg, createApprovedInvoice } from "./timesheets.js";   // the ONE pay-rule store (+ the invoice made from approved hours)
 import { loadRegister, resolveSiteCode, resolveSite } from "./costing.js";                    // SiteLog site name/code → the portal site
 
 const CFG_KEY = tid => `labour:cfg:${tid}`;
 const ALERT_KEY = tid => `labour:alerted:${tid}`;
 
-const DEFAULT_ALERTS = { approved: true, exceptions: false, exceptionsTime: "10:00", weekly: false };
+const DEFAULT_ALERTS = { approved: true, exceptions: false, exceptionsTime: "10:00", weekly: false,
+  enter: true,     // the office is reminded (hourly) until the previous working day's hours are all in
+  approve: true,   // the directors are reminded from Monday morning until last week is approved
+  locked: true };  // each person is told when their hours are approved and locked in
+// Why someone on the everyday list wasn't in (Holiday is NOT here — it comes from
+// the holiday system). `paid` = paid at their normal rate, hours typed by the office.
+const DEFAULT_ABSENCES = [
+  { id: "unpaid", label: "Unpaid leave", paid: false },
+  { id: "sick", label: "Sick", paid: false },
+  { id: "paternity", label: "Paternity leave", paid: false },
+  { id: "compassionate", label: "Compassionate leave", paid: false },
+  { id: "training", label: "College / training", paid: true },
+  { id: "notneeded", label: "Not needed that day", paid: false },
+];
 const DEFAULT_CFG = {
   fuelCompanyPerMile: 0.50,   // 🚐 company van — cost to us
   fuelAllowancePerMile: 0.45, // 💷 own vehicle — allowance paid to them
@@ -56,6 +69,8 @@ const DEFAULT_CFG = {
   noCost: {},                 // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
   startDate: "",              // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
   officeEntryFrom: "",        // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
+  mustAccount: true,          // everyday people: every working day needs a confirmed day, booked holiday, or a reason (office-entered weeks)
+  absenceTypes: null,         // [{id,label,paid}] — the reasons the office can pick (null = DEFAULT_ABSENCES)
 };
 const PAY_RULES = ["door", "capped", "onsite"];
 const FUELS = ["company", "allowance", "none"];
@@ -115,7 +130,21 @@ async function getCfg(env, tid) {
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf(cfg.officeEntryFrom) : "";
+  cfg.mustAccount = cfg.mustAccount !== false;
+  cfg.absenceTypes = cleanAbsences(cfg.absenceTypes) || DEFAULT_ABSENCES.map(a => Object.assign({}, a));
   return cfg;
+}
+// The reason list as stored: unique ids, short labels (null = nothing usable → defaults).
+function cleanAbsences(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [], seen = new Set();
+  for (const a of list.slice(0, 20)) {
+    const label = String((a && a.label) || "").trim().slice(0, 40); if (label.length < 2) continue;
+    let id = String((a && a.id) || "").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) || label.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24) || "reason";
+    while (seen.has(id)) id += "x";
+    seen.add(id); out.push({ id, label, paid: !!(a && a.paid) });
+  }
+  return out.length ? out : null;
 }
 async function saveCfg(env, tid, cfg) {
   const db = tenantDB(env, tid);
@@ -249,6 +278,15 @@ const defRule = (cfg, P, username) => PAY_RULES.includes(cfg.payRules[username])
 // travel recorded, so ONLY the time on site counts whatever the person's rule.
 // (Taking the mark off the day puts it back on the person's own rule.)
 const ruleOfDay = (d, cfg, P, username) => (d && d.basis === "site") ? "onsite" : defRule(cfg, P, username);
+// "Every working day accounted for" — where the rule applies: a working day, in
+// a week the office enters, on or after Daily Labour's start date. (Bank holidays
+// are taken out by the caller, which holds the bank-holiday list.) It covers the
+// EVERYDAY people only: each such day needs their confirmed day, a holiday booked
+// in the holiday system, or a reason picked from the list.
+const accountScope = (cfg, dayStr) => !!(cfg && cfg.mustAccount && cfg.officeEntryFrom && DATE_RE.test(dayStr || "")
+  && mondayOf(dayStr) >= cfg.officeEntryFrom && !isWeekend(dayStr) && !(cfg.startDate && dayStr < cfg.startDate));
+const isBankDay = async (env, tid, dayStr) => { try { const b = await bankHolidaysInRange(env, tid, dayStr, dayStr); return !!(b && b[dayStr]); } catch { return false; } };
+const absenceOf = d => (d && d.absence && d.absence.type) ? d.absence : null;
 const rulesOf = e => ({ rateType: e.rateType === "day" ? "day" : "hour",
   commute: e.commute ? (e.commuteMins || 30) : 0,
   lunch: e.lunch ? (e.lunchMins || 30) : 0, lunchAfterH: e.lunchThresholdH || 6,
@@ -1237,6 +1275,8 @@ function finishDay(d, cfg, P) {
   d.noCost = !!e.noCost;
   // A SiteLog sign-in with no sign-out: flagged until someone types the finish in.
   d.noSign = live && !PAID(d.status) && d.stops.some(s => s.noSignOut && !s.leave);
+  // "Didn't work" with no reason, for someone who works every day: still to be accounted for.
+  d.needReason = d.status === "none" && !absenceOf(d) && !!d.pinned && accountScope(cfg, d.day);
   return d;
 }
 
@@ -1292,14 +1332,15 @@ async function buildSheet(env, tid, from, to, cfg, P) {
         employment: (per && per.employment) || "Employed", rateType: e.rateType === "day" ? "day" : "hour", noRate: !e.rate && !e.noCost, noCost: !!e.noCost,
         rate: e.noCost ? null : (e.rate || null), otMult: e.overtimeMult || 0,
         worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0,
-        leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, perDay: {} };
+        leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, absDays: 0, absences: {}, perDay: {} };
       people.set(k, p);
     }
     return p;
   };
   for (const r of rows) {
     const d = shapeDay(r); const k = lc(d.username); if (!k) continue;
-    if (d.leaveHours != null) { if (!storedLeave.has(k)) storedLeave.set(k, {}); storedLeave.get(k)[d.day] = Number(d.leaveHours) || 0; }
+    const ab = d.status === "none" ? absenceOf(d) : null;   // "wasn't in" with a reason picked by the office
+    if (d.leaveHours != null && !ab) { if (!storedLeave.has(k)) storedLeave.set(k, {}); storedLeave.get(k)[d.day] = Number(d.leaveHours) || 0; }
     if (d.status === "off") continue;                       // a leave-only row — handled by the overlay below
     const p = rowFor(d.username);
     if (PAID(d.status)) {
@@ -1312,7 +1353,20 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       // The sheet's Fuel column is what is PAID to the person (own-vehicle allowance) — a company van's fuel is a job cost, not pay.
       p.otPay += c.otPay || 0; p.fuel += c.fuelPaid || 0; p.miles += c.miles || 0;
       p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuelPaid || 0, miles: c.miles || 0 };
-    } else if (d.status === "none") { p.perDay[d.day] = { status: "none" }; }
+    } else if (d.status === "none") {
+      if (ab) {
+        // A named absence. Paid at the normal rate only where the reason says so
+        // (hours typed by the office); everything else is recorded, not paid here.
+        p.absDays++; p.absences[ab.label] = (p.absences[ab.label] || 0) + 1;
+        let hours = null;
+        if (ab.paid) {
+          hours = d.leaveHours != null ? (Number(d.leaveHours) || 0) : null;
+          if (hours == null) p.leaveMissing++;
+          else { const e = P.effOf(d.username); p.leaveHours += hours; if (e.rate && e.rateType !== "day") p.leavePay += hours * e.rate; }
+        }
+        p.perDay[d.day] = { status: "none", absence: ab.label, paid: !!ab.paid, hours };
+      } else p.perDay[d.day] = { status: "none" };
+    }
     else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
   }
   // Leave overlay.
@@ -1331,6 +1385,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     for (const date of dates) {
       const lv = mine[date], bh = (!e.selfEmployed && bank[date]) ? bank[date] : null;
       if (!lv && !bh) continue;
+      { const pp = people.get(k); if (pp && pp.perDay[date] && pp.perDay[date].absence) continue; }   // the office gave that day its own reason
       const has = stored[date] != null ? stored[date] : (ts[date] != null ? ts[date] : null);
       if (workedOn.has(k + "|" + date) && has == null) continue;     // they worked it — paid as a worked day (a part-day's leave hours still count once entered)
       if (isWeekend(date) && has == null) continue;                   // leave spans carry weekends; not paid days
@@ -1345,18 +1400,18 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.perDay[date] = { status: "off", leave: type, half, hours };
     }
   }
-  const sheet = [...people.values()].filter(p => p.worked || p.pending || p.leaveDays).map(p => {
+  const sheet = [...people.values()].filter(p => p.worked || p.pending || p.leaveDays || p.absDays).map(p => {
     p.pay = r2(p.pay); p.otPay = r2(p.otPay); p.fuel = r2(p.fuel); p.leavePay = r2(p.leavePay); p.total = r2(p.pay + p.leavePay);
     return p;
   }).sort((a, b) => (EMP_ORDER[a.employment] ?? 9) - (EMP_ORDER[b.employment] ?? 9) || String(a.name).localeCompare(String(b.name)));
-  const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, total: 0, noRate: 0 };
+  const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, absDays: 0, total: 0, noRate: 0 };
   const totals = sheet.reduce((t, p) => { for (const k of Object.keys(zero)) t[k] += (k === "noRate" ? ((p.noRate && (p.worked || p.leaveHours)) ? 1 : 0) : (Number(p[k]) || 0)); return t; }, Object.assign({}, zero));
   for (const k of ["pay", "otPay", "fuel", "leavePay", "total"]) totals[k] = r2(totals[k]);
   return { sheet, totals };
 }
 const EMP_ORDER = { "Employed": 0, "Self-employed": 1, "Additional": 2 };
 // What "has anything changed since approval?" compares — hours, pay AND leave per person.
-const fingerprint = sh => JSON.stringify([((sh && sh.sheet) || []).map(p => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0]),
+const fingerprint = sh => JSON.stringify([((sh && sh.sheet) || []).map(p => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0, p.absDays || 0]),
   (sh && Array.isArray(sh.office)) ? sh.office.map(o => [lc(o.username), Math.round(o.paid || 0)]) : null]);
 // Office staff for a week — straight from the office clock (seconds). `awaiting`
 // = auto-stopped days whose finish the person has not confirmed yet.
@@ -1434,8 +1489,19 @@ async function myWeek(env, tid, who, monday, cfg, P) {
         doorMins: c.dd, onSiteMins: c.onSite, travelMins: c.travelMin, miles: d.fuel === "allowance" ? (c.miles || 0) : 0 });
       tot.worked++; if (paid != null) tot.paidMins += paid; tot.otMins += ot; tot.miles += o.miles;
       if (showMoney && fd && PAID(fd.status)) { o.pay = fd.pay; o.fuel = fd.fuel || 0; }
-    } else if (d && d.status === "none") { o.state = "none"; }
-    if (o.state !== "entered" && (lv || bh)) {
+    } else if (d && d.status === "none") {
+      o.state = "none";
+      const ab = absenceOf(d);
+      if (ab) {
+        o.absence = ab.label;
+        if (ab.paid) {
+          const hours = (fd && fd.status === "none" && fd.hours != null) ? fd.hours : (d.leaveHours != null ? Number(d.leaveHours) : null);
+          o.state = "leave"; o.leave = { type: ab.label, half: "", hours: hours == null ? null : hours, absence: true };
+          if (hours != null) tot.leaveHours += Number(hours) || 0;
+        }
+      }
+    }
+    if (o.state !== "entered" && !o.absence && (lv || bh)) {
       const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : null);
       o.state = "leave"; o.leave = { type: bh ? (bh.label || "Bank holiday") : (lv.type || "Holiday"), half: (!bh && lv && lv.half) || "", hours: hours == null ? null : hours };
       if (hours != null) tot.leaveHours += Number(hours) || 0;
@@ -1473,6 +1539,7 @@ export async function approvedWeekFor(env, tid, username, monday) {
       const names = d ? [...new Set((d.stops || []).filter(s => s.kind !== "supplier").map(s => s.name || s.code).filter(Boolean))] : [];
       out.lines.push({ date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? (pd.miles || 0) : 0 });
     } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
+    else if (pd.status === "none" && pd.paid && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.absence || "Leave", hours: Number(pd.hours) });
   }
   return out;
 }
@@ -1731,6 +1798,193 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   return { from, to, rows: out, totals, pending, poLinked: pos != null };
 }
 
+// ── Who was expected / confirmed / off / still to do, day by day ────────────
+// ONE tally for the calendar, the office's "yesterday isn't all in" reminder and
+// the week's "every day accounted for" check.
+//   expected  = anyone who worked (job-app time / a SiteLog scan), was booked
+//               (scheduler) or has a stored row that day — PLUS, on a working day
+//               the rule covers, every EVERYDAY person (see accountScope);
+//   resolved  = confirmed · a "wasn't in" with a reason · approved leave
+//               (a bare "didn't work" resolves anyone the rule doesn't cover);
+//   held      = a SiteLog sign-in with no real sign-out, not yet touched.
+async function rangeTally(env, tid, first, last, cfg, P) {
+  const db = tenantDB(env, tid);
+  const { startIso } = dayWindowIso(first);
+  const { endIso } = dayWindowIso(last);
+  let srows = [], segRows = [], jobRows = [], slRows = [], leave = {}, bank = {};
+  try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
+  try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
+  try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
+  try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
+  try { bank = (await bankHolidaysInRange(env, tid, first, last)) || {}; } catch {}
+  if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
+  const today = londonDay((env && env.__labourNow) ? new Date(env.__labourNow) : new Date()), everyday = everydaySet(cfg, P);
+  const map = {};
+  const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), none: new Set(), bare: new Set(), touched: new Set(), held: new Set(), must: new Set() }));
+  for (const r of srows) {
+    const d = r.day; if (!d) continue;
+    const k = lc(r.username); const g = cell(d);
+    if (r.status === "off") { g.off.add(k); continue; }
+    g.expected.add(k);
+    if (PAID(r.status)) g.confirmed.add(k);
+    else if (r.status === "none") { if (absenceOf(safeParse(r.data))) g.none.add(k); else g.bare.add(k); }
+    else if (stillNoSignOut(r.data)) g.held.add(k);      // a saved draft whose SiteLog sign-out is still missing
+    else g.touched.add(k);
+  }
+  for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) cell(d).expected.add(k); }
+  for (const r of jobRows) {
+    const d = londonDateOf(r.scheduled_at); if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
+    let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
+    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
+    for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) cell(d).expected.add(lc(u)); }
+  }
+  for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
+  // The everyday people are expected on every working day the rule covers — days
+  // already gone only (today's hours are entered tomorrow).
+  for (let d = first; d <= last; d = addDays(d, 1)) {
+    if (d >= today || bank[d] || !accountScope(cfg, d)) continue;
+    const g = cell(d);
+    for (const k of everyday) { const per = P.byLc.get(k); if (per && per.active !== false) { g.expected.add(k); g.must.add(k); } }
+  }
+  for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) { if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) { map[d].off.add(lc(un)); } }
+  const days = {}, detail = {};
+  const nameOf = k => (P.byLc.get(k) || {}).name || k;
+  for (const d of Object.keys(map)) {
+    const g = map[d];
+    const resolved = k => g.confirmed.has(k) || g.none.has(k) || g.off.has(k) || (g.bare.has(k) && !g.must.has(k));
+    const who = [];
+    let outstanding = 0, held = 0;
+    for (const k of g.expected) {
+      if (resolved(k)) continue;
+      const isHeld = g.held.has(k) && !g.touched.has(k);
+      if (isHeld) held++; else outstanding++;
+      who.push({ username: (P.byLc.get(k) || {}).username || k, name: nameOf(k), must: g.must.has(k),
+        why: g.bare.has(k) ? "marked as not in — needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered" });
+    }
+    let expected = [...g.expected].filter(k => !g.none.has(k) && !g.bare.has(k) && !g.off.has(k)).length;
+    if (cfg.startDate && d < cfg.startDate) { outstanding = 0; held = 0; expected = g.confirmed.size; who.length = 0; }   // before Daily Labour's start date: nothing is chased
+    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size, held, outstanding };
+    detail[d] = who.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+  return { days, detail, bank };
+}
+// Is every working day of a week accounted for, for the everyday people? (Only
+// asked of a week the office enters, with the rule switched on.)
+async function weekAccount(env, tid, weekStart, cfg, P, tally) {
+  const on = !!(cfg.mustAccount && cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom);
+  if (!on) return { on: false, missing: [] };
+  const days = weekDays(weekStart);
+  const t = tally || await rangeTally(env, tid, days[0], days[6], cfg, P);
+  const missing = [];
+  for (const d of days) for (const w of (t.detail[d] || [])) if (w.must) missing.push({ day: d, username: w.username, name: w.name, why: w.why });
+  return { on: true, missing };
+}
+
+// ── What needs someone's attention (the portal-wide pop-up + the reminders) ──
+// From the switch-over week:
+//   enter   — the office: a working day already gone whose hours aren't all in
+//             (the most recent first), in a week not yet approved;
+//   approve — the directors: last week (and any earlier one) not yet approved,
+//             from Monday 07:00.
+// Worked out once a minute per isolate (VALUES only are kept — never a promise).
+const STATE_MEMO = new Map();
+const ENTER_FROM_HOUR = 8, APPROVE_FROM_HOUR = 7, REMIND_TO_HOUR = 17;
+const nowOf = env => (env && env.__labourNow) ? new Date(env.__labourNow) : new Date();   // (a test can set the clock)
+async function labourState(env, tid, cfg, P, now = nowOf(env)) {
+  const today = londonDay(now), hm = londonHM(now.toISOString());
+  const hit = STATE_MEMO.get(tid);
+  if (hit && hit.key === today + hm.slice(0, 2) && Date.now() - hit.at < 60000 && !env.__labourNoMemo) return hit.value;
+  const out = { enter: null, approve: null };
+  const from0 = cfg.officeEntryFrom;
+  if (from0 && today >= from0) {
+    const db = tenantDB(env, tid);
+    const thisMon = mondayOf(today);
+    let first = addDays(thisMon, -28); if (first < from0) first = from0; if (cfg.startDate && cfg.startDate > first) first = cfg.startDate;
+    const last = addDays(today, -1);
+    let tally = null, approved = new Set();
+    try { for (const r of ((await db.prepare("SELECT id, status FROM labour_week WHERE tenant_id=? AND id>=?").bind(tid, mondayOf(first)).all()).results || [])) if (r.status && r.status !== "open") approved.add(r.id); } catch {}
+    if (first <= last) tally = await rangeTally(env, tid, first, last, cfg, P);
+    if (tally) {
+      // Days still to finish, newest first (weekends only when something was recorded on them).
+      const open = [];
+      for (let d = last; d >= first; d = addDays(d, -1)) {
+        if (approved.has(mondayOf(d))) continue;
+        const who = tally.detail[d] || []; if (who.length) open.push({ day: d, count: who.length, names: who.map(w => w.name) });
+      }
+      if (open.length) out.enter = { day: open[0].day, count: open[0].count, names: open[0].names.slice(0, 6), older: open.slice(1).map(x => ({ day: x.day, count: x.count })) };
+      // Weeks that have ended and are not approved, newest first.
+      const weeks = [];
+      for (let w = addDays(thisMon, -7); w >= mondayOf(first) && w >= from0; w = addDays(w, -7)) {
+        if (approved.has(w)) continue;
+        let pending = 0; for (const d of weekDays(w)) pending += (tally.detail[d] || []).length;
+        let queries = 0; try { queries = (await queriesIn(env, tid, w, addDays(w, 6), { openOnly: true })).length; } catch {}
+        weeks.push({ week: w, pending, queries, ready: !pending && !queries });
+      }
+      // Last week falls due at Monday 07:00; anything older is already due.
+      const due = weeks.filter(x => x.week < addDays(thisMon, -7) || today > thisMon || (toMin(hm) || 0) >= APPROVE_FROM_HOUR * 60);
+      if (due.length) out.approve = Object.assign({ older: due.length - 1 }, due[0]);
+    }
+  }
+  STATE_MEMO.set(tid, { key: today + hm.slice(0, 2), at: Date.now(), value: out });
+  return out;
+}
+// The people who ENTER the hours: a Labour Log tick, not a director.
+async function officeCapture(env, tid, P) {
+  const db = tenantDB(env, tid); const out = [];
+  try {
+    const rows = (await db.prepare("SELECT DISTINCT username FROM user_permissions WHERE tenant_id=? AND permission='LabourLog' AND value=1 AND username NOT IN (SELECT username FROM user_permissions WHERE tenant_id=? AND permission='FullAccess' AND value=1)").bind(tid, tid).all()).results || [];
+    for (const r of rows) { const per = P.person(r.username); if (per && per.active !== false && !per.extra) out.push(per.username); }
+  } catch {}
+  return out;
+}
+const lockKey = (week, row) => `${week}|${Math.round((row && row.paidMins) || 0)}|${Number((row && row.leaveHours) || 0)}|${Math.round((Number((row && row.total)) || 0) * 100)}`;
+// One person's "your hours are locked in" notice: their newest approved week
+// (within a fortnight of the approval) that they haven't acknowledged yet.
+async function lockedNote(env, tid, me, cfg, P) {
+  if (!cfg.officeEntryFrom || cfg.alerts.locked === false) return null;
+  const per = P.person(me); if (!per || per.extra) return null;
+  const db = tenantDB(env, tid);
+  const since = new Date(nowOf(env).getTime() - 14 * 86400e3).toISOString();
+  let wk = null, row = null;
+  try {
+    const rows = (await db.prepare("SELECT id, data, approved_by, approved_at FROM labour_week WHERE tenant_id=? AND status<>'open' AND id>=? AND approved_at>=? ORDER BY id DESC LIMIT 3").bind(tid, cfg.officeEntryFrom, since).all()).results || [];
+    for (const r of rows) { const x = ((safeParse(r.data) || {}).sheet || []).find(p => lc(p.username) === lc(per.username)); if (x && (x.worked || x.leaveHours || x.absDays)) { wk = r; row = x; break; } }
+  } catch { return null; }
+  if (!wk) return null;
+  const id = lockKey(wk.id, row);
+  let seen = "";
+  try { const u = await db.prepare("SELECT json_extract(profile,'$.prefs.labourLockSeen') AS v FROM users WHERE tenant_id=? AND username=?").bind(tid, per.username).first(); seen = (u && u.v) || ""; } catch {}
+  if (seen === id) return null;
+  const e = P.effOf(per.username);
+  const note = { kind: "locked", id, week: wk.id, days: row.worked || 0, paidMins: Math.round(row.paidMins || 0), otMins: Math.round(row.otMins || 0), leaveHours: Number(row.leaveHours) || 0,
+    approvedBy: (P.person(wk.approved_by) || {}).name || wk.approved_by || "", at: wk.approved_at || "", selfEmployed: !!e.selfEmployed, updated: !!seen && seen.split("|")[0] === wk.id };
+  if (e.selfEmployed) {
+    note.total = r2((Number(row.total != null ? row.total : row.pay) || 0) + (Number(row.fuel) || 0));
+    try { const inv = await db.prepare("SELECT number, total FROM eng_invoices WHERE tenant_id=? AND username=? AND week=?").bind(tid, per.username, wk.id).first(); if (inv) note.invoice = { number: inv.number, total: inv.total }; } catch {}
+    note.canInvoice = !note.invoice && !row.noCost && !row.noRate && note.total > 0;
+  }
+  return note;
+}
+// Everything one person should be shown now.
+async function attentionFor(env, tid, me, perms, cfg, P) {
+  const notes = [];
+  const isDir = perms.FullAccess === "Yes", isCap = !isDir && perms.LabourLog === "Yes";
+  if (cfg.officeEntryFrom && (isDir || isCap)) {
+    const now = nowOf(env);
+    const st = await labourState(env, tid, cfg, P, now);
+    const a = cfg.alerts || {};
+    const hour = Math.floor((toMin(londonHM(now.toISOString())) || 0) / 60), wd = !isWeekend(londonDay(now));
+    if (st.enter && a.enter !== false && wd && hour >= ENTER_FROM_HOUR) {
+      if (isCap) notes.push(Object.assign({ kind: "enter", id: "enter:" + st.enter.day }, st.enter));
+      else if (!(await officeCapture(env, tid, P)).length) notes.push(Object.assign({ kind: "enter", id: "enter:" + st.enter.day, nobody: true }, st.enter));
+    }
+    if (st.approve && a.approve !== false && isDir) notes.push(Object.assign({ kind: "approve", id: "approve:" + st.approve.week }, st.approve));
+  }
+  try { const ln = await lockedNote(env, tid, me, cfg, P); if (ln) notes.push(ln); } catch {}
+  return notes;
+}
+
 // ── Alerts ──────────────────────────────────────────────────────────────────
 async function directors(env, tid) {
   const db = tenantDB(env, tid);
@@ -1747,12 +2001,83 @@ async function mail(env, tid, to, subject, html) {
     return await sendSubconMail(env, tid, { to: to.join(","), subject, html });
   } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 }
-async function pushTo(env, tid, usernames, payload) {
+async function pushTo(env, tid, usernames, payload, opts) {
   try {
-    if (env.__labourPush) { for (const u of usernames) await env.__labourPush(u, payload); return; }   // test hook
-    const { sendToUser } = await import("./push.js");
-    for (const u of usernames) { try { await sendToUser(env, tid, u, payload); } catch {} }
+    if (env.__labourPush) { for (const u of usernames) await env.__labourPush(u, payload, opts || {}); return; }   // test hook
+    const { sendToUser, remindUser } = await import("./push.js");
+    // A repeat reminder goes to the phone only — it must not pile up in the bell.
+    for (const u of usernames) { try { await ((opts && opts.remind) ? remindUser : sendToUser)(env, tid, u, payload); } catch {} }
   } catch {}
+}
+async function resolveTag(env, tid, tag, outcome) {
+  try {
+    if (env.__labourResolve) return void (await env.__labourResolve(tag, outcome));   // test hook
+    const { resolveNotificationsByTag } = await import("./push.js"); await resolveNotificationsByTag(env, tid, tag, outcome);
+  } catch {}
+}
+const REMIND_KEY = tid => `labour:reminded:${tid}`;
+// Cron (every 5-min tick; self-gates on London time; one send per hour slot).
+//   The office  — every hour 08:00–17:00 on a working day while a day already
+//                 gone still has hours to enter (to the directors instead, if
+//                 nobody in the office has the Labour Log tick).
+//   Directors   — from Monday 07:00, every two hours to 17:00 on working days,
+//                 while a week that has ended is not approved.
+// The first of each is a normal notification (it stays in the bell until dealt
+// with); the repeats go to the phone only.
+export async function sweepLabourReminders(env, tid = 1, now = new Date()) {
+  try {
+    await ensureTables(env);
+    const cfg = await getCfg(env, tid); const a = cfg.alerts || {};
+    if (!cfg.officeEntryFrom || (a.enter === false && a.approve === false)) return { skipped: "off" };
+    const today = londonDay(now), hm = londonHM(now.toISOString()), hour = Math.floor((toMin(hm) || 0) / 60);
+    if (today < cfg.officeEntryFrom || isWeekend(today) || hour < APPROVE_FROM_HOUR || hour > REMIND_TO_HOUR) return { skipped: "not due" };
+    if (await isBankDay(env, tid, today)) return { skipped: "bank holiday" };
+    const db = tenantDB(env, tid);
+    const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, REMIND_KEY(tid)).first();
+    const state = (row && safeParse(row.value)) || {};
+    const slot = today + " " + String(hour).padStart(2, "0");
+    const wantEnter = a.enter !== false && hour >= ENTER_FROM_HOUR && state.enterSlot !== slot;
+    const wantApprove = a.approve !== false && (hour - APPROVE_FROM_HOUR) % 2 === 0 && state.approveSlot !== slot;
+    if (!wantEnter && !wantApprove) return { skipped: "sent this hour" };
+    // Claim the slot BEFORE sending so an overlapping tick can't double-send.
+    if (wantEnter) state.enterSlot = slot;
+    if (wantApprove) state.approveSlot = slot;
+    const save = () => db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, REMIND_KEY(tid), JSON.stringify(state)).run();
+    await save();
+    const P = await loadPeople(env, tid, cfg);
+    const st = await labourState(env, tid, cfg, P, now);
+    const sent = [];
+    if (wantEnter) {
+      const x = st.enter;
+      // Yesterday's nudge is finished with once that day is all in (or a newer day has taken over).
+      if (state.enterDay && (!x || x.day !== state.enterDay)) { await resolveTag(env, tid, "labour-enter:" + state.enterDay, { body: niceDay(state.enterDay) + " — all entered." }); state.enterDay = ""; }
+      if (x) {
+        let to = await officeCapture(env, tid, P), nobody = false;
+        if (!to.length) { to = (await directors(env, tid)).map(d => d.username); nobody = true; }
+        const first = state.enterDay !== x.day;
+        const more = x.older.length ? ` (+${x.older.length} earlier day${x.older.length > 1 ? "s" : ""})` : "";
+        await pushTo(env, tid, to, { title: `⏱ ${niceDay(x.day)}: ${x.count} ${x.count === 1 ? "person's hours" : "people's hours"} still to enter`,
+          body: (nobody ? "Nobody in the office has the Labour Log tick, so no one is entering hours. " : "") + x.names.slice(0, 4).join(", ") + (x.count > 4 ? "…" : "") + more,
+          url: "/labour-log.html#day=" + x.day, tag: "labour-enter:" + x.day, actionable: true }, first ? null : { remind: true });
+        state.enterDay = x.day; sent.push("enter");
+      }
+    }
+    if (wantApprove) {
+      const x = st.approve;
+      if (state.approveWeek && (!x || x.week !== state.approveWeek)) state.approveWeek = "";
+      if (x) {
+        const to = (await directors(env, tid)).map(d => d.username);
+        const first = state.approveWeek !== x.week;
+        const waiting = [x.pending ? `${x.pending} day${x.pending > 1 ? "s" : ""} not entered` : "", x.queries ? `${x.queries} quer${x.queries > 1 ? "ies" : "y"} open` : ""].filter(Boolean).join(", ");
+        await pushTo(env, tid, to, { title: x.ready ? `✅ Week of ${niceDay(x.week)} is ready to approve` : `⏳ Week of ${niceDay(x.week)} — not ready to approve yet`,
+          body: x.ready ? "Every day is in. Check the hours and the week's spend, then approve to lock it." : "Still waiting on: " + waiting + ".",
+          url: "/labour-log.html#week=" + x.week, tag: "labour-approve:" + x.week, actionable: true }, first ? null : { remind: true });
+        state.approveWeek = x.week; sent.push("approve");
+      }
+    }
+    await save();
+    return { sent };
+  } catch (e) { console.error("labour reminders:", e && e.message); return { error: String(e && e.message || e) }; }
 }
 const escH = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const niceDay = d => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
@@ -1761,6 +2086,7 @@ async function dayExceptions(env, tid, dayStr, cfg, P) {
   const { days } = await assembleDay(env, tid, dayStr, cfg, P);
   const out = [];
   for (const d of days) {
+    if (d.needReason) { out.push({ name: d.name, why: "marked as not in — needs a reason" }); continue; }
     if (PAID(d.status) || d.status === "off" || d.status === "none") continue;
     const why = d.status === "held" ? "held — no SiteLog sign-out" : (d.missing.length ? "needs " + d.missing[0] : (d.warn.find(w => w.k !== "norate") || {}).msg || "not confirmed yet");
     out.push({ name: d.name, why });
@@ -1825,6 +2151,15 @@ export async function sweepLabourAlerts(env, tid = 1, now = new Date()) {
   } catch (e) { console.error("labour alerts:", e && e.message); return { error: String(e && e.message || e) }; }
 }
 
+// Self-employed invoices already made for a week → { lower(username): {number, total, emailed} }.
+async function weekInvoices(env, tid, weekStart) {
+  const out = new Map();
+  try { for (const r of ((await tenantDB(env, tid).prepare("SELECT username, number, total, emailed_at FROM eng_invoices WHERE tenant_id=? AND week=?").bind(tid, weekStart).all()).results || [])) out.set(lc(r.username), { number: r.number, total: Number(r.total) || 0, emailed: !!r.emailed_at }); } catch {}
+  return out;
+}
+// What a self-employed person's approved row comes to on an invoice.
+const invoiceTotal = p => r2((Number(p && (p.total != null ? p.total : p.pay)) || 0) + (Number(p && p.fuel) || 0));
+
 export async function handle(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
@@ -1888,6 +2223,14 @@ export async function handle(request, env, ctx, url, sess) {
     return reply({ ok: true }, 200, `Withdrew their query for ${niceDay(dayStr)}`);
   }
 
+  // What this person needs to do / be told now — drives the portal-wide pop-up.
+  if (sub === "/attention" && method === "GET") {
+    const cfg = await getCfg(env, tid);
+    if (!cfg.officeEntryFrom) return reply({ ok: true, notes: [] });
+    const P = await loadPeople(env, tid, cfg);
+    return reply({ ok: true, notes: await attentionFor(env, tid, me, perms, cfg, P) });
+  }
+
   if (!canCapture) return error("Labour log access required", 403, env, request);
   // Once a week is approved its days are locked to everyone but a director.
   const lockedFor = async (dayStr) => { if (isDirector) return null; const st = await weekStatus(env, tid, dayStr); return st === "open" ? null : st; };
@@ -1911,8 +2254,11 @@ export async function handle(request, env, ctx, url, sess) {
       if (Array.isArray(b.pins)) { next.pins = b.pins.map(x => str(x, 80)).filter(Boolean).slice(0, 300); next.pinsSet = true; }
       if (b.payRules && typeof b.payRules === "object") { next.payRules = {}; for (const k of Object.keys(b.payRules)) if (PAY_RULES.includes(b.payRules[k])) next.payRules[str(k, 80)] = b.payRules[k]; }
       if (b.fuelDefault && typeof b.fuelDefault === "object") { next.fuelDefault = {}; for (const k of Object.keys(b.fuelDefault)) if (FUELS.includes(b.fuelDefault[k])) next.fuelDefault[str(k, 80)] = b.fuelDefault[k]; }
-      if (b.alerts && typeof b.alerts === "object") next.alerts = { approved: b.alerts.approved !== false, exceptions: b.alerts.exceptions === true, weekly: b.alerts.weekly === true,
-        exceptionsTime: hmOr(b.alerts.exceptionsTime) || next.alerts.exceptionsTime || "10:00" };
+      if (b.alerts && typeof b.alerts === "object") { const cur = next.alerts || {}; const keep = k => (k in b.alerts) ? b.alerts[k] !== false : cur[k] !== false;
+        next.alerts = { approved: b.alerts.approved !== false, exceptions: b.alerts.exceptions === true, weekly: b.alerts.weekly === true,
+          exceptionsTime: hmOr(b.alerts.exceptionsTime) || cur.exceptionsTime || "10:00", enter: keep("enter"), approve: keep("approve"), locked: keep("locked") }; }
+      if ("mustAccount" in b) next.mustAccount = b.mustAccount !== false;
+      if (Array.isArray(b.absenceTypes)) { const list = cleanAbsences(b.absenceTypes); if (!list) return error("Keep at least one reason on the list.", 400, env, request); next.absenceTypes = list; }
       if ("startDate" in b) next.startDate = DATE_RE.test(String(b.startDate || "")) ? b.startDate : "";
       // The first week the office enters engineers' hours (always a Monday): from
       // then their own timesheet is view-only and their hours are what is entered here.
@@ -2113,7 +2459,19 @@ export async function handle(request, env, ctx, url, sess) {
     const missing = missingFor(payload, payRule, e);
     const wasMatched = existing && existing.status === "matched";
     let status, demoted = false;
-    if (mode === "none") { status = "none"; payload.stops = []; payload.leftHome = ""; payload.gotHome = ""; }
+    if (mode === "none") {
+      status = "none"; payload.stops = []; payload.leftHome = ""; payload.gotHome = ""; delete payload.leaveHours;
+      // WHY they weren't in — picked from the list (Holiday is never typed here:
+      // it comes from the holiday system). Someone who works every day must have one.
+      const ab = (b.absence && typeof b.absence === "object") ? b.absence : (b.absence ? { type: b.absence } : null);
+      const t = ab ? cfg.absenceTypes.find(x => x.id === String(ab.type || "")) : null;
+      if (t) {
+        payload.absence = { type: t.id, label: t.label, paid: !!t.paid };
+        const why = str(ab.note, 200).trim(); if (why) payload.absence.note = why;
+        if (t.paid && ab.hours != null && ab.hours !== "") payload.leaveHours = numIn(ab.hours, 0, 24);
+      } else if (accountScope(cfg, dayStr) && everydaySet(cfg, P).has(lc(username)) && !(await isBankDay(env, tid, dayStr)))
+        return reply({ ok: false, needReason: true, error: `Pick the reason ${String(per.name).split(" ")[0]} wasn't in — every working day has to be accounted for.` }, 400);
+    }
     else if (mode === "confirm") {
       if (missing.length) return reply({ ok: false, error: "Can't confirm yet — this day still needs " + missing.join(", ") + ".", missing, needRate: missing.includes(NEED_RATE) }, 400);
       status = wasMatched && payload.matchTo ? "matched" : "ok";
@@ -2143,13 +2501,13 @@ export async function handle(request, env, ctx, url, sess) {
         }
       } catch {}
     }
-    const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
+    const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true, pinned: everydaySet(cfg, P).has(lc(username)) }, payload);
     // Booked off that day? Carry it onto the card (never stored) so its warning survives the save.
     try { const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr); for (const un of Object.keys(lv || {})) if (lc(un) === lc(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr]; } catch {}
     { const qx = (await queriesIn(env, tid, dayStr, dayStr, { username }))[0]; if (qx) outDay.query = qx; }   // their own query, if any (card-only)
     try { await annotateDays(env, tid, dayStr, P, linker, [outDay]); } catch {}   // card-only extras, worked out AFTER the save (never stored)
     const out = finishDay(outDay, cfg, P);
-    const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? "Marked as not worked:" : mode === "reopen" ? "Reopened" : (demoted ? "Edited (no longer complete — back to draft):" : "Saved a draft for");
+    const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? `Marked as not in${payload.absence ? " (" + payload.absence.label + ")" : ""}:` : mode === "reopen" ? "Reopened" : (demoted ? "Edited (no longer complete — back to draft):" : "Saved a draft for");
     return reply({ ok: true, id, status, demoted, day: canMoney ? out : stripMoney(out) }, 200, `${verb} ${per.name} — ${niceDay(dayStr)}`);
   }
 
@@ -2248,49 +2606,10 @@ export async function handle(request, env, ctx, url, sess) {
   if (sub === "/month" && method === "GET") {
     const monthStr = q.get("month") || londonDay().slice(0, 7);
     const { first, last } = monthRange(monthStr);
-    const { startIso } = dayWindowIso(first);
-    const { endIso } = dayWindowIso(last);
-    let srows = [], segRows = [], jobRows = [], slRows = [], leave = {};
-    try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
-    try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
-    try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
-    try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
-    if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
     const cfg = await getCfg(env, tid);
     const P = await loadPeople(env, tid, cfg);
-    const map = {};
-    const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), none: new Set(), touched: new Set(), held: new Set() }));
-    for (const r of srows) {
-      const d = r.day; if (!d) continue;
-      const k = lc(r.username); const g = cell(d);
-      if (r.status === "off") { g.off.add(k); continue; }
-      g.expected.add(k);
-      if (PAID(r.status)) g.confirmed.add(k);
-      else if (r.status === "none") g.none.add(k);
-      else if (stillNoSignOut(r.data)) g.held.add(k);      // a saved draft whose SiteLog sign-out is still missing
-      else g.touched.add(k);
-    }
-    for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) cell(d).expected.add(k); }
-    for (const r of jobRows) {
-      const d = londonDateOf(r.scheduled_at); if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
-      let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
-      if (data.fallbackTemplate || data.seriesSkipped) continue;
-      const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
-      for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) cell(d).expected.add(lc(u)); }
-    }
-    for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
-    for (const un of Object.keys(leave || {})) for (const d of Object.keys(leave[un] || {})) { if (map[d] && map[d].expected.has(lc(un)) && !map[d].confirmed.has(lc(un))) { map[d].off.add(lc(un)); } }
-    const days = {};
-    for (const d of Object.keys(map)) {
-      const g = map[d];
-      const resolved = k => g.confirmed.has(k) || g.none.has(k) || g.off.has(k);
-      let outstanding = 0, held = 0;
-      for (const k of g.expected) { if (resolved(k)) continue; if (g.held.has(k) && !g.touched.has(k)) held++; else outstanding++; }
-      let expected = [...g.expected].filter(k => !g.none.has(k) && !g.off.has(k)).length;
-      if (cfg.startDate && d < cfg.startDate) { outstanding = 0; held = 0; expected = g.confirmed.size; }   // before Daily Labour's start date: nothing is chased
-      days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size, held, outstanding };
-    }
-    return reply({ ok: true, month: monthStr, days, canMoney, startDate: cfg.startDate || "" });
+    const t = await rangeTally(env, tid, first, last, cfg, P);
+    return reply({ ok: true, month: monthStr, days: t.days, canMoney, startDate: cfg.startDate || "" });
   }
 
   // ── weekly sheet ──
@@ -2310,7 +2629,27 @@ export async function handle(request, env, ctx, url, sess) {
     // Office hours are part of what is approved (a sheet approved before they were is compared without them).
     const drift = !!(frozen && frozen.sheet && fingerprint(frozen) !== fingerprint(Object.assign({}, live, { office: Array.isArray(frozen.office) ? office : undefined })));
     const queries = (await queriesIn(env, tid, days[0], days[6], { openOnly: true })).map(x => Object.assign({ name: (P.person(x.username) || {}).name || x.username }, x));
+    // Every working day accounted for? (the everyday people — see accountScope)
+    let account = { on: false, missing: [] };
+    try { account = await weekAccount(env, tid, weekStart, cfg, P); } catch {}
+    // Self-employed invoices for this week: who has sent one, who is on auto-invoice,
+    // and any made from figures that have since changed (no amounts — hours aren't money, invoices are).
+    const officeEntered = !!cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom;
+    const invoices = [];
+    if (officeEntered) {
+      const inv = await weekInvoices(env, tid, weekStart);
+      let eng = { byUser: {} }; try { eng = await getEngCfg(env, tid); } catch {}
+      const shown = (status !== "open" && frozen && frozen.sheet) ? frozen.sheet : live.sheet;
+      for (const p of shown) {
+        if (p.employment !== "Self-employed") continue;
+        const x = inv.get(lc(p.username)), auto = !!((eng.byUser || {})[p.username] || {}).autoInvoice;
+        if (!x && !auto && status === "open") continue;
+        invoices.push({ username: p.username, name: p.name, auto, number: x ? x.number : null, emailed: !!(x && x.emailed),
+          stale: !!(x && status !== "open" && Math.abs(x.total - invoiceTotal(p)) > 0.005) });
+      }
+    }
     return reply({ ok: true, weekStart, status, live: canMoney ? live : stripSheetMoney(live), frozen: status === "open" ? null : frozen, drift, office, queries, canMoney,
+      account, invoices, officeEntered, absenceTypes: cfg.absenceTypes,
       officeEntryFrom: cfg.officeEntryFrom || "",
       approvedBy: wk ? wk.approved_by : null, approvedAt: wk ? wk.approved_at : null, runBy: wk ? wk.run_by : null, runAt: wk ? wk.run_at : null });
   }
@@ -2328,11 +2667,18 @@ export async function handle(request, env, ctx, url, sess) {
     if (openQ.length && b.force !== true)
       return reply({ ok: false, error: `${openQ.length} quer${openQ.length > 1 ? "ies from engineers have" : "y from an engineer has"} not been answered yet.`,
         openQueries: openQ.map(x => ({ id: x.id, day: x.day, name: (P.person(x.username) || {}).name || x.username, text: x.text })) }, 409);
+    // Every working day accounted for: someone who works every day can't be left
+    // with a blank day. This one is not overridable — each blank is cleared by
+    // entering the day or picking the reason they weren't in.
+    const account = await weekAccount(env, tid, weekStart, cfg, P);
+    if (account.missing.length)
+      return reply({ ok: false, error: `${account.missing.length} working day${account.missing.length > 1 ? "s are" : " is"} not accounted for — enter the day, or pick the reason they weren't in.`,
+        unaccounted: account.missing }, 409);
     const sheet = Object.assign({ days }, await buildSheet(env, tid, days[0], days[6], cfg, P));
     // Office staff's hours (from the office clock) are approved and frozen with the sheet.
     try { sheet.office = await officeRows(env, tid, weekStart); } catch { sheet.office = []; }
     const now = new Date().toISOString();
-    const before = await db.prepare("SELECT status FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    const before = await db.prepare("SELECT status, data FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
     await db.prepare(`INSERT INTO labour_week (id,tenant_id,week_start,status,data,approved_by,approved_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status='approved', data=excluded.data, approved_by=excluded.approved_by, approved_at=excluded.approved_at, run_by=NULL, run_at=NULL, updated_at=excluded.updated_at`)
@@ -2349,18 +2695,56 @@ export async function handle(request, env, ctx, url, sess) {
       })();
       if (ctx && ctx.waitUntil) ctx.waitUntil(run); else await run;
     }
-    // Self-employed people whose hours the office entered: their invoice can now
-    // be sent, so tell them (first approval only — never on a re-approve).
-    if (cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom && !(before && before.status && before.status !== "open")) {
-      const tellSE = (async () => {
+    const officeEntered = !!cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom;
+    const reapproved = !!(before && before.status && before.status !== "open");
+    const autoInvoices = [], staleInvoices = [];
+    if (officeEntered) {
+      // The directors' "approve last week" reminder is finished with.
+      const done = resolveTag(env, tid, "labour-approve:" + weekStart, { body: `Week of ${niceDay(weekStart)} — approved by ${(P.person(me) || {}).name || me}.` });
+      if (ctx && ctx.waitUntil) ctx.waitUntil(done); else await done;
+      STATE_MEMO.delete(tid);
+      // AUTO-INVOICE: a self-employed person who has switched it on has their
+      // invoice made now, from the figures just approved. An invoice that already
+      // exists is never replaced — if its figure no longer matches, say so.
+      const inv = await weekInvoices(env, tid, weekStart);
+      let eng = { byUser: {} }; try { eng = await getEngCfg(env, tid); } catch {}
+      for (const p of sheet.sheet || []) {
+        if (p.employment !== "Self-employed") continue;
+        const per = P.person(p.username); if (!per || per.extra || per.active === false) continue;
+        const have = inv.get(lc(p.username));
+        if (have) { if (Math.abs(have.total - invoiceTotal(p)) > 0.005) staleInvoices.push({ username: p.username, name: p.name, number: have.number }); continue; }
+        if (!((eng.byUser || {})[p.username] || {}).autoInvoice) continue;
+        if (!(p.worked || p.leaveHours) || p.noCost || p.noRate || !(invoiceTotal(p) > 0)) continue;
         try {
-          const names = (sheet.sheet || []).filter(p => p.employment === "Self-employed" && (p.worked || p.leaveHours) && (P.person(p.username) || {}).active).map(p => p.username);
-          await pushTo(env, tid, names, { title: "✓ Your hours are approved", body: `Week of ${niceDay(weekStart)} — check them and send your invoice.`, url: "/engineer-timesheet.html?week=" + weekStart, tag: ("lappr:" + weekStart).slice(0, 60) });
-        } catch {}
-      })();
-      if (ctx && ctx.waitUntil) ctx.waitUntil(tellSE); else await tellSE;
+          const r = await createApprovedInvoice(env, tid, p.username, weekStart, { auto: true });
+          if (r && r.ok) autoInvoices.push({ username: p.username, name: p.name, number: r.number });
+          else autoInvoices.push({ username: p.username, name: p.name, error: (r && r.error) || "could not be made" });
+        } catch (e) { autoInvoices.push({ username: p.username, name: p.name, error: String(e && e.message || e) }); }
+      }
+      // Tell each person their hours are locked in (first approval), or that they
+      // changed (a re-approve that moved their figures). Self-employed people are
+      // told whether their invoice has gone or still needs sending.
+      if (cfg.alerts.locked !== false) {
+        const was = new Map((((reapproved && safeParse(before.data)) || {}).sheet || []).map(p => [lc(p.username), lockKey(weekStart, p)]));
+        const made = new Map(autoInvoices.filter(x => x.number).map(x => [lc(x.username), x.number]));
+        const by = (P.person(me) || {}).name || me;
+        const tell = (async () => {
+          for (const p of sheet.sheet || []) {
+            const per = P.person(p.username); if (!per || per.extra || per.active === false) continue;
+            if (!(p.worked || p.leaveHours || p.absDays)) continue;
+            const k = lc(p.username), changed = reapproved && was.get(k) !== lockKey(weekStart, p);
+            if (reapproved && !changed) continue;
+            const hrs = hmTxt(p.paidMins) + (p.leaveHours ? ` + ${p.leaveHours}h leave` : "");
+            const se = p.employment === "Self-employed";
+            const tail = !se ? "" : made.has(k) ? ` Invoice ${made.get(k)} has been sent for you.` : inv.has(k) ? "" : " Check them and send your invoice.";
+            await pushTo(env, tid, [per.username], { title: reapproved ? "🔒 Your hours were updated" : "🔒 Your hours are locked in",
+              body: `Week of ${niceDay(weekStart)}: ${hrs} — approved by ${by}.${tail}`, url: "/engineer-timesheet.html?week=" + weekStart, tag: ("lappr:" + weekStart).slice(0, 60) });
+          }
+        })();
+        if (ctx && ctx.waitUntil) ctx.waitUntil(tell); else await tell;
+      }
     }
-    return reply({ ok: true, weekStart, status: "approved", notified }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
+    return reply({ ok: true, weekStart, status: "approved", notified, autoInvoices, staleInvoices }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
   }
 
   // ── approved payroll (the office sees it — but only once approved) ──
@@ -2429,7 +2813,8 @@ export async function handle(request, env, ctx, url, sess) {
       } else row = byCode(q.get("code"));
       return reply({ ok: true, from: rep.from, to: rep.to, row, pending: rep.pending, poLinked: rep.poLinked });
     }
-    const slim = rep.rows.map(r => { const o = Object.assign({}, r); delete o.byDay; delete o.pos; o.people = r.people.map(p => p.name); return o; });
+    const detail = q.get("detail") === "1";   // the week's spend keeps each person's hours and cost per job
+    const slim = rep.rows.map(r => { const o = Object.assign({}, r); delete o.byDay; delete o.pos; if (!detail) o.people = r.people.map(p => p.name); return o; });
     return reply({ ok: true, from: rep.from, to: rep.to, rows: slim, totals: rep.totals, pending: rep.pending, poLinked: rep.poLinked });
   }
 
@@ -2437,4 +2822,5 @@ export async function handle(request, env, ctx, url, sess) {
 }
 
 // Exposed for worker/tools/test-labour.mjs.
-export const __test = { computeDay, missingFor, warnFor, allocateDay, buildJobCosts, everydaySet, workCatFor, prevWorkingDay, nearestJobDay, jobDesc, NO_EFF, clearPickMemo: () => PICK_MEMO.clear() };
+export const __test = { computeDay, missingFor, warnFor, allocateDay, buildJobCosts, everydaySet, workCatFor, prevWorkingDay, nearestJobDay, jobDesc, NO_EFF, clearPickMemo: () => PICK_MEMO.clear(),
+  clearState: () => STATE_MEMO.clear(), accountScope, rangeTally, weekAccount, labourState, cleanAbsences };

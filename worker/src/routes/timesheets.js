@@ -674,6 +674,9 @@ export function effectiveCfg(cfg, u) {
     homePostcode: String(mine.homePostcode || "").toUpperCase(),
     details: Array.isArray(mine.details) ? mine.details : [],   // extra lines under their name on the invoice
     nextNumber: Number(mine.nextNumber) || null,
+    // Self-employed, office-entered weeks: make and send my invoice by itself the
+    // moment a director approves my hours (the person switches this on themselves).
+    autoInvoice: mine.autoInvoice === true,
   };
 }
 
@@ -1461,14 +1464,17 @@ export async function sweepTimesheetReminders(env, tid = 1) {
     const pm = new Date(curMon + "T12:00:00Z"); pm.setUTCDate(pm.getUTCDate() - 7);
     const prevMon = pm.toISOString().slice(0, 10);
     const dl = tsDeadlineFor(prevMon, cfg);
-    if (Date.now() > dl.ms + 24 * 3600e3) return;   // stop a day past the deadline
+    const entryFrom = await officeEntryFrom(env, tid);
+    // An office-entered week can only be invoiced once a director has approved it,
+    // which may be after the deadline — so that week is chased all week.
+    const officeWk = !!entryFrom && prevMon >= entryFrom;
+    if (!officeWk && Date.now() > dl.ms + 24 * 3600e3) return;   // stop a day past the deadline
     const key = "ts:reminded:" + tid;
     let sent = [];
     try { const row = await env.DB.prepare("SELECT value FROM app_config WHERE key=?").bind(key).first(); if (row && row.value) sent = JSON.parse(row.value) || []; } catch {}
     const slot = prevMon + ":" + L.date;
     if (sent.includes(slot)) return;
     const { results: users } = await env.DB.prepare("SELECT username FROM users WHERE tenant_id=? AND status='Active'").bind(tid).all();
-    const entryFrom = await officeEntryFrom(env, tid);
     for (const u of users || []) {
       const st = await reminderStateFor(env, tid, cfg, u.username, prevMon, entryFrom);
       if (st.mode === "off" || !st.due) continue;
@@ -1838,6 +1844,41 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
 }
 
 // ── Handler ──────────────────────────────────────────────────────────────────
+// The self-employed invoice for an OFFICE-ENTERED week, made from the hours a
+// director approved in Daily Labour — every figure is the approved one. Used by
+// the person's own "Submit invoice" and by auto-invoice at approval.
+// → { ok:true, number, total, key } | { ok:false, status, error }
+export async function createApprovedInvoice(env, tid, username, monday, opts = {}) {
+  await ensureTables(env);
+  const u = await userRow(env, tid, username);
+  if (!u || !isSelfEmployed(u)) return { ok: false, status: 403, error: "Invoices are only for self-employed engineers." };
+  const existing = await invoiceFor(env, tid, username, monday);
+  if (existing) return { ok: false, status: 409, error: "Invoice " + existing.number + " already exists for this week.", existing: existing.number };
+  const { approvedWeekFor } = await import("./labour.js");
+  const ap = await approvedWeekFor(env, tid, username, monday);
+  if (!ap.approved) return { ok: false, status: 409, error: "Your hours for this week haven't been approved yet — you can send your invoice once a director has approved them." };
+  const row = ap.row;
+  if (!row || !(row.worked || row.leaveHours)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
+  if (row.noCost) return { ok: false, status: 400, error: "This week isn't paid by Mostlane directly — speak to the office." };
+  if (row.noRate) return { ok: false, status: 400, error: "No pay rate is set for you — ask the office to add it, then the week needs approving again." };
+  const cfg = await getCfg(env, tid);
+  const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
+  const labour = p2(row.total != null ? row.total : row.pay), mileagePay = p2(row.fuel), total = p2(labour + mileagePay);
+  const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
+  const effI = effectiveCfg(cfg, u);
+  const number = await nextInvoiceNumber(env, tid, username, effI);
+  const pdf = buildSheetInvoicePdf({ number, name: displayName(u), details: effI.details, company: cfg.defaults.company, monday,
+    row, lines: ap.lines, miles, labour, mileagePay, total, approvedBy: ap.approvedBy, approvedAt: ap.approvedAt });
+  const key = `${INV_PREFIX(tid)}${encodeURIComponent(username)}/INV-${number}-${monday}.pdf`;
+  const at = new Date().toISOString();
+  await env.JOB_FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" },
+    customMetadata: { by: opts.auto ? "auto-invoice" : username, number: String(number), week: monday, at, source: "daily-labour" } });
+  await env.DB.prepare(
+    "INSERT INTO eng_invoices (tenant_id, username, number, week, hours, miles, labour, mileage, total, r2_key, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+  ).bind(tid, username, number, monday, p2((row.paidMins || 0) / 60), miles, labour, mileagePay, total, key, at).run();
+  return { ok: true, number, total, key };
+}
+
 export async function handle(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/ts(?=\/|$)/, "") || "/";
@@ -1908,6 +1949,19 @@ export async function handle(request, env, ctx, url, sess) {
     if ("rateType" in b && (b.rateType === "hour" || b.rateType === "day")) mine.rateType = b.rateType;
     await saveCfg(env, tid, cfg);
     return json({ ok: true }, {}, env, request);
+  }
+
+  // ── POST /ts/auto-invoice {on} — "send my invoice by itself once my hours are approved" ──
+  // The self-employed person's OWN switch. It applies to weeks the office enters:
+  // at a director's approval the invoice is made from the approved hours.
+  if (sub === "/auto-invoice" && method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const u = await userRow(env, tid, me);
+    if (!isSelfEmployed(u)) return error("Auto-invoice is only for self-employed engineers.", 403, env, request);
+    const mine = cfg.byUser[me] || (cfg.byUser[me] = {});
+    if (b.on === true) mine.autoInvoice = true; else delete mine.autoInvoice;
+    await saveCfg(env, tid, cfg);
+    return json({ ok: true, autoInvoice: mine.autoInvoice === true }, { headers: { "X-Audit-Note": encodeURIComponent(`Turned auto-invoice ${b.on === true ? "on" : "off"}`) } }, env, request);
   }
 
   // ── GET /ts/outstanding — the caller's last completed week's missing hours ──
@@ -2473,27 +2527,9 @@ export async function handle(request, env, ctx, url, sess) {
     if (officeWeek(monday)) {
       // The office entered this week: the invoice is made from the hours a
       // director APPROVED in Daily Labour — every figure is the approved one.
-      const { approvedWeekFor } = await import("./labour.js");
-      const ap = await approvedWeekFor(env, tid, me, monday);
-      if (!ap.approved) return error("Your hours for this week haven't been approved yet — you can send your invoice once a director has approved them.", 409, env, request);
-      const row = ap.row;
-      if (!row || !(row.worked || row.leaveHours)) return error("There are no approved hours for you this week.", 400, env, request);
-      if (row.noCost) return error("This week isn't paid by Mostlane directly — speak to the office.", 400, env, request);
-      if (row.noRate) return error("No pay rate is set for you — ask the office to add it, then the week needs approving again.", 400, env, request);
-      const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
-      const labour = p2(row.total != null ? row.total : row.pay), mileagePay = p2(row.fuel), total = p2(labour + mileagePay);
-      const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
-      const effI = effectiveCfg(cfg, u);
-      const number = await nextInvoiceNumber(env, tid, me, effI);
-      const pdf = buildSheetInvoicePdf({ number, name: displayName(u), details: effI.details, company: cfg.defaults.company, monday,
-        row, lines: ap.lines, miles, labour, mileagePay, total, approvedBy: ap.approvedBy, approvedAt: ap.approvedAt });
-      const key = `${INV_PREFIX(tid)}${encodeURIComponent(me)}/INV-${number}-${monday}.pdf`;
-      await env.JOB_FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" },
-        customMetadata: { by: me, number: String(number), week: monday, at: new Date().toISOString(), source: "daily-labour" } });
-      await env.DB.prepare(
-        "INSERT INTO eng_invoices (tenant_id, username, number, week, hours, miles, labour, mileage, total, r2_key, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
-      ).bind(tid, me, number, monday, p2((row.paidMins || 0) / 60), miles, labour, mileagePay, total, key, new Date().toISOString()).run();
-      return json({ ok: true, number, total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", key) }, {}, env, request);
+      const r = await createApprovedInvoice(env, tid, me, monday);
+      if (!r.ok) return error(r.error, r.status || 400, env, request);
+      return json({ ok: true, number: r.number, total: r.total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", r.key) }, {}, env, request);
     }
     // A rate sent with the request is remembered (first-time setup).
     if (b.rate != null) { const n = parseFloat(b.rate); if (isFinite(n) && n > 0) {

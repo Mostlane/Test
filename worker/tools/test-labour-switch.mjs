@@ -93,6 +93,9 @@ ok("only a director can set the switch-over date", r.status === 403);
 r = await L(DIR, "POST", "/config", { officeEntryFrom: add(WK, 2) });   // a Wednesday
 ok("a director sets it — it always lands on that week's Monday", r.j.ok && r.j.config.officeEntryFrom === WK, r.j && r.j.config && r.j.config.officeEntryFrom);
 
+// (The "every working day accounted for" rule has its own test — test-labour-notify.mjs.)
+await L(DIR, "POST", "/config", { mustAccount: false });
+
 r = await T(EVE, "GET", "/my?week=" + PRE);
 ok("a week BEFORE the switch is still the engineer's own…", r.j.ok && r.j.officeEntered === false && r.j.officeEntryFrom === WK, r.j && { oe: r.j.officeEntered, from: r.j.officeEntryFrom });
 r = await T(EVE, "POST", "/my", { week: PRE, days: { [PRE]: { start: "08:00", finish: "16:00", jobs: "Bearwood Store" } } });
@@ -206,7 +209,7 @@ ok("…and no open queries are left", r.j.queries.length === 0);
 pushes.length = 0;
 r = await L(DIR, "POST", "/week/approve", { week: WK });
 ok("the director approves the week", r.j.ok && r.j.status === "approved", r.j);
-ok("…the self-employed person is told their hours are approved; the employee isn't", pushes.some(p => p.u === SOL && /approved/.test(p.title)) && !pushes.some(p => p.u === EVE), pushes.map(p => [p.u, p.title]));
+ok("…everyone on the sheet is told their hours are locked in; the self-employed person is asked for the invoice", pushes.some(p => p.u === SOL && /locked in/.test(p.title) && /send your invoice/.test(p.body)) && pushes.some(p => p.u === EVE && /locked in/.test(p.title) && !/invoice/.test(p.body)), pushes.map(p => [p.u, p.title, p.body]));
 r = await L(DIR, "GET", "/week?week=" + WK);
 ok("…the office hours are frozen with it", r.j.status === "approved" && Array.isArray(r.j.frozen.office) && r.j.frozen.office.find(o => o.username === OFF).clocked === 15 * 3600 && r.j.drift === false, { office: r.j.frozen && r.j.frozen.office, drift: r.j.drift });
 r = await L(OFF, "GET", "/week?week=" + WK);

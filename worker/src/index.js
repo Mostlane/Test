@@ -299,6 +299,11 @@ const worker = {
     // weekly director summary. Self-gates on London time, deduped per day, and
     // does nothing until a director switches them on (Daily Labour → People).
     ctx.waitUntil(labour.sweepLabourAlerts(env, 1).catch(e => console.error("scheduled labour alerts:", e)));
+    // Daily Labour reminders (from the week the office enters the hours): the
+    // office is nudged every hour until the previous working day is all in, and
+    // the directors from Monday 07:00 until last week is approved. Self-gates on
+    // London time, one send per hour slot.
+    ctx.waitUntil(labour.sweepLabourReminders(env, 1).catch(e => console.error("scheduled labour reminders:", e)));
     // One-time backfill: migrate the base64 RA signatures still in the jobs table
     // out to R2 (a small batch per tick, then it sets a done flag and stops). New
     // RA signatures are already offloaded on save; this clears the existing ones.
