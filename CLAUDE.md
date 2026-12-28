@@ -3270,7 +3270,7 @@ that week's wages… a receipt image or document uploaded"; "if a postcode is no
 the site"; Job costs "directors only?… enter the job value… valuations… to ensure I don't take too much out". His card answers: the price
 is added by a DIRECTOR (the office only ticks Price work and never sees the figure); receipts come from the engineer AND the office).**
 Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node --no-warnings worker/tools/test-labour-extras.mjs`**
-(131 cases — the real labour + timesheets handlers on in-memory SQLite; postcode / road / place look-ups are stand-ins; made-up people).
+(156 cases — the real labour + timesheets handlers on in-memory SQLite; postcode / road / place look-ups are stand-ins; made-up people).
 - **Miles are worked out, not typed** (`cfg.autoMiles`, default on; `cfg.basePostcode` default **PO15 5RQ**; both in People → settings).
   A day's route = start → each stop in order → finish. Start/finish = the office postcode, or the person's HOME postcode when
   `cfg.milesFrom[user]==="home"` (People editor "Miles worked out from"; home postcode = `profile.homePostcode` / an Additional person's
@@ -3324,7 +3324,22 @@ Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node 
   single job/project opened for ALL TIME (profit over a date range would mislead); list rows carry `value` + `drawn`. job-costs.html:
   the "Value, profit and what has been drawn" card (job value box, five tiles, cost and drawn meters, valuations with a running "drawn
   to date"), a confirm before a valuation that takes the total past the job value, red flags for overdrawn / cost over value.
-- **Not built / to know:** no per-person default price (each price is typed per job); a day-rate person on a mixed day gets the day
+- **Usual price + "nearly all price work" (28 Dec 2026, tenth build — Jamie: one engineer "is only ever price work 99.9% of the
+  time", at a fixed price).** `labour:cfg.priceUsual[user]` (a director's figure — People → "Usual price for a job"; setting it also
+  sets `priceWork`) and `cfg.priceAlways[user]` ("Nearly all their work is price work"). `applyPriceDefaults(d,cfg)` (helpers
+  `usualPrice`, `alwaysPrice`) runs on days STILL BEING ENTERED — in `assembleDay` and in POST /day before storing, never on a
+  confirmed day: an always-person's site stops with `price == null` become `price:true` (a job unticked by hand is stored
+  `price:false` — `cleanStop` keeps it — and stays hourly), and any price stop with no price takes the usual one. So the amount is
+  STORED on the stop at save time (a later change to the usual price never re-prices a confirmed day); a typed price always wins;
+  POST /price with a blank amount goes back to the usual price. The office never sees the figure (`stripMoney` drops `d.priceUsual`;
+  `personOut` gives `priceUsual` to directors only). No "Price needed" push and no `needPrices` block when the usual price filled it.
+  `priceList` looks 7 days back and sets **`again:<day>`** when the same person has a price on the same job/site on an earlier day
+  (a job run over two days may be one price — the director makes one £0), and `usual:true` for a director. Job costs no longer flag
+  "no pay rate" for a price job (`buildJobCosts`: `noRate` only for time paid by the hour). Page: People editor fields + chips
+  ("nearly all price work · £N a job", "no hourly rate" without the ⚠), new stops for such a person start ticked, the price box says
+  "their usual price", weekly table "usual" / "⚠ also priced on…". Weekly payroll notes and headings got a light backing
+  (`#wkWrap .hint/.costh`) so they read over the page background. Tests in `test-labour-extras.mjs` (156 cases).
+- **Not built / to know:** a day-rate person on a mixed day gets the day
   rate plus the price; the 5 Chapplins sites with no postcode or pin will ask for one the first time they are used; the tracker's
   journey file is still not imported (times are typed; miles no longer are).
 
