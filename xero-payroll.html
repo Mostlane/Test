@@ -74,8 +74,8 @@
     <div class="card" id="statusCard"><p class="muted">Loading…</p></div>
 
     <div class="card">
-      <h2>What would go to Xero</h2>
-      <p class="muted small">Taken from the hours a director approved. Nothing here is sent until the feed is switched on and Send is pressed (or automatic sending is chosen).</p>
+      <h2 id="pvTitle">What would go to Xero</h2>
+      <p class="muted small" id="pvSub">Taken from the hours a director approved. Nothing here is sent until the feed is switched on and Send is pressed (or automatic sending is chosen).</p>
       <div class="weeknav"><button id="wkPrev" aria-label="Earlier week">‹</button><div class="wk" id="wkLabel"></div><button id="wkNext" aria-label="Later week">›</button></div>
       <div id="preview"><p class="muted">Loading…</p></div>
     </div>
@@ -199,7 +199,7 @@
     var s=SETUP, el=$("#peopleBody");
     if(!s.xero){ el.innerHTML='<p class="muted">Connect to Xero first (step 1) — the list of Xero employees comes from there.</p>'+peopleList(); return; }
     var emps=s.xero.employees;
-    var h='<p class="muted small">Only the people you link and tick are ever sent. A salaried director is simply left unlinked. Self-employed people are not listed: they are paid on their invoice.</p><div class="grid">';
+    var h='<p class="muted small">Only the people you link here are ever sent. A salaried director is simply left unlinked. Self-employed people are not listed: they are paid on their invoice.</p><div class="grid">';
     s.people.forEach(function(p,i){
       var cur=p.employeeId||"", pick=cur||p.suggest||"";
       h+='<div class="lab">'+esc(p.name)+' <small>'+esc(p.group)+(p.suggest&&!cur?" · suggested by name — check it":"")+'</small></div><div style="display:flex;gap:8px;align-items:center">'
@@ -275,6 +275,9 @@
   }
   function drawPreview(){
     var pv=PV, el=$("#preview"), h="";
+    $("#pvTitle").textContent = pv.enabled ? "This week's hours and Xero" : "What would go to Xero";
+    $("#pvSub").textContent = pv.enabled ? "Taken from the hours a director approved. Each person shows whether their hours are in Xero yet."
+      : "Taken from the hours a director approved. Nothing here is sent until the feed is switched on and Send is pressed (or automatic sending is chosen).";
     if(pv.reason){ el.innerHTML='<div class="note">'+esc(pv.reason)+'</div>'+(pv.weekStatus==="open"&&pv.officeEntered?'<p><a href="/labour-log.html#week='+esc(pv.week)+'">Open this week in Daily Labour →</a></p>':""); return; }
     var s=pv.summary||{};
     h+='<p>Approved by <b>'+esc(pv.approvedBy||"a director")+'</b>'+(pv.approvedAt?" on "+esc(when(pv.approvedAt)):"")+'. '
