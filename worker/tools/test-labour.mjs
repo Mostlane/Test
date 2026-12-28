@@ -142,7 +142,7 @@ function makeEnv() {
   P.run(10104, "Fuel Stop", "AB12 CDE van", "AdBlue", 60, "materials", null, null, "AB12 CDE", THU + "T10:00:00Z", 0);
   P.run(10105, "Trade Counter", "Bearwood Store", "Raised in error", 999, "materials", "J1", "00035202", null, THU + "T10:00:00Z", 1);
   P.run(10106, "Shopfitters Supply", "Shop Refit", "Counter units", 50, "materials", null, null, null, MON2 + "T10:00:00Z", 0);   // raised against the linked project by NAME
-  const env = { DB: d1(db), SITELOG_DB: d1(sl), PO_DB: d1(po), __labourMail: async m => { mails.push(m); return { ok: true }; }, __labourPush: async (u, p) => { pushes.push({ u, ...p }); } };
+  const env = { DB: d1(db), SITELOG_DB: d1(sl), PO_DB: d1(po), __labourNoMiles: true, __labourMail: async m => { mails.push(m); return { ok: true }; }, __labourPush: async (u, p) => { pushes.push({ u, ...p }); } };
   return { env, db };
 }
 const ctx = { waitUntil(p) { ctx.last = p; } };

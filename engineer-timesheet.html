@@ -170,6 +170,28 @@
   .qbtn{margin-top:12px;width:100%;border:1.5px solid #cfdaea;background:#fff;color:var(--brand);border-radius:12px;padding:11px 12px;font:inherit;font-size:14.5px;font-weight:700;cursor:pointer}
   .qtag{display:inline-block;background:#f97316;color:#fff;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:6px;vertical-align:middle}
   .qtag.done{background:#64748b}
+  /* receipts — something paid for out of their own pocket, paid back with the week's pay */
+  .rc-row{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #f0f3f8;font-size:14.5px}
+  .rc-row:last-child{border-bottom:none}
+  .rc-row .rc-main{flex:1;min-width:0}
+  .rc-row .rc-main b{display:block}
+  .rc-row .rc-sub{font-size:12.5px;color:var(--muted,#64748b);margin-top:2px;line-height:1.35}
+  .rc-row .rc-amt{font-weight:700;white-space:nowrap}
+  .rc-pill{display:inline-block;font-size:11.5px;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:1px;border:1px solid #fde68a;background:#fef3c7;color:#7c3a06}
+  .rc-pill.ok{border-color:#bbf7d0;background:#dcfce7;color:#14532d}
+  .rc-pill.rejected{border-color:#fecaca;background:#fee2e2;color:#7f1d1d}
+  .rc-link{background:none;border:none;color:var(--brand);font:inherit;font-size:13px;font-weight:700;text-decoration:underline;padding:0;cursor:pointer;margin-right:12px}
+  #rcModal{position:fixed;inset:0;background:rgba(6,18,34,.55);z-index:2000;display:none;align-items:flex-end;justify-content:center}
+  #rcModal.show{display:flex}
+  #rcModal .sheet{background:#fff;width:100%;max-width:560px;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  #rcModal h3{font-size:18px;margin-bottom:4px}
+  #rcModal label{display:block;font-size:13px;font-weight:700;margin:12px 0 4px}
+  #rcModal input[type=date],#rcModal input[type=number],#rcModal input[type=text],#rcModal select{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 11px;border:1px solid #cbd5e1;border-radius:10px;background:#fff}
+  #rcModal .acts{display:flex;gap:10px;margin-top:14px}
+  #rcModal .acts .btn{flex:1}
+  #rcModal .rc-file{border:1.5px dashed #cfdaea;border-radius:12px;padding:12px;text-align:center;font-size:14px;color:var(--muted,#64748b)}
+  #rcModal .rc-file.has{border-style:solid;border-color:#bbf7d0;background:#f0fdf4;color:#14532d}
+  #rcModal .rc-err{color:#b91c1c;font-size:13.5px;font-weight:600;margin-top:10px;min-height:1em}
   #qModal{position:fixed;inset:0;background:rgba(6,18,34,.55);z-index:2000;display:none;align-items:flex-end;justify-content:center}
   #qModal.show{display:flex}
   #qModal .sheet{background:#fff;width:100%;max-width:560px;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:100%;overflow-y:auto}
@@ -209,6 +231,8 @@
     <div class="tot" id="totals"></div>
   </div>
 
+  <div class="card pad" id="rcCard" style="display:none"></div>
+
   <div class="card pad inv" id="invCard" style="display:none"></div>
   <p class="muted" style="font-size:12.5px;margin:6px 2px 4px" id="footNote"></p>
   <p class="muted" style="font-size:11.5px;margin:0 2px 20px" id="srcNote"></p>
@@ -220,6 +244,20 @@
   <textarea id="qText" maxlength="600" placeholder="e.g. I left home at 6:30, not 7:10 — I went to the yard first."></textarea>
   <div class="acts"><button class="btn" id="qCancel">Cancel</button><button class="btn primary" id="qSend">Send to the office</button></div>
   <div class="acts" id="qWithdrawRow" style="display:none"><button class="btn" id="qWithdraw" style="color:#b91c1c">Withdraw this query</button></div>
+</div></div>
+<div id="rcModal"><div class="sheet">
+  <h3>🧾 Add a receipt</h3>
+  <p class="muted" style="font-size:13.5px">For something you paid for yourself — materials, parking. The office checks it and it is paid back with your pay.</p>
+  <label for="rcDate">Date on the receipt</label><input type="date" id="rcDate">
+  <label for="rcAmt">Amount (£) — the total you paid</label><input type="number" id="rcAmt" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+  <label for="rcKind">What was it for?</label>
+  <select id="rcKind"><option value="materials">Materials</option><option value="parking">Parking</option><option value="fuel">Fuel</option><option value="other">Something else</option></select>
+  <label for="rcNote">Which job, and what was it? <span class="muted" style="font-weight:500">(helps the office)</span></label><input type="text" id="rcNote" maxlength="200" placeholder="e.g. cable clips for the shop job">
+  <label>Photo of the receipt <span class="muted" style="font-weight:500">(needed)</span></label>
+  <div class="rc-file" id="rcFileBox"><span id="rcFileName">No photo yet</span><br><button type="button" class="btn" id="rcPick" style="margin-top:8px">📷 Take a photo or choose a file</button></div>
+  <input type="file" id="rcFile" accept="image/*,application/pdf" style="display:none">
+  <div class="rc-err" id="rcErr"></div>
+  <div class="acts"><button class="btn" id="rcCancel">Cancel</button><button class="btn primary" id="rcSend">Send to the office</button></div>
 </div></div>
 <div class="savebar"><span class="st" id="saveState">All changes save automatically</span></div>
 
@@ -1017,6 +1055,7 @@ async function load(){
   }
   if(VIEWONLY)viewChrome();
   if(OFFICE){ renderOffice(); if(VIEWONLY)applyViewOnly(); return; }
+  g("rcCard").style.display="none";
   g("offNote").innerHTML=(OFFICE_FROM&&!VIEWONLY)?`<div class="offnote soon">From the week of <b>${esc(niceDate(OFFICE_FROM))}</b> the office enters your hours for you. You will see them here, and can query a day if something is wrong.</div>`:"";
   render();
   if(VIEWONLY)applyViewOnly();
@@ -1061,7 +1100,7 @@ function renderOffice(){
       if(d.leftHome||d.gotHome) body+=oLine("Left home",esc(d.leftHome||"—"))+oLine("Got home",esc(d.gotHome||"—"));
       (d.stops||[]).forEach(s=>{
         const t=(s.arrive&&s.leave)?`${esc(s.arrive)}–${esc(s.leave)}`:(s.mins?hmS(s.mins):"—");
-        body+=oLine((s.kind==="supplier"?"🛒 ":"📍 ")+esc(s.name),t);
+        body+=oLine((s.kind==="supplier"?"🛒 ":"📍 ")+esc(s.name)+(s.price?' <span class="rc-pill ok" style="margin-left:4px">price work</span>':""),s.price?(t==="—"?"agreed price":t):t);
       });
       if(d.commute) body+=oLine("Travel not paid","−"+hmS(d.commute),"sub");
       if(d.lunch) body+=oLine("Lunch","−"+hmS(d.lunch),"sub");
@@ -1069,6 +1108,8 @@ function renderOffice(){
       if(d.paidMins!=null) body+=oLine("Paid hours",hmS(d.paidMins),"paid");
       if(d.otMins) body+=oLine("of which overtime",hmS(d.otMins),"sub");
       if(d.miles) body+=oLine("Mileage",(Math.round(d.miles*10)/10)+" mi"+(d.fuel!=null?" · "+money(d.fuel):""),"sub");
+      if(d.priceN&&d.price==null) body+=oLine("Price work",d.priceN+" job"+(d.priceN>1?"s":"")+" — paid at the agreed price, not by the hour","sub");
+      if(d.price) body+=oLine("of which price work",money(d.price),"sub");
       if(d.pay!=null) body+=oLine("Pay",money(d.pay));
       if(d.leave&&d.leave.half) body=`<div class="holbanner" style="margin-top:12px">🌴 ${esc(holName(d.leave.type))} — ${esc(d.leave.half)} half day</div>`+body;
     }else if(d.state==="leave"){
@@ -1107,14 +1148,110 @@ sum=`<span class="holtag">${esc((d.bank||d.leave.absence)?d.leave.type:holName(d
   if(m){
     h+=`<span>Labour<b>${money((m.pay||0)+(m.leavePay||0))}</b></span>`;
     if(m.fuel) h+=`<span>Mileage pay<b>${money(m.fuel)}</b></span>`;
+    if(m.expenses) h+=`<span>Receipts<b>${money(m.expenses)}</b></span>`;
     h+=`<span>Total<b>${money(m.total||0)}</b></span>`;
-  }
+  }else if(t.expenses>0) h+=`<span>Receipts paid back<b>${money(t.expenses)}</b></span>`;
   g("totals").innerHTML=h;
+  renderMyReceipts();
   renderOfficeInvoice();
   g("footNote").textContent=L.locked?"":"Hours can still change until a director approves the week."+(L.selfEmployed?" Your pay shows here once it is approved.":"");
   g("srcNote").textContent="";
   if(!VIEWONLY) g("saveState").textContent=L.locked?"Approved and locked":"Entered by the office — view only";
 }
+// ── Receipts: something paid for out of their own pocket ────────────────────
+// The engineer photographs the receipt here; the office checks it; it is paid
+// back with that week's pay. A photo or document is required.
+const RC_KIND={materials:"Materials",parking:"Parking",fuel:"Fuel",other:"Other"};
+function rcUrl(u){u=String(u||"");return /^https?:\/\//i.test(u)?u:"";}
+function renderMyReceipts(){
+  const card=g("rcCard"), L=LAB; if(!card||!L){return;}
+  const list=L.receipts||[];
+  card.style.display="";
+  let h=`<h3 style="margin-bottom:2px">🧾 Receipts</h3><p class="muted" style="font-size:13.5px;margin-bottom:6px">Paid for materials or parking yourself? Add the receipt and it is paid back with your pay.</p>`;
+  if(!list.length) h+=`<p class="muted" style="font-size:14px;padding:6px 0">None for this week.</p>`;
+  list.forEach(r=>{
+    const st=r.status==="ok"?'<span class="rc-pill ok">Accepted</span>':r.status==="rejected"?'<span class="rc-pill rejected">Turned down</span>':'<span class="rc-pill">Waiting for the office</span>';
+    let sub=niceDate(r.day)+(r.note?" · "+esc(r.note):"");
+    if(r.status==="ok") sub+=`<br>Paid with the week of ${esc(niceDate(r.week))}`;
+    else if(r.status==="rejected") sub+=`<br>${esc(r.reason||"Speak to the office.")}`;
+    else if(r.week&&r.week!==L.week) sub+=`<br>Will be paid with the week of ${esc(niceDate(r.week))}`;
+    const u=rcUrl(r.url);
+    h+=`<div class="rc-row"><div class="rc-main"><b>${esc(RC_KIND[r.kind]||"Receipt")}${st}</b><div class="rc-sub">${sub}</div>
+        <div style="margin-top:4px">${u?`<a class="rc-link" href="${esc(u)}" target="_blank" rel="noopener">View the receipt</a>`:""}${(r.canDelete&&!VIEWONLY)?`<button class="rc-link" data-rcdel="${esc(r.id)}" style="color:#b91c1c">Take it back</button>`:""}</div></div>
+      <span class="rc-amt">${money(r.amount||0)}</span></div>`;
+  });
+  if(!VIEWONLY) h+=`<button class="qbtn" id="rcAdd">＋ Add a receipt</button>`;
+  card.innerHTML=h;
+  const add=g("rcAdd"); if(add) add.onclick=openReceipt;
+  card.querySelectorAll("[data-rcdel]").forEach(b=>b.onclick=async()=>{
+    const ok=window.MLUI?await MLUI.confirm("Take this receipt back? It won't be paid.",{title:"Take it back",okLabel:"Take it back",danger:true}):confirm("Take this receipt back?");
+    if(!ok)return;
+    const r=await authFetchTO("/labour/receipt/delete",{method:"POST",body:JSON.stringify({id:b.dataset.rcdel})},15000).then(x=>x.json()).catch(()=>null);
+    if(!r||!r.ok){alert((r&&r.error)||"Couldn't take it back — try again.");return;}
+    await load();
+  });
+}
+let RC_FILE=null;
+// Shrink a phone photo before sending. ALWAYS settles — an iPhone can stall
+// decoding a photo for good, so after 8 seconds the original file is used.
+function rcShrink(file){
+  return new Promise(res=>{
+    if(!file||!/^image\//i.test(file.type||"")||/gif|heic|heif/i.test(file.type||"")){res(file);return;}
+    let done=false; const fin=v=>{if(!done){done=true;clearTimeout(t);res(v||file);}};
+    const t=setTimeout(()=>fin(file),8000);
+    let url=""; try{url=URL.createObjectURL(file);}catch(e){fin(file);return;}
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const max=1800, k=Math.min(1,max/Math.max(img.naturalWidth||1,img.naturalHeight||1));
+        const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(img.naturalWidth*k)); c.height=Math.max(1,Math.round(img.naturalHeight*k));
+        c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+        c.toBlob(b=>{try{URL.revokeObjectURL(url);}catch(e){} if(b&&b.size&&b.size<file.size){fin(new File([b],(file.name||"receipt").replace(/\.\w+$/,"")+".jpg",{type:"image/jpeg"}));}else fin(file);},"image/jpeg",0.82);
+      }catch(e){fin(file);}
+    };
+    img.onerror=()=>{try{URL.revokeObjectURL(url);}catch(e){} fin(file);};
+    img.src=url;
+  });
+}
+function openReceipt(){
+  const today=new Date().toLocaleDateString("en-CA",{timeZone:"Europe/London"});
+  const wkEnd=addDays(WEEK,6);
+  RC_FILE=null;
+  // Today's date when looking at this week; otherwise left for them to pick (a wrong date is worse than none).
+  g("rcDate").max=today; g("rcDate").value=(today>=WEEK&&today<=wkEnd)?today:"";
+  g("rcAmt").value=""; g("rcKind").value="materials"; g("rcNote").value=""; g("rcFile").value="";
+  g("rcFileName").textContent="No photo yet"; g("rcFileBox").classList.remove("has"); g("rcErr").textContent="";
+  g("rcSend").disabled=false; g("rcSend").textContent="Send to the office";
+  g("rcModal").classList.add("show");
+}
+function closeReceipt(){g("rcModal").classList.remove("show");}
+g("rcCancel").onclick=closeReceipt;
+g("rcModal").addEventListener("click",e=>{if(e.target===g("rcModal"))closeReceipt();});
+g("rcPick").onclick=()=>g("rcFile").click();
+g("rcFile").addEventListener("change",()=>{
+  const f=g("rcFile").files&&g("rcFile").files[0]; if(!f)return;
+  RC_FILE=f; g("rcFileName").textContent="✓ "+(f.name||"Photo added"); g("rcFileBox").classList.add("has"); g("rcErr").textContent="";
+});
+g("rcSend").onclick=async()=>{
+  const err=t=>{g("rcErr").textContent=t;};
+  const date=g("rcDate").value, amt=parseFloat(g("rcAmt").value), kind=g("rcKind").value, note=g("rcNote").value.trim();
+  if(!date){err("Pick the date on the receipt.");return;}
+  if(!(amt>0)){err("Enter the amount on the receipt.");return;}
+  if(kind==="other"&&note.length<2){err("Say what it was for.");return;}
+  if(!RC_FILE){err("Add a photo of the receipt — it can't be paid back without one.");return;}
+  g("rcSend").disabled=true; g("rcSend").textContent="Sending…"; err("");
+  let r=null;
+  try{
+    const file=await rcShrink(RC_FILE);
+    const fd=new FormData(); fd.append("date",date); fd.append("amount",String(amt)); fd.append("kind",kind); fd.append("note",note); fd.append("file",file,file.name||"receipt.jpg");
+    // multipart: the browser sets its own Content-Type, so not through authFetch (which would stamp JSON on it)
+    r=await Promise.race([fetch(API+"/labour/receipt",{method:"POST",headers:{Authorization:"Bearer "+tok()},body:fd}).then(x=>x.json()),new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),90000))]);
+  }catch(e){r=null;}
+  if(!r||!r.ok){ g("rcSend").disabled=false; g("rcSend").textContent="Send to the office"; err((r&&r.error)||"Couldn't send it — check your signal and try again."); return; }
+  closeReceipt();
+  alert(r.receipt&&r.receipt.status==="ok"?"Receipt added.":"Sent to the office to check.");
+  await load();
+};
 function renderOfficeInvoice(){
   const card=g("invCard"), L=LAB;
   if(!ME||!ME.selfEmployed){ card.style.display="none"; return; }

@@ -300,6 +300,32 @@
   .node .times{flex-wrap:wrap;justify-content:flex-end}
   /* journeys + people editor */
   .leg .mibox{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-weight:700}
+  .leg .lsrc{font-size:9.5px;font-weight:800;letter-spacing:.3px;text-transform:uppercase;padding:1px 5px;border-radius:5px;border:1px solid var(--line2);color:var(--soft);background:var(--bg);white-space:nowrap}
+  .leg .lsrc.est{color:#92400e;background:var(--warnbg);border-color:var(--warnln)}
+  .leg .lsrc.typed{color:var(--accent);background:var(--accentbg);border-color:var(--chipln)}
+  .leg .lsrc.nopc{color:#b91c1c;background:var(--badbg);border-color:var(--badln)}
+  .leg .lreset{border:none;background:none;color:var(--accent);font:700 11px var(--font);cursor:pointer;padding:0 2px;text-decoration:underline;white-space:nowrap}
+  .milesbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 2px;font-size:12px;color:var(--muted);font-weight:600}
+  .milesbar .seg button{padding:5px 10px;font-size:12px}
+  .pcbtn{border:1px dashed var(--chipln);background:transparent;color:var(--accent);font:700 11.5px var(--font);border-radius:8px;padding:5px 9px;cursor:pointer}
+  .pcchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--chipln);background:var(--accentbg);color:var(--fg);font:700 11.5px var(--font);border-radius:8px;padding:4px 8px}
+  .pcchip button{border:none;background:none;color:var(--muted);cursor:pointer;font:700 12px var(--font);padding:0}
+  .nopcbar{margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;color:#b91c1c;font-weight:600}
+  .pricebar{margin-top:6px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12px;line-height:1.45;color:var(--fg);background:var(--accentbg);border:1px solid var(--chipln);border-radius:10px;padding:8px 10px}
+  .pricebar input{width:96px;padding:5px 7px;border:1px solid #ccd5dd;border-radius:8px;font:700 13px var(--font);text-align:right;background:var(--card);color:var(--fg)}
+  .ptog{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--muted);cursor:pointer;white-space:nowrap;margin-left:4px}
+  .rcbox{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+  .rcrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12.5px;padding:5px 0}
+  .rcrow .amt{font-weight:800}
+  .rcpill{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.3px;padding:1px 6px;border-radius:5px;border:1px solid;white-space:nowrap}
+  .rcpill.ok{color:#166534;background:var(--okbg);border-color:var(--okln)}
+  .rcpill.pending{color:#92400e;background:var(--warnbg);border-color:var(--warnln)}
+  .rcpill.rejected{color:#b91c1c;background:var(--badbg);border-color:var(--badln)}
+  .pcres{display:block;width:100%;text-align:left;border:1px solid var(--line2);background:var(--card);border-radius:9px;padding:8px 10px;margin:5px 0;font:inherit;font-size:12.5px;cursor:pointer;color:var(--fg)}
+  .pcres:hover,.pcres.on{border-color:var(--accent);background:var(--accentbg)}
+  .pcres b{font-size:13px}
+  .wkbox{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;box-shadow:var(--shadow)}
+  .wkprice{width:100px;padding:5px 7px;border:1px solid #ccd5dd;border-radius:8px;font:700 13px var(--font);text-align:right;background:var(--card);color:var(--fg)}
   .leg .mibox input{width:74px;padding:5px 7px;border:1px solid #ccd5dd;border-radius:8px;font:700 13px var(--font);text-align:right;background:var(--card);color:var(--fg)}
   .pcard{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);margin-bottom:9px;overflow:hidden}
   .phead{display:flex;align-items:center;gap:10px;padding:11px 13px;cursor:pointer}
@@ -506,8 +532,18 @@
       applyRole();
       $("#dayState").textContent="";
       renderDay();
+      loadRecs().then(function(){ if(iso(selDate)===d) renderRecs(); });
     });
   }
+  // The day's receipts (things people paid for themselves) — drawn into each card once they arrive.
+  var RECS={};
+  function loadRecs(){
+    var d=iso(selDate);
+    return api("/labour/receipts?from="+d+"&to="+d).then(function(r){
+      RECS={}; if(r.ok&&r.j&&r.j.ok) (r.j.receipts||[]).forEach(function(x){ var k=String(x.username).toLowerCase(); (RECS[k]=RECS[k]||[]).push(x); });
+    });
+  }
+  function renderRecs(){ $$("#dayList .card").forEach(function(card){ var box=card.querySelector("[data-rcbox]"), d=DAYS.filter(function(x){return lcU(x)===card.dataset.u;})[0]; if(box&&d){ box.innerHTML=receiptsInner(d); wireRecs(card,d); } }); }
 
   function statusPill(d){
     if(isHeld(d)) return '<span class="pill bad">⛔ No sign-out — enter the finish</span>';
@@ -765,8 +801,10 @@
   function sheetTable(data){
     var sheet=(data&&data.sheet)||[], tot=(data&&data.totals)||{};
     var hasMoney=sheet.some(function(p){return p.pay!==undefined;})||tot.pay!==undefined;
-    var cols=5+(hasMoney?2:0), html="";
-    html+='<table class="wktab"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Overtime</th><th class="num">Leave</th>'+(hasMoney?'<th class="num">Fuel</th><th class="num">Pay</th>':'')+'</tr></thead><tbody>';
+    var hasRc=sheet.some(function(p){return p.expensesN||p.expensesPending;});
+    var cols=5+(hasMoney?2:0)+(hasRc?1:0)+((hasMoney&&hasRc)?1:0), html="";
+    var toPay=function(p){ return p.toPay!=null?p.toPay:((p.total!=null?p.total:(p.pay||0))+(p.fuel||0)+(p.expenses||0)); };
+    html+='<table class="wktab"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Overtime</th><th class="num">Leave</th>'+(hasMoney?'<th class="num">Fuel</th><th class="num">Pay</th>':'')+(hasRc?'<th class="num">Receipts</th>':'')+((hasMoney&&hasRc)?'<th class="num">To pay</th>':'')+'</tr></thead><tbody>';
     if(!sheet.length) html+='<tr><td colspan="'+cols+'" style="color:var(--soft)">No labour logged this week.</td></tr>';
     var grp="";
     sheet.forEach(function(p){
@@ -775,20 +813,25 @@
       if(p.pending) notes.push(p.pending+" to confirm");
       if(p.leaveMissing) notes.push(p.leaveMissing+" leave day"+(p.leaveMissing>1?"s":"")+" need hours");
       if(p.noRate&&(p.worked||p.leaveHours)) notes.push("no pay rate set");
+      if(p.priceMissing) notes.push(p.priceMissing+" price"+(p.priceMissing>1?"s":"")+" to add");
+      if(p.expensesPending) notes.push(p.expensesPending+" receipt"+(p.expensesPending>1?"s":"")+" to check");
       // Named absences ("1 Sick · 2 Unpaid leave") and, for a self-employed person, where their invoice stands.
       var extra=[]; Object.keys(p.absences||{}).forEach(function(k){ extra.push(p.absences[k]+" "+k); });
+      if(p.priceN) extra.push("price work: "+p.priceN+" job"+(p.priceN>1?"s":"")+(p.price!=null&&hasMoney?" · "+money(p.price):""));
       var iv=INVMAP[String(p.username).toLowerCase()];
       if(iv){ if(iv.stale) notes.push("invoice "+iv.number+" was made from earlier figures"); else if(iv.number!=null) extra.push("invoice "+iv.number+(iv.emailed?" — sent to accounts":" — received")); else if(iv.auto) extra.push("auto-invoice on"); }
       html+='<tr'+(notes.length?' class="pend"':'')+'><td>'+esc(p.name||p.username)+(p.noCost?' <span class="mini">on a PO — not paid by us</span>':(p.rateType==="day"?' <span class="mini">day rate</span>':''))+
         (notes.length?' <span style="font-size:11px">('+esc(notes.join(" · "))+')</span>':'')+(extra.length?'<span class="eng">'+esc(extra.join(" · "))+'</span>':'')+'</td>'+
         '<td class="num">'+(p.worked||0)+'</td><td class="num">'+hm(p.paidMins)+'</td><td class="num">'+(p.otMins?hm(p.otMins):"–")+'</td>'+
         '<td class="num">'+(p.leaveDays?(p.leaveDays+"d"+(p.leaveHours?" · "+p.leaveHours+"h":"")):"–")+'</td>'+
-        (hasMoney?('<td class="num">'+money(p.fuel)+'</td><td class="num">'+money(p.total!=null?p.total:p.pay)+'</td>'):'')+'</tr>';
+        (hasMoney?('<td class="num">'+money(p.fuel)+'</td><td class="num">'+money(p.total!=null?p.total:p.pay)+'</td>'):'')+
+        (hasRc?'<td class="num">'+(p.expensesN?money(p.expenses):"–")+'</td>':'')+((hasMoney&&hasRc)?'<td class="num"><b>'+money(toPay(p))+'</b></td>':'')+'</tr>';
     });
     html+='<tr class="tot"><td>Total</td><td class="num">'+(tot.worked||0)+'</td><td class="num">'+hm(tot.paidMins)+'</td><td class="num">'+(tot.otMins?hm(tot.otMins):"–")+'</td><td class="num">'+(tot.leaveHours?tot.leaveHours+"h":"–")+'</td>'+
-      (hasMoney?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.total!=null?tot.total:tot.pay)+'</td>'):'')+'</tr>';
+      (hasMoney?('<td class="num">'+money(tot.fuel)+'</td><td class="num">'+money(tot.total!=null?tot.total:tot.pay)+'</td>'):'')+
+      (hasRc?'<td class="num">'+money(tot.expenses||0)+'</td>':'')+((hasMoney&&hasRc)?'<td class="num"><b>'+money(tot.toPay!=null?tot.toPay:((tot.total||0)+(tot.fuel||0)+(tot.expenses||0)))+'</b></td>':'')+'</tr>';
     html+='</tbody></table>';
-    if(hasMoney) html+='<div class="hint" style="text-align:left">Pay includes overtime and paid leave. Fuel is the own-vehicle allowance paid to the person — a company van\'s fuel is a job cost, not pay.</div>';
+    if(hasMoney) html+='<div class="hint" style="text-align:left">Pay includes overtime, paid leave and any price work. Fuel is the own-vehicle allowance paid to the person — a company van\'s fuel is a job cost, not pay.'+(hasRc?' Receipts are what they paid out of their own pocket; <b>To pay</b> is pay + fuel + receipts.':'')+'</div>';
     return html;
   }
   function renderWeek(){
@@ -809,6 +852,9 @@
     }
     if((lt.pending||0)>0) html+='<div class="wkbanner warn">⚠ '+lt.pending+' day'+(lt.pending>1?'s':'')+' still to confirm this week — finish those on <b>Daily entry</b> before approving.</div>';
     if((lt.leaveMissing||0)>0) html+='<div class="wkbanner warn">🌴 '+lt.leaveMissing+' leave day'+(lt.leaveMissing>1?'s have':' has')+' no paid hours yet — enter them under <b>Leave this week</b> below (0 if unpaid).</div>';
+    var needP=(WK.prices||[]).filter(function(x){ return x.confirmed&&!x.set; });
+    if(needP.length && status==="open") html+='<div class="wkbanner bad">💷 <b>'+needP.length+' price-work job'+(needP.length>1?'s have':' has')+' no price yet</b> — the week can\'t be approved until '+(CANMONEY?'you add '+(needP.length>1?'them':'it')+' under <b>Price work this week</b> below.':'a director adds '+(needP.length>1?'them':'it')+'.')+'</div>';
+    if((lt.expensesPending||0)>0) html+='<div class="wkbanner warn">🧾 '+lt.expensesPending+' receipt'+(lt.expensesPending>1?'s are':' is')+' still to check — only accepted receipts are paid. See <b>Receipts this week</b> below.</div>';
     if((lt.noRate||0)>0) html+='<div class="wkbanner warn">💷 '+lt.noRate+' '+(lt.noRate>1?'people have':'person has')+' no pay rate set, so their pay shows as £0 — set it under <b>People</b> (or mark them as not paid by us).</div>';
     var wq=WK.queries||[];
     if(wq.length) html+='<div class="wkbanner warn">❓ <b>'+wq.length+' quer'+(wq.length>1?'ies':'y')+' not answered yet</b> — '+wq.map(function(x){ return '<a href="#" data-qday="'+esc(x.day)+'" style="color:inherit;font-weight:700">'+esc(x.name)+' ('+esc(fmtShort(x.day))+')</a>'; }).join(", ")+'. '+(status==="open"?'Answer them on <b>Daily entry</b> before approving.':'They were still open when this week was approved — answer them on <b>Daily entry</b>.')+'</div>';
@@ -826,6 +872,21 @@
       });
       html+='</tbody></table>';
     }
+    // Price work this week: each job done for an agreed price. The figure is a director's.
+    var pw=WK.prices||[];
+    if(pw.length){
+      html+='<div class="costh">Price work this week</div><table class="wktab"><thead><tr><th>Name</th><th>Day</th><th>Job</th><th class="num">Agreed price</th></tr></thead><tbody>';
+      pw.forEach(function(x,k){
+        html+='<tr'+((x.confirmed&&!x.set)?' class="pend"':'')+'><td>'+esc(x.name)+'</td><td><a href="#" data-qday="'+esc(x.day)+'">'+esc(fmtShort(x.day))+'</a>'+(x.confirmed?'':' <span class="mini">not confirmed yet</span>')+'</td><td>'+esc((x.ref&&x.ref!==x.site?x.ref+" — ":"")+x.site)+'</td>'+
+          '<td class="num">'+(CANMONEY?'£ <input type="number" class="wkprice" min="0" step="0.01" inputmode="decimal" value="'+(x.amount!=null?x.amount:"")+'" placeholder="to add" data-pk="'+k+'" aria-label="Agreed price">':(x.set?'<span class="rcpill ok">added</span>':'<span class="rcpill pending">a director adds it</span>'))+'</td></tr>';
+      });
+      html+='</tbody></table><div class="hint" style="text-align:left">An agreed price is all in — no hours, travel or mileage are paid for that job. '+(CANMONEY?'Type the price and it saves.':'The office marks the job; a director adds the price.')+'</div>';
+    }
+    // Receipts this week: paid back with these wages once the office has checked them.
+    var rcs=WK.receipts||[], rcLock=(status!=="open" && !CANMONEY);
+    html+='<div class="costh">Receipts this week</div><div id="wkRecs" class="wkbox">'+(rcs.length?rcs.map(function(r){ return rcRow(r,{name:true,locked:rcLock,week:iso(WKMON)}); }).join(""):'<div class="mini" style="padding:4px 0">None.</div>')+
+      (rcLock?'':'<button class="addstop" id="wkAddRc" style="margin-top:4px">＋ Add a receipt</button>')+'</div>'+
+      '<div class="hint" style="text-align:left">Materials, parking and the like that someone paid for themselves. Each needs a photo of the receipt. Engineers can send their own from <b>My hours</b>; they wait here to be checked.</div>';
     // Office staff — straight from the office clock (hours only; shown for the full picture).
     // Office staff — straight from the office clock. Approved (and frozen) with the sheet.
     var offFrozen=(status!=="open" && WK.frozen && Array.isArray(WK.frozen.office));
@@ -842,7 +903,8 @@
     if(CANMONEY) html+='<div class="costh">Where this week\'s labour went</div><div id="wkSpend"><div class="building">Working it out…</div></div>';
     html+='<div class="wkact">';
     if(CANMONEY){
-      if(status==="open") html+='<button class="btn'+(miss.length?" dim":"")+'" id="wkApprove"'+(miss.length?' disabled title="Every working day has to be accounted for first"':'')+'>✓ Approve this week</button>';
+      var stop=miss.length?"Every working day has to be accounted for first":needP.length?"Every price-work job needs its price first":"";
+      if(status==="open") html+='<button class="btn'+(stop?" dim":"")+'" id="wkApprove"'+(stop?' disabled title="'+stop+'"':'')+'>✓ Approve this week</button>';
       else html+='<button class="btn ghost" id="wkApprove">↻ Re-approve with latest</button>';
     }
     if(status==="approved") html+='<button class="btn" id="wkRun">💷 Mark payroll run</button>';
@@ -856,6 +918,23 @@
     if(CANMONEY && WK.officeEntered) loadXeroStrip();
     $$("#wkWrap [data-qday]").forEach(function(a){ a.onclick=function(e){ e.preventDefault(); openDay(a.dataset.qday); }; });
     var rn=$("#wkRun"); if(rn) rn.onclick=runPayroll;
+    // price work: a director types the agreed price
+    $$("#wkWrap .wkprice").forEach(function(inp){ inp.onchange=function(){
+      var x=(WK.prices||[])[+inp.dataset.pk]; if(!x) return;
+      $("#wkState").textContent="Saving…"; $("#wkState").className="savestate";
+      post("/labour/price",{date:x.day,username:x.username,i:x.i,amount:inp.value===""?null:Number(inp.value)}).then(function(r){
+        if(r.ok&&r.j&&r.j.ok){ DAYSTALE=true; loadWeek().then(function(){ $("#wkState").textContent="Saved ✓"; $("#wkState").className="savestate ok"; }); }
+        else { $("#wkState").textContent=errText(r,"Not saved."); $("#wkState").className="savestate bad"; }
+      });
+    }; });
+    // receipts: check, turn down, remove, add
+    var wr=$("#wkRecs"); if(wr){
+      wireRcButtons(wr,function(){ loadWeek(); });
+      var ar=$("#wkAddRc"); if(ar) ar.onclick=function(){
+        var open=function(){ openReceipt({people:(ALLU||[]),date:iso(WKMON)},function(){ loadWeek(); }); };
+        if(ALLU&&ALLU.length) open(); else api("/labour/people").then(function(r){ ALLU=((r.ok&&r.j&&r.j.people)||[]).map(function(u){ return {username:u.username,name:u.name}; }); open(); });
+      };
+    }
     $$("#wkWrap .lvh").forEach(function(inp){ inp.onchange=function(){
       $("#wkState").textContent="Saving…"; $("#wkState").className="savestate";
       post("/labour/leave",{date:inp.dataset.d,username:inp.dataset.u,hours:inp.value===""?null:Number(inp.value)}).then(function(r){
@@ -870,6 +949,7 @@
     if(t.pending) issues.push(t.pending+" day(s) still to confirm");
     if(t.leaveMissing) issues.push(t.leaveMissing+" leave day(s) with no paid hours");
     if(t.noRate) issues.push(t.noRate+" with no pay rate");
+    if(t.expensesPending) issues.push(t.expensesPending+" receipt(s) not checked yet — they won't be paid this week");
     var nq=(WK.queries||[]).length; if(nq) issues.push(nq+" quer"+(nq>1?"ies":"y")+" from engineers not answered");
     var oo=(WK.office||[]).filter(function(o){return o.open||o.awaiting;}).length; if(oo) issues.push(oo+" office "+(oo>1?"people":"person")+" with a timer running or a finish not confirmed");
     var msg=issues.length?("Still outstanding: "+issues.join(", ")+". Approve anyway?"):"Approve this week's hours for payroll? It locks the week — engineers' and office staff's hours.";
@@ -884,7 +964,7 @@
           if(stale.length) extra.push("invoice "+stale.map(function(x){return x.number+" ("+x.name+")";}).join(", ")+" was made from the earlier figures — delete it on Engineer Timesheets if it needs sending again");
           loadWeek().then(function(){ $("#wkState").textContent="Approved ✓"+(extra.length?" · "+extra.join(" · "):""); $("#wkState").className="savestate "+((failed.length||stale.length)?"bad":"ok"); });
         }
-        else if(r.status===409&&r.j&&r.j.unaccounted){ loadWeek().then(function(){ $("#wkState").textContent=errText(r); $("#wkState").className="savestate bad"; }); }
+        else if(r.status===409&&r.j&&(r.j.unaccounted||r.j.needPrices)){ loadWeek().then(function(){ $("#wkState").textContent=errText(r); $("#wkState").className="savestate bad"; }); }
         else if(r.status===409&&r.j&&r.j.openQueries&&!force){
           // A query came in since this page was loaded — put it in front of the director first.
           $("#wkState").textContent="";
@@ -1064,6 +1144,8 @@
       out+='<div class="flagbox need">'+(done?'⚠ <b>Confirmed, but incomplete</b> — it still needs ':'<b>Before this can be confirmed</b> it needs ')+esc(d.missing.join(", "))+'.'+((done&&!onlyRate)?' Reopen it to fix.':'')+
         ((d.needRate&&!LOCKED)?' <button class="addstop" data-act="setrate" style="margin-top:8px">💷 '+(CANMONEY?'Set the pay rate':'Pay rate needed')+'</button>':'')+'</div>';
     }
+    var pm=(d.computed||{}).priceMissing||0;
+    if(pm && !LOCKED) out+='<div class="flagbox need">💷 <b>Price work:</b> '+pm+' job'+(pm>1?'s need':' needs')+' the agreed price. '+(CANMONEY?'Type it on the job below.':'A director adds it — you can confirm the day now; the week can\'t be approved until it is in.')+'</div>';
     var w=(d.warn||[]).filter(function(x){ return !done && x.k!=="query" && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
     if(w.length) out+='<div class="flagbox warnbox"><b>Check before confirming:</b><ul>'+w.map(function(x){return "<li>"+esc(x.msg)+"</li>";}).join("")+'</ul></div>';
     return out;
@@ -1076,6 +1158,7 @@
     if(r.lunch) h+='<label class="r nol"><span class="k"><input type="checkbox" data-nolunch'+(d.noLunch?" checked":"")+(LOCKED?" disabled":"")+'> No lunch taken</span><span class="v"></span></label>';
     h+='<div class="r big"><span class="k">Paid hours</span><span class="v">'+(c.paid!=null?hm(c.paid):"—")+'</span></div>';
     if(c.otMins) h+=row("of which overtime",hm(c.otMins)+(r.ot?" @ "+r.ot.mult+"×":""));
+    if(c.priceN) h+=row("Price work", CANMONEY ? (money(c.pricePay||0)+(c.priceMissing?' <span class="mini">'+c.priceMissing+' to add</span>':'')) : (c.priceN+" job"+(c.priceN>1?"s":"")+(c.priceMissing?' <span class="mini">price needed</span>':'')));
     h+='<div class="r" style="border-top:1px solid var(--line);margin-top:4px;padding-top:6px"><span class="k">Hours that count</span><span class="v" style="font-size:11.5px;color:var(--accent)">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span></div>';
     if(CANMONEY) h+='<div class="r"><span class="k">Fuel</span><span class="v">'+money(c.fuel)+'</span></div><div class="r big"><span class="k">Pay</span><span class="v">'+(d.noCost?"on a PO":(c.pay!=null?money(c.pay):(c.noRate?"no rate":"—")))+'</span></div>';
     else h+='<div class="r big"><span class="k" style="font-style:italic;color:var(--soft)">💷 Costs &amp; pay</span><span class="v" style="font-size:11px;color:var(--soft)">directors only</span></div>';
@@ -1087,7 +1170,8 @@
     var out='<div><div class="flags">'+flagsHtml(d)+'</div>';
     out+='<div class="rowlabel">Vehicle</div><div class="seg" data-fuel><button class="'+((d.fuel||"company")==="company"?"on":"")+'" data-f="company">🚐 Company van</button><button class="'+(d.fuel==="allowance"?"on":"")+'" data-f="allowance">💷 Own vehicle</button><button class="'+(d.fuel==="none"?"on":"")+'" data-f="none">🧍 No vehicle / passenger</button></div>';
     var travels=!(d.payRule==="onsite" && (d.fuel==="none" || d.basis==="site"));   // on-site-only with no vehicle, or a site-time-only day = SiteLog scans, no journeys to enter
-    out+='<div class="rowlabel" style="margin-top:12px">The day'+(travels?' <span class="mini">— the time and miles of each journey, from the tracker</span>':' <span class="mini">— on site only, from their SiteLog scans</span>')+'</div><div class="chain">';
+    if(travels && d.fuel!=="none" && d.basis!=="site" && d.milesInfo) out+=milesBarHtml(d);
+    out+='<div class="rowlabel" style="margin-top:12px">The day'+(travels?' <span class="mini">— the time of each journey from the tracker; the miles are worked out, or type them</span>':' <span class="mini">— on site only, from their SiteLog scans</span>')+'</div><div class="chain">';
     if(travels) out+=homeNode("Left home","leftHome",d.leftHome,d);
     (d.stops||[]).forEach(function(s,i){ out+=(travels?legRow(d,i):"")+stopNode(s,i,d); });
     if(travels){ if((d.stops||[]).length) out+=legRow(d,"home"); out+=homeNode("Got home","gotHome",d.gotHome,d); }
@@ -1104,6 +1188,7 @@
           '<div class="addsearch" style="margin-top:6px"><input type="text" list="mateList" placeholder="…or someone not on today\'s list" data-matesearch><datalist id="mateList">'+others.map(function(u){return '<option value="'+esc(u.name||u.username)+'">';}).join("")+'</datalist><button class="btn ghost sm" data-act="matchadd">Match</button></div></div>';
       }
     }
+    out+='<div class="rcbox" data-rcbox>'+receiptsInner(d)+'</div>';
     out+='</div>';
 
     var side='<div class="side"><div class="ev"><h4>📍 What we already hold</h4>'+
@@ -1121,6 +1206,193 @@
     }
     side+='</div></div>';
     return out+side;
+  }
+  // Where the day's miles start and finish: the office (the usual), their home, or a one-off postcode.
+  function milesFromOf(d){ var m=d.miles||{}, mi=d.milesInfo||{}; return m.from||mi.from||"office"; }
+  function milesBarHtml(d){
+    var mi=d.milesInfo||{}, m=d.miles||{}, from=milesFromOf(d), dis=LOCKED?" disabled":"";
+    var h='<div class="milesbar"><span>📏 Miles worked out from</span><span class="seg" data-mfrom>'+
+      '<button class="'+(from==="office"?"on":"")+'" data-mf="office"'+dis+'>🏢 Office'+(mi.office?' ('+esc(mi.office)+')':'')+'</button>'+
+      '<button class="'+(from==="home"?"on":"")+'" data-mf="home"'+dis+'>🏠 Home'+(mi.home?' ('+esc(mi.home)+')':(mi.homeSet?'':' — not set'))+'</button></span>';
+    ["start","finish"].forEach(function(k){
+      if(m[k]) h+='<span class="pcchip">'+(k==="start"?"starts at ":"finishes at ")+esc(m[k])+(LOCKED?'':' <button type="button" data-mclr="'+k+'" title="Back to the usual '+k+'" aria-label="Remove the '+k+' postcode">✕</button>')+'</span>';
+      else if(!LOCKED) h+='<button type="button" class="pcbtn" data-mpc="'+k+'" title="A one-off '+k+' postcode, for this day only">＋ '+k+' postcode</button>';
+    });
+    return h+'</div>';
+  }
+  function legOf(d,i){ return (i==="home")?(d.homeLeg||{}):((d.stops||[])[i]||{}); }
+  function legChip(d,i){
+    var x=legOf(d,i), mi=Number(x.legMi)||0, src=x.legSrc||(mi>0?"typed":"");
+    var st=d.stops||[], noPc=(i==="home")?!!(st.length&&st[st.length-1].noPc):!!((st[i]||{}).noPc||(i>0&&(st[i-1]||{}).noPc));
+    if(src==="typed") return '<span class="lsrc typed">typed</span>'+((LOCKED||!d.milesInfo)?'':' <button type="button" class="lreset" data-mireset="'+i+'" title="Go back to the worked-out miles">↺ work it out</button>');
+    if(src==="calc") return '<span class="lsrc" title="Road miles, worked out from the postcodes">worked out</span>';
+    if(src==="est") return '<span class="lsrc est" title="The road look-up wasn\'t available, so this is a straight-line estimate. It is replaced by the road miles the next time the day is saved.">estimate</span>';
+    if(d.milesInfo && noPc) return '<span class="lsrc nopc">no postcode</span>';
+    return "";
+  }
+  // Receipts: things someone paid for themselves, paid back with the week's wages.
+  var RCKIND={materials:"Materials",parking:"Parking",fuel:"Fuel",other:"Other"};
+  function httpUrl(u){ return /^https?:\/\//i.test(String(u||"")) ? String(u) : ""; }
+  function rcRow(r,opts){
+    opts=opts||{};
+    var st=r.status==="ok"?'<span class="rcpill ok">✓ accepted</span>':r.status==="rejected"?'<span class="rcpill rejected">not paid</span>':'<span class="rcpill pending">to check</span>';
+    var id=esc(r.id), url=httpUrl(r.url);
+    var h='<div class="rcrow">'+(opts.name?'<b>'+esc(r.name||r.username)+'</b><span class="mini">'+esc(fmtShort(r.day))+'</span>':'')+'<span class="amt">'+money(r.amount)+'</span>'+
+      '<span>'+esc(RCKIND[r.kind]||"Other")+(r.note?' — '+esc(r.note):'')+(r.job&&r.job.name?' <span class="mini">for '+esc((r.job.ref&&r.job.ref!==r.job.name?r.job.ref+" ":"")+r.job.name)+'</span>':'')+'</span>'+st+
+      (url?'<a href="'+esc(url)+'" target="_blank" rel="noopener" class="linkbtn">📎 view</a>':'<span class="mini">📎 on file</span>')+
+      (r.status==="rejected"&&r.reason?'<span class="mini">'+esc(r.reason)+'</span>':'')+
+      (opts.week&&r.week&&r.week!==opts.week?'<span class="mini">paid with the week of '+esc(fmtShort(r.week))+'</span>':'');
+    if(!opts.locked){
+      if(r.status==="pending") h+='<button class="btn sm" data-rcok="'+id+'">✓ Accept</button><button class="btn ghost sm" data-rcno="'+id+'">✗ Turn down</button>';
+      else if(r.status==="rejected") h+='<button class="linkbtn" data-rcre="'+id+'">look again</button>';
+      h+='<button class="linkbtn" data-rcdel="'+id+'">remove</button>';
+    }
+    return h+'</div>';
+  }
+  function receiptsInner(d){
+    var list=RECS[lcU(d)]||[];
+    var h='<div class="rowlabel">Receipts <span class="mini">— paid out of their own pocket, paid back with the week\'s wages</span></div>';
+    list.forEach(function(r){ h+=rcRow(r,{locked:LOCKED}); });
+    if(!LOCKED) h+='<button class="addstop" data-addrc style="margin-top:2px">＋ Add a receipt</button>';
+    else if(!list.length) h+='<div class="mini">None.</div>';
+    return h;
+  }
+  function rcAct(id,body,after){
+    return post(body.del?"/labour/receipt/delete":"/labour/receipt/check",Object.assign({id:id},body)).then(function(r){
+      if(!(r.ok&&r.j&&r.j.ok)){ toast(errText(r,"Couldn't do that.")); return; }
+      if(after) after();
+    });
+  }
+  function wireRcButtons(root,after){
+    root.querySelectorAll("[data-rcok]").forEach(function(b){ b.onclick=function(){ rcAct(b.dataset.rcok,{action:"ok"},after); }; });
+    root.querySelectorAll("[data-rcre]").forEach(function(b){ b.onclick=function(){ rcAct(b.dataset.rcre,{action:"reopen"},after); }; });
+    root.querySelectorAll("[data-rcno]").forEach(function(b){ b.onclick=function(){ askText("Why isn't this receipt being paid?","They are told the reason.",function(reason){ rcAct(b.dataset.rcno,{action:"reject",reason:reason},after); }); }; });
+    root.querySelectorAll("[data-rcdel]").forEach(function(b){ b.onclick=function(){ confirmBox("Remove this receipt? Its picture is deleted too.",{title:"Remove receipt",okLabel:"Remove",danger:true}).then(function(ok){ if(ok) rcAct(b.dataset.rcdel,{del:true},after); }); }; });
+  }
+  function wireRecs(card,d){
+    var again=function(){ loadRecs().then(renderRecs); };
+    wireRcButtons(card,again);
+    var ab=card.querySelector("[data-addrc]"); if(ab) ab.onclick=function(){ openReceipt({username:d.username,name:d.name,date:d.day||iso(selDate),stops:d.stops||[]},again); };
+  }
+  // A small pop-up asking for one line of text.
+  function askText(title,sub,cb,opts){
+    injectPickCss(); opts=opts||{};
+    var back=document.createElement("div"); back.className="spk-back";
+    back.innerHTML='<div class="spk" role="dialog" aria-modal="true" style="max-width:420px;height:auto;max-height:none"><div class="spk-head"><b>'+esc(title)+'</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
+      '<div style="padding:14px 16px 16px;font-size:13.5px;line-height:1.5">'+(sub?'<div class="mini" style="margin-bottom:8px">'+esc(sub)+'</div>':'')+
+      '<input type="text" id="atVal" maxlength="'+(opts.max||200)+'" placeholder="'+esc(opts.placeholder||"")+'" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--chipln);border-radius:9px;font:inherit">'+
+      '<div class="mini" id="atErr" style="color:var(--bad);margin-top:6px;min-height:14px"></div><button class="btn" id="atOk" style="width:100%;margin-top:6px">'+esc(opts.ok||"OK")+'</button></div></div>';
+    document.body.appendChild(back);
+    var close=function(){ if(back.parentNode) back.parentNode.removeChild(back); };
+    back.addEventListener("click",function(e){ if(e.target===back) close(); }); back.querySelector(".spk-x").onclick=close;
+    var inp=back.querySelector("#atVal"), go=function(){ var v=(inp.value||"").trim(); var bad=opts.check?opts.check(v):(v.length<2?"Type a few words.":""); if(bad){ back.querySelector("#atErr").textContent=bad; return; } close(); cb(v); };
+    back.querySelector("#atOk").onclick=go; inp.addEventListener("keydown",function(e){ if(e.key==="Enter") go(); });
+    setTimeout(function(){ try{ inp.focus(); }catch(e){} },30);
+  }
+  var PCRE=/^[A-Za-z]{1,2}\d[A-Za-z\d]?\s*\d[A-Za-z]{2}$/;
+  // Shrink a photo before sending it (never hangs: 8 seconds, then the original goes).
+  function shrinkImage(file){
+    return new Promise(function(res){
+      if(!file||!/^image\//.test(file.type||"")||/gif|heic|heif/i.test(file.type||"")){ res(file); return; }
+      var done=false, fin=function(v){ if(!done){ done=true; res(v||file); } }, t=setTimeout(function(){ fin(null); },8000), url=null;
+      try{
+        var img=new Image(); url=URL.createObjectURL(file);
+        img.onload=function(){ try{
+          var max=1800, sc=Math.min(1,max/Math.max(img.width,img.height)), cv=document.createElement("canvas"); cv.width=Math.round(img.width*sc); cv.height=Math.round(img.height*sc);
+          cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+          cv.toBlob(function(b){ clearTimeout(t); try{ URL.revokeObjectURL(url); }catch(e){} fin(b&&b.size<file.size?new File([b],(file.name||"receipt").replace(/\.[^.]+$/,"")+".jpg",{type:"image/jpeg"}):null); },"image/jpeg",0.85);
+        }catch(e){ clearTimeout(t); fin(null); } };
+        img.onerror=function(){ clearTimeout(t); fin(null); };
+        img.src=url;
+      }catch(e){ clearTimeout(t); fin(null); }
+    });
+  }
+  // Add a receipt for someone: amount, what it was for, and a picture of it (required).
+  function openReceipt(ctx,after){
+    injectPickCss();
+    var back=document.createElement("div"); back.className="spk-back";
+    var fld='padding:9px 10px;border:1px solid var(--chipln);border-radius:9px;font:inherit;box-sizing:border-box';
+    var jobs=(ctx.stops||[]).filter(function(s){ return s&&s.kind!=="supplier"&&s.name&&(s.jobId||s.code||s.projectId); });
+    var who=ctx.username?'<div style="margin-bottom:10px">For <b>'+esc(ctx.name||ctx.username)+'</b></div>'
+      :'<label class="mini">Who paid</label><select id="rcWho" style="width:100%;margin:4px 0 10px;'+fld+'"><option value="">Pick a person…</option>'+(ctx.people||[]).map(function(u){ return '<option value="'+esc(u.username)+'">'+esc(u.name||u.username)+'</option>'; }).join("")+'</select>';
+    back.innerHTML='<div class="spk" role="dialog" aria-modal="true" aria-label="Add a receipt" style="max-width:440px;height:auto;max-height:92vh;overflow:auto"><div class="spk-head"><b>Add a receipt</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
+      '<div style="padding:14px 16px 16px;font-size:13.5px;line-height:1.5">'+who+
+      '<div style="display:flex;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:130px"><label class="mini">Date on the receipt</label><input type="date" id="rcDate" value="'+esc(ctx.date||"")+'" style="width:100%;margin-top:4px;'+fld+'"></div>'+
+      '<div style="flex:1;min-width:110px"><label class="mini">Amount £</label><input type="number" min="0" step="0.01" inputmode="decimal" id="rcAmt" style="width:100%;margin-top:4px;'+fld+'"></div></div>'+
+      '<label class="mini" style="display:block;margin-top:10px">What was it for</label><select id="rcKind" style="width:100%;margin-top:4px;'+fld+'"><option value="materials">Materials</option><option value="parking">Parking</option><option value="fuel">Fuel</option><option value="other">Something else</option></select>'+
+      '<input type="text" id="rcNote" maxlength="200" placeholder="A few words (what was bought, where)" style="width:100%;margin-top:8px;'+fld+'">'+
+      (jobs.length?'<label class="mini" style="display:block;margin-top:10px">For which job <span style="font-weight:400">(so it shows in that job\'s costs)</span></label><select id="rcJob" style="width:100%;margin-top:4px;'+fld+'"><option value="">Not for a particular job</option>'+jobs.map(function(s,i){ return '<option value="'+i+'">'+esc((s.ref&&s.ref!==s.name?s.ref+" — ":"")+s.name)+'</option>'; }).join("")+'</select>':'')+
+      '<label class="mini" style="display:block;margin-top:10px">Photo or PDF of the receipt <span style="color:var(--bad)">— needed</span></label><input type="file" id="rcFile" accept="image/*,application/pdf" style="width:100%;margin-top:4px;font:inherit">'+
+      '<div class="mini" id="rcErr" style="color:var(--bad);margin-top:8px;min-height:14px"></div><button class="btn" id="rcSave" style="width:100%;margin-top:4px">Add the receipt</button>'+
+      '<div class="mini" style="margin-top:8px">It is paid back with that week\'s wages. If that week is already approved, or the receipt is more than a week old, it goes on the week being entered now.</div></div></div>';
+    document.body.appendChild(back);
+    var q=function(sel){ return back.querySelector(sel); }, close=function(){ if(back.parentNode) back.parentNode.removeChild(back); };
+    back.addEventListener("click",function(e){ if(e.target===back) close(); }); q(".spk-x").onclick=close;
+    var err=function(t){ q("#rcErr").textContent=t||""; };
+    ["#rcFile","#rcAmt","#rcDate","#rcKind","#rcNote","#rcWho"].forEach(function(k){ var e=q(k); if(e) e.addEventListener(k==="#rcAmt"||k==="#rcNote"?"input":"change",function(){ err(""); }); });
+    q("#rcSave").onclick=function(){
+      var user=ctx.username||(q("#rcWho")&&q("#rcWho").value)||"", amt=parseFloat(q("#rcAmt").value), f=q("#rcFile").files&&q("#rcFile").files[0], kind=q("#rcKind").value, note=(q("#rcNote").value||"").trim();
+      if(!user){ err("Pick who paid."); return; }
+      if(!q("#rcDate").value){ err("Pick the date on the receipt."); return; }
+      if(!(isFinite(amt)&&amt>0)){ err("Enter the amount on the receipt."); return; }
+      if(kind==="other"&&note.length<2){ err("Say what it was for."); return; }
+      if(!f){ err("Add a photo or PDF of the receipt — it can't be paid back without one."); return; }
+      err(""); q("#rcSave").disabled=true; q("#rcSave").textContent="Sending…";
+      shrinkImage(f).then(function(file){
+        var fd=new FormData(); fd.append("username",user); fd.append("date",q("#rcDate").value); fd.append("amount",String(amt)); fd.append("kind",kind); fd.append("note",note);
+        var js=q("#rcJob"); if(js&&js.value!==""){ var st=jobs[+js.value]; fd.append("job",JSON.stringify({jobId:st.jobId||"",code:st.code||"",name:st.name||"",ref:st.ref||"",projectId:st.projectId||""})); }
+        fd.append("file",file,file.name||"receipt.jpg");
+        return fetch(API+"/labour/receipt",{method:"POST",headers:{Authorization:"Bearer "+tok()},body:fd}).then(function(r){ return r.json().catch(function(){return null;}).then(function(j){ return {ok:r.ok,status:r.status,j:j}; }); }).catch(function(){ return {ok:false,status:0,j:null}; });
+      }).then(function(r){
+        if(!(r.ok&&r.j&&r.j.ok)){ q("#rcSave").disabled=false; q("#rcSave").textContent="Add the receipt"; err(errText(r,"Couldn't add it — try again.")); return; }
+        close(); toast("Receipt added — paid with the week of "+fmtShort(r.j.paidWith)+"."); if(after) after();
+      });
+    };
+  }
+  // A stop the miles can't be worked out for: find its postcode, and keep it.
+  function openFindPc(d,i){
+    var s=(d.stops||[])[i]; if(!s) return;
+    injectPickCss();
+    var isSite=s.kind!=="supplier"&&!!s.code, what=isSite?("against the site "+(s.name||s.code)):s.jobId?"against that job":("for "+(s.name||"this place"));
+    var back=document.createElement("div"); back.className="spk-back";
+    var fld='padding:9px 10px;border:1px solid var(--chipln);border-radius:9px;font:inherit;box-sizing:border-box';
+    back.innerHTML='<div class="spk" role="dialog" aria-modal="true" aria-label="Find the postcode" style="max-width:460px;height:auto;max-height:92vh;overflow:auto"><div class="spk-head"><b>Postcode for '+esc(s.name||"this stop")+'</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
+      '<div style="padding:14px 16px 16px;font-size:13.5px;line-height:1.5"><div class="mini" style="margin-bottom:8px">Search by name or address, or type the postcode if you know it.</div>'+
+      '<div style="display:flex;gap:8px"><input type="text" id="fpQ" value="'+esc(s.name||"")+'" placeholder="Name, address or postcode" style="flex:1;min-width:0;'+fld+'"><button class="btn ghost sm" id="fpGo">Search</button></div>'+
+      '<div id="fpRes" style="margin-top:8px"></div>'+
+      '<label class="mini" style="display:block;margin-top:10px">Postcode</label><input type="text" id="fpPc" maxlength="9" placeholder="e.g. PO15 5RQ" style="width:150px;margin-top:4px;text-transform:uppercase;'+fld+'">'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-weight:600"><input type="checkbox" id="fpSave" checked style="margin-top:3px"> <span>Save it '+esc(what)+' <span class="mini" style="font-weight:400;display:block">so it is never asked for again. Untick to use it for this day only.</span></span></label>'+
+      '<div class="mini" id="fpErr" style="color:var(--bad);margin-top:8px;min-height:14px"></div><button class="btn" id="fpUse" style="width:100%;margin-top:4px">Use this postcode</button></div></div>';
+    document.body.appendChild(back);
+    var q=function(sel){ return back.querySelector(sel); }, close=function(){ if(back.parentNode) back.parentNode.removeChild(back); };
+    back.addEventListener("click",function(e){ if(e.target===back) close(); }); q(".spk-x").onclick=close;
+    var err=function(t){ q("#fpErr").textContent=t||""; };
+    var search=function(){
+      var term=(q("#fpQ").value||"").trim(); if(term.length<2) return;
+      q("#fpRes").innerHTML='<div class="mini">Searching…</div>';
+      api("/labour/place?q="+encodeURIComponent(term)).then(function(r){
+        var list=(r.ok&&r.j&&r.j.results)||[];
+        if(!list.length){ q("#fpRes").innerHTML='<div class="mini">Nothing found for that — try the street and town, or type the postcode below.</div>'; return; }
+        q("#fpRes").innerHTML=list.map(function(x,k){ return '<button type="button" class="pcres" data-pk="'+k+'"><b>'+esc(x.postcode)+'</b> <span class="mini">'+esc(x.kind==="site"?"one of our sites":x.kind==="postcode"?"postcode":"address")+'</span><br>'+esc(x.label||"")+'</button>'; }).join("");
+        q("#fpRes").querySelectorAll("[data-pk]").forEach(function(b){ b.onclick=function(){ q("#fpPc").value=list[+b.dataset.pk].postcode; q("#fpRes").querySelectorAll(".pcres").forEach(function(o){ o.classList.toggle("on",o===b); }); err(""); }; });
+        if(list.length===1) q("#fpPc").value=list[0].postcode;
+      });
+    };
+    q("#fpGo").onclick=search; q("#fpQ").addEventListener("keydown",function(e){ if(e.key==="Enter") search(); });
+    q("#fpUse").onclick=function(){
+      var pc=(q("#fpPc").value||"").trim().toUpperCase();
+      if(!PCRE.test(pc)){ err("Enter a full postcode, like PO15 5RQ."); return; }
+      err(""); q("#fpUse").disabled=true;
+      post("/labour/place",{name:s.name||"",code:s.code||"",jobId:s.jobId||"",ref:s.ref||"",postcode:pc,save:q("#fpSave").checked}).then(function(r){
+        if(!(r.ok&&r.j&&r.j.ok)){ q("#fpUse").disabled=false; err(errText(r,"Couldn't use that postcode.")); return; }
+        close();
+        s.pc=r.j.postcode; delete s.noPc;
+        toast(r.j.saved==="site"?"Postcode saved against the site.":r.j.saved==="job"?"Postcode saved against the job.":r.j.saved==="place"?"Postcode remembered for "+(s.name||"that place")+".":"Postcode used for this day.");
+        renderDay(); markDirty(d);
+      });
+    };
+    if(s.name) search();
+    setTimeout(function(){ try{ q("#fpQ").focus(); }catch(e){} },30);
   }
   function evLine(tag,val,good){ return '<div class="evline"><span class="tag">'+tag+'</span><span class="val '+(val?(good?"match":""):"miss")+'">'+(val?esc(val):"—")+'</span></div>'; }
   function homeChip(val,d,needs){
@@ -1272,15 +1544,19 @@
     closePicker(); renderDay(); markDirty(d);
   }
 
-  function hintHtml(s,i){
-    if(!s||s.kind==="supplier") return "";
-    var h="";
+  function hintHtml(s,i,d){
+    if(!s) return "";
+    var h="", nopc=(s.noPc&&d&&d.milesInfo&&d.fuel!=="none")?'<div class="nopcbar">📮 No postcode for '+esc(s.name||"this stop")+' — the miles to and from it can\'t be worked out.'+(LOCKED?'':' <button type="button" class="pcbtn" data-findpc="'+i+'">🔎 Find the postcode</button>')+'</div>':"";
+    if(s.kind==="supplier") return nopc;
+    if(s.price) h+='<div class="pricebar"><span>💷 <b>Price work</b> — an agreed price for this job, all in: no hours, travel or mileage are paid for it.</span>'+
+      (CANMONEY?'<span style="margin-left:auto;white-space:nowrap;font-weight:700">Agreed price £ <input type="number" min="0" step="0.01" inputmode="decimal" data-price="'+i+'" value="'+(s.priceAmt!=null&&s.priceAmt!==""?esc(s.priceAmt):"")+'" placeholder="to add" aria-label="Agreed price"></span>'
+        :(s.priceIn?'<span class="rcpill ok" style="margin-left:auto">price added</span>':'<span class="rcpill pending" style="margin-left:auto">a director adds the price</span>'))+'</div>';
     if(s.jobId&&s.jobDesc) h+='<div class="jdesc" title="'+esc(s.jobDesc)+'">'+esc(s.jobDesc)+'</div>';
     if(!s.jobId&&s.sugg&&s.sugg.length&&!LOCKED){
       h+='<div class="jsugg"><span class="jl">'+(s.sugg.length===1?"A job was on here that day:":"Jobs on here that day:")+'</span>'+
         s.sugg.map(function(j,k){ return '<button type="button" class="jchip" data-sj="'+i+':'+k+'" title="Cost this stop to that job">🛠 '+esc(j.ref||"Job")+(j.who?' · '+esc(j.who):'')+(j.desc?' · <span class="jd">'+esc(j.desc)+'</span>':'')+'</button>'; }).join("")+'</div>';
     }
-    return h;
+    return h+nopc;
   }
   function wireHints(card,d){
     card.querySelectorAll("[data-sj]").forEach(function(b){ b.onclick=function(){
@@ -1289,6 +1565,13 @@
       if(j.desc) s.jobDesc=j.desc; delete s.sugg; delete s.jobFar;
       renderDay(); markDirty(d);
     }; });
+    // the agreed price (a director's) — typed straight onto the job
+    card.querySelectorAll("[data-price]").forEach(function(inp){ inp.oninput=function(){
+      var s=d.stops[+inp.dataset.price]; if(!s) return;
+      var v=parseFloat(inp.value); if(inp.value===""||!isFinite(v)||v<0) delete s.priceAmt; else s.priceAmt=Math.round(v*100)/100;
+      markDirty(d);
+    }; });
+    card.querySelectorAll("[data-findpc]").forEach(function(b){ b.onclick=function(){ openFindPc(d,+b.dataset.findpc); }; });
   }
   function stopNode(s,i,d){
     var site=s.kind!=="supplier"; var ic=site?"📍":"🛒"; var cls=site?"site":"supp";
@@ -1302,14 +1585,18 @@
         head='<button type="button" class="sitepick empty" data-pick="'+i+'">🔎 Pick project / incident / site</button>';
       }
       head+=" "+catSelect(s.cat,i)+'<span data-srcb="'+i+'">'+srcBadge(s)+'</span>';
+      // Price work: an agreed price for the job instead of hours (a director, or the office for someone set up for it)
+      if(s.name && (s.price || ((CANMONEY||d.priceOk) && !LOCKED))) head+='<label class="ptog" title="An agreed, all-in price for this job instead of hours"><input type="checkbox" data-ptog="'+i+'"'+(s.price?" checked":"")+(LOCKED?" disabled":"")+'> 💷 Price work</label>';
     } else {
       head='<input type="text" value="'+esc(s.name||"")+'" placeholder="Supplier (e.g. the merchant)…" data-k="name" data-si="'+i+'" style="max-width:220px"'+(LOCKED?" disabled":"")+'>';
     }
-    var needOut=!(s.leave||s.mins>0);
+    // A price job needs no times — unless the day also has work paid by the hour (then its hours have to be taken out).
+    var mixedPrice=s.price&&(d.missing||[]).some(function(m){ return /price-work job/.test(m); });
+    var needOut=!(s.leave||s.mins>0||(s.price&&!mixedPrice));
     return '<div class="node '+cls+'"><span class="ic">'+ic+'</span><div class="body"><div class="title">'+head+'</div><div class="dur" data-dur="'+i+'">'+esc(durText(s))+'</div></div>'+
       '<div class="times"><span class="tlab">in</span><input type="time" step="60" value="'+esc(s.arrive||"")+'" data-k="arrive" data-si="'+i+'"'+(LOCKED?" disabled":"")+'><span class="tlab">out</span><input type="time" step="60" value="'+esc(s.leave||"")+'" data-k="leave" data-si="'+i+'" class="'+(needOut?"miss":"")+'"'+(LOCKED?" disabled":"")+'>'+
       (LOCKED?"":'<button type="button" class="xstop" data-rm="'+i+'" title="Remove this stop" aria-label="Remove this stop">✕</button>')+'</div></div>'+
-      '<div class="shint" data-hint="'+i+'">'+hintHtml(s,i)+'</div>';   // under the stop, full width: what the job is · jobs on here that day
+      '<div class="shint" data-hint="'+i+'">'+hintHtml(s,i,d)+'</div>';   // under the stop, full width: what the job is · jobs on here that day
   }
   // One journey: the drive INTO stop i (or "home"), timed from the times typed
   // around it, plus its miles from the tracker.
@@ -1324,7 +1611,7 @@
   function legRow(d,i){
     var mi=(i==="home")?((d.homeLeg||{}).legMi||""):(((d.stops||[])[i]||{}).legMi||""), m=legMins(d,i);
     return '<div class="leg">🚗 <b data-leg="'+i+'">'+(m==null?"—":hm(m))+'</b> <span style="color:var(--soft)">'+(i==="home"?"drive home":"drive here")+'</span>'+
-      (d.fuel==="none"?"":'<span class="mibox"><input type="number" inputmode="decimal" min="0" max="2000" step="0.1" value="'+esc(mi)+'" placeholder="0" data-mi="'+i+'" aria-label="Miles for this journey"'+(LOCKED?" disabled":"")+'> mi</span>')+'</div>';
+      (d.fuel==="none"?"":'<span class="mibox"><span data-lchip="'+i+'">'+legChip(d,i)+'</span><input type="number" inputmode="decimal" min="0" max="2000" step="0.1" value="'+esc(mi)+'" placeholder="0" data-mi="'+i+'" aria-label="Miles for this journey"'+(LOCKED?" disabled":"")+'> mi</span>')+'</div>';
   }
   function refreshLegs(card,d){ card.querySelectorAll("[data-leg]").forEach(function(b){ var i=b.dataset.leg, m=legMins(d,i==="home"?"home":+i); b.textContent=(m==null?"—":hm(m)); }); }
   // The "needed" marks, refreshed in place as you type and after each save — never the values in the boxes.
@@ -1336,10 +1623,20 @@
       var ch=card.querySelector('[data-homechip="'+k+'"]'); if(ch) ch.innerHTML=homeChip(inp.value,d,needs);
     });
     (d.stops||[]).forEach(function(s,i){
-      var out=card.querySelector('.cbody input[data-k="leave"][data-si="'+i+'"]'); if(out) out.classList.toggle("miss",!(s.leave||s.mins>0));
+      var out=card.querySelector('.cbody input[data-k="leave"][data-si="'+i+'"]'); if(out) out.classList.toggle("miss",!(s.leave||s.mins>0||s.price));
       var sb=card.querySelector('[data-srcb="'+i+'"]'); if(sb) sb.innerHTML=srcBadge(s);
     });
     var cf=card.querySelector('[data-act="confirm"]'); if(cf) cf.classList.toggle("dim",!!(d.missing&&d.missing.length));
+    refreshMiles(card,d);
+  }
+  // The miles boxes and their labels, refreshed in place (never the box being typed in).
+  function refreshMiles(card,d){
+    card.querySelectorAll(".cbody input[data-mi]").forEach(function(inp){ var k=inp.dataset.mi, x=legOf(d,k==="home"?"home":+k); if(document.activeElement!==inp) inp.value=x.legMi?x.legMi:""; });
+    card.querySelectorAll("[data-lchip]").forEach(function(el){ var k=el.dataset.lchip; el.innerHTML=legChip(d,k==="home"?"home":+k); });
+    card.querySelectorAll("[data-mireset]").forEach(function(b){ b.onclick=function(){
+      var k=b.dataset.mireset, x=(k==="home")?(d.homeLeg=d.homeLeg||{}):d.stops[+k]; if(!x) return;
+      x.legMi=0; x.legSrc=""; refreshMiles(card,d); markDirty(d);
+    }; });
   }
   function row(k,v){ return '<div class="r"><span class="k">'+k+'</span><span class="v tnum">'+v+'</span></div>'; }
 
@@ -1353,9 +1650,20 @@
     }; });
     card.querySelectorAll(".cbody input[data-mi]").forEach(function(inp){ inp.oninput=function(){
       var v=parseFloat(inp.value); v=(isFinite(v)&&v>0)?v:0;
-      if(inp.dataset.mi==="home"){ d.homeLeg=d.homeLeg||{}; d.homeLeg.legMi=v; } else if(d.stops[+inp.dataset.mi]) d.stops[+inp.dataset.mi].legMi=v;
+      // a figure typed here is kept exactly as typed; emptying the box goes back to the worked-out miles
+      var x=(inp.dataset.mi==="home")?(d.homeLeg=d.homeLeg||{}):d.stops[+inp.dataset.mi]; if(!x) return;
+      x.legMi=v; x.legSrc=v>0?"typed":"";
+      var ch=card.querySelector('[data-lchip="'+inp.dataset.mi+'"]'); if(ch) ch.innerHTML=legChip(d,inp.dataset.mi==="home"?"home":+inp.dataset.mi);
       markDirty(d);
     }; });
+    refreshMiles(card,d);
+    var mf=card.querySelector("[data-mfrom]"); if(mf) mf.querySelectorAll("button").forEach(function(b){ b.onclick=function(){ d.miles=Object.assign({},d.miles||{},{from:b.dataset.mf}); renderDay(); markDirty(d); }; });
+    card.querySelectorAll("[data-mpc]").forEach(function(b){ b.onclick=function(){ var k=b.dataset.mpc;
+      askText((k==="start"?"Start":"Finish")+" postcode for this day","The "+(k==="start"?"first journey starts":"last journey ends")+" here instead of the usual place — for this day only.",function(v){ d.miles=Object.assign({},d.miles||{}); d.miles[k]=v.toUpperCase(); renderDay(); markDirty(d); },
+        {placeholder:"e.g. PO15 5RQ",ok:"Use it",max:9,check:function(v){ return PCRE.test(v)?"":"Enter a full postcode, like PO15 5RQ."; }}); }; });
+    card.querySelectorAll("[data-mclr]").forEach(function(b){ b.onclick=function(){ d.miles=Object.assign({},d.miles||{}); delete d.miles[b.dataset.mclr]; renderDay(); markDirty(d); }; });
+    card.querySelectorAll("[data-ptog]").forEach(function(cb){ cb.onchange=function(){ var s=d.stops[+cb.dataset.ptog]; if(!s) return; if(cb.checked) s.price=true; else { delete s.price; delete s.priceAmt; delete s.priceIn; } renderDay(); markDirty(d); }; });
+    wireRecs(card,d);
     card.querySelectorAll(".cbody select.stopcat").forEach(function(sel){ sel.onchange=function(){ var si=sel.dataset.si; if(si!=null&&d.stops[+si]){ d.stops[+si].cat=sel.value||null; markDirty(d); } }; });
     var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.disabled=LOCKED; b.onclick=function(){ d.fuel=b.dataset.f; renderDay(); markDirty(d); }; });
     card.querySelectorAll("[data-act]").forEach(function(b){ if(b.dataset.act==="pin") return; b.onclick=function(){
@@ -1491,7 +1799,7 @@
     var el=card.querySelector(".cstate"); if(el){ el.textContent=txt||""; el.className="cstate"+(cls?" "+cls:""); }
   }
   function cssEsc(s){ return String(s).replace(/["\\]/g,"\\$&"); }
-  function dayBody(d){ return { stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeSrc:d.homeSrc||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", noLunch:!!d.noLunch, matchTo:d.matchTo||null, signal:d.signal||null, leaveHours:d.leaveHours, basis:d.basis||null }; }
+  function dayBody(d){ return { stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeSrc:d.homeSrc||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", noLunch:!!d.noLunch, matchTo:d.matchTo||null, signal:d.signal||null, leaveHours:d.leaveHours, basis:d.basis||null, miles:d.miles||null }; }
   function payloadFor(d,mode){ var o={ date:d.day||iso(selDate), username:d.username, mode:mode, payRule:d.payRule, day:dayBody(d) }; if(mode==="none"&&d._absence) o.absence=d._absence; return JSON.stringify(o); }
   function markDirty(d){
     if(LOCKED) return;
@@ -1524,11 +1832,18 @@
   // Take the server's view of the day (maths, what's missing, warnings, site links)
   // WITHOUT touching anything the person may still be typing.
   function applySaved(d,sd){
-    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost","priceOk"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    d.milesInfo=sd.milesInfo||null;
+    // Miles the server worked out — never over a figure typed here.
+    var takeLeg=function(mine,theirs){ if(!mine||!theirs) return; if(mine.legSrc!=="typed"&&theirs.legSrc!=="typed"&&!(Number(mine.legMi)>0&&!mine.legSrc)){ mine.legMi=theirs.legMi||0; mine.legSrc=theirs.legSrc||""; } };
+    d.homeLeg=d.homeLeg||{}; takeLeg(d.homeLeg,sd.homeLeg||{});
     d.basis=sd.basis||null;
     d.stored=true;
     var ss=sd.stops||[];
     if(ss.length===(d.stops||[]).length) ss.forEach(function(x,i){ var s=d.stops[i]; ["code","cat","jobId","ref","projectId","siteType"].forEach(function(k){ if(!s[k]&&x[k]) s[k]=x[k]; });
+      takeLeg(s,x); if(x.noPc) s.noPc=true; else delete s.noPc;
+      if(x.priceIn!==undefined) s.priceIn=x.priceIn; else delete s.priceIn;
+      if(!x.price&&s.price&&!CANMONEY&&!d.priceOk){ delete s.price; }           // the server didn't allow the tick (not set up for price work)
       // card-only hints (what the job is · wrong-week flag · jobs on here that day) — only while the stop still points at the same job
       if(String(x.jobId||"")===String(s.jobId||"")) ["jobDesc","jobFar","sugg"].forEach(function(k){ if(x[k]!==undefined) s[k]=x[k]; else delete s[k]; }); });
   }
@@ -1542,7 +1857,7 @@
     if(q(".flags")) q(".flags").innerHTML=flagsHtml(d);
     var tot=q(".tot"); if(tot){ tot.innerHTML=totHtml(d); var nl=tot.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); }; }
     refreshLegs(card,d); refreshMarks(card,d);
-    card.querySelectorAll("[data-hint]").forEach(function(el){ var i=+el.dataset.hint, s=(d.stops||[])[i]; if(s) el.innerHTML=hintHtml(s,i); });
+    card.querySelectorAll("[data-hint]").forEach(function(el){ var i=+el.dataset.hint, s=(d.stops||[])[i]; if(s&&!el.contains(document.activeElement)) el.innerHTML=hintHtml(s,i,d); });
     wireHints(card,d);
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
@@ -1602,6 +1917,8 @@
     if(s.travel && p.payRule==="door") out.push("first "+s.travelMins+"m each way unpaid");
     if(s.lunch) out.push("lunch −"+s.lunchMins+"m");
     out.push(p.fuel==="allowance"?"own vehicle — fuel paid":p.fuel==="none"?"no vehicle":"company van");
+    if(p.milesFrom==="home") out.push(p.homeSet?"miles from home":"⚠ miles from home — no home postcode");
+    if(p.priceWork) out.push("💷 does price work");
     return out.map(function(x){ return '<span class="mini" style="border:1px solid var(--line2);border-radius:999px;padding:2px 8px;background:var(--bg)'+(x.charAt(0)==="⚠"?";color:var(--warn);border-color:var(--warnln)":"")+'">'+esc(x)+'</span>'; }).join("");
   }
   function pEditor(p){
@@ -1616,6 +1933,9 @@
     h+='<div class="fld"><label>Lunch</label><div class="inl"><input type="checkbox" data-f="lunch"'+(s.lunch?" checked":"")+'> take <input type="number" min="0" max="120" step="5" data-f="lunchMins" value="'+(s.lunchMins||30)+'"> min off a day of 6h or more</div></div>';
     h+='<div class="fld"><label>Vehicle</label><select data-f="vehicle">'+o("company","🚐 Company van (fuel is our cost)",p.fuel)+o("allowance","💷 Own vehicle (fuel paid to them)",p.fuel)+o("none","🧍 No vehicle (SiteLog scans only)",p.fuel)+'</select></div>';
     h+='<div class="fld"><label>Fuel rate</label><div class="inl">£ <input type="number" min="0" max="5" step="0.01" data-f="fuelRate" value="'+(p.fuelRate!=null?p.fuelRate:"")+'" placeholder="standard"> a mile</div></div>';
+    h+='<div class="fld"><label>Miles worked out from</label><select data-f="milesFrom">'+o("office","🏢 The office ("+esc((CFG&&CFG.basePostcode)||"PO15 5RQ")+")",p.milesFrom||"office")+o("home","🏠 Their home postcode",p.milesFrom||"office")+'</select></div>';
+    h+='<div class="fld"><label>Home postcode</label><input type="text" data-f="homePostcode" maxlength="9" value="'+esc(p.homePostcode||"")+'" placeholder="none" style="text-transform:uppercase;max-width:140px"></div>';
+    h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="priceWork"'+(p.priceWork?" checked":"")+'> Does price work <span class="mini" style="font-weight:400">(the office can mark one of their jobs as an agreed, all-in price — you add the figure)</span></label></div>';
     if(p.extra) h+='<div class="fld wide"><div class="inl"><button class="linkbtn" data-arch>Remove from Daily Labour</button><span class="mini">'+(p.sitelog?"Linked to their SiteLog record — their scans fill their day.":"Not linked to SiteLog — their days are typed in.")+' Days already confirmed are kept.</span></div></div>';
     h+='<div class="fld wide"><span class="mini">'+(p.extra?"These rules are this person's own.":"Rate, overtime, the travel rule and lunch are the same record Engineer Timesheets uses — change them here or there.")+' Changes re-price any day not yet approved.</span></div>';
     return h+'</div>';
@@ -1692,7 +2012,11 @@
     fs.innerHTML='<div class="sectlabel" style="margin:0">Standard fuel rates <span class="mini">— used unless a person has their own</span></div>'+
       '<div class="srow"><label>🚐 Company van — cost to us</label><input type="number" step="0.01" min="0" id="fuelCo" value="'+(cfg.fuelCompanyPerMile!=null?cfg.fuelCompanyPerMile:0.50)+'" style="width:90px"> £ / mile</div>'+
       '<div class="srow"><label>💷 Own vehicle — allowance paid to them</label><input type="number" step="0.01" min="0" id="fuelAl" value="'+(cfg.fuelAllowancePerMile!=null?cfg.fuelAllowancePerMile:0.45)+'" style="width:90px"> £ / mile</div>'+
-      '<div class="hint" style="text-align:left;margin:0">Fuel = the miles typed on each journey × the rate.</div>'+
+      '<div class="hint" style="text-align:left;margin:0">Fuel = the miles of each journey × the rate.</div>'+
+      '<div class="sectlabel" style="margin:8px 0 0">Miles <span class="mini">— worked out from the postcodes of each job</span></div>'+
+      '<div class="srow"><label style="min-width:0"><input type="checkbox" id="autoMiles"'+(cfg.autoMiles!==false?" checked":"")+'> Work out the miles of each journey</label></div>'+
+      '<div class="srow"><label>Office postcode — where a day starts and finishes</label><input type="text" id="basePc" maxlength="9" value="'+esc(cfg.basePostcode||"PO15 5RQ")+'" style="width:110px;text-transform:uppercase"></div>'+
+      '<div class="hint" style="text-align:left;margin:0">Each journey is worked out by road: start → each job → finish. A person can be set to start from their home postcode instead (in their rules above), and any one day can be given its own start or finish postcode. A figure typed on a journey is always kept.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Start date <span class="mini">— days before this are not chased</span></div>'+
       '<div class="srow"><label>Daily Labour starts from</label><input type="date" id="startDate" value="'+esc(cfg.startDate||"")+'"></div>'+
       '<div class="hint" style="text-align:left;margin:0">Earlier days are never shown as "to do" and their missing SiteLog sign-outs are not flagged. Days already confirmed still count. Leave blank to chase everything.</div>'+
@@ -1718,8 +2042,11 @@
     var send=function(){ saveCfg({ fuelCompanyPerMile:num("#fuelCo",0.5), fuelAllowancePerMile:num("#fuelAl",0.45),
       alerts:{ approved:$("#alApproved").checked, exceptions:$("#alExc").checked, exceptionsTime:$("#alExcTime").value||"10:00", weekly:$("#alWeekly").checked,
         enter:$("#alEnter").checked, approve:$("#alApprove").checked, locked:$("#alLocked").checked }, mustAccount:$("#mustAcc").checked,
-      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"", officeEntryFrom:$("#entryFrom").value||"" }).then(function(){ var ef=$("#entryFrom"); if(ef&&CFG) ef.value=CFG.officeEntryFrom||""; }); };
-    ["#fuelCo","#fuelAl","#startDate","#entryFrom","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime","#mustAcc","#alEnter","#alApprove","#alLocked"].forEach(function(id){ $(id).onchange=send; });
+      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"", officeEntryFrom:$("#entryFrom").value||"", autoMiles:$("#autoMiles").checked }).then(function(){ var ef=$("#entryFrom"); if(ef&&CFG) ef.value=CFG.officeEntryFrom||""; }); };
+    ["#fuelCo","#fuelAl","#startDate","#entryFrom","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime","#mustAcc","#alEnter","#alApprove","#alLocked","#autoMiles"].forEach(function(id){ $(id).onchange=send; });
+    // the office postcode is checked before it is kept — on its own, so a typing slip doesn't block the other settings
+    $("#basePc").onchange=function(){ var v=($("#basePc").value||"").trim().toUpperCase(); if(!PCRE.test(v)){ $("#cfgState").textContent="Enter a full postcode, like PO15 5RQ."; $("#cfgState").className="savestate bad"; return; }
+      saveCfg({basePostcode:v}).then(function(){ if(CFG&&CFG.basePostcode) $("#basePc").value=CFG.basePostcode; DAYSTALE=true; }); };
     // The reasons list: each row saves as it is changed.
     var ABS=((cfg.absenceTypes)||[]).map(function(x){ return {id:x.id,label:x.label,paid:!!x.paid}; });
     var drawAbs=function(){

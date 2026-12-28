@@ -61,7 +61,7 @@ const os = db.prepare("INSERT INTO office_shifts (username,tenant_id,date,clock_
 os.run(MON, MON + "T09:00:00Z", MON + "T17:00:00Z", null);
 os.run(TUE, TUE + "T09:00:00Z", TUE + "T16:00:00Z", "auto-stop");
 
-const env = { DB: d1(db), JOB_FILES: { async put(k, v) { files.set(k, v); }, async get(k) { return files.has(k) ? { body: files.get(k) } : null; } },
+const env = { DB: d1(db), __labourNoMiles: true, JOB_FILES: { async put(k, v) { files.set(k, v); }, async get(k) { return files.has(k) ? { body: files.get(k) } : null; } },
   __labourPush: async (who, p) => { pushes.push({ u: who, ...p }); } };
 const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };   // background work is awaited before each assertion
 let fail = 0, n = 0;

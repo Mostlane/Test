@@ -128,7 +128,7 @@ async function fakeXero(url, init = {}) {
   return J({ title: "NotFound", detail: method + " " + p }, 404);
 }
 
-const env = { DB: d1(db), __labourNoMemo: true, __xeroNoMemo: true, __labourNow: new Date("2027-01-19T09:00:00Z"),
+const env = { DB: d1(db), __labourNoMiles: true, __labourNoMemo: true, __xeroNoMemo: true, __labourNow: new Date("2027-01-19T09:00:00Z"),
   __xeroFetch: fakeXero, __labourPush: async (who, p) => { pushes.push({ u: who, ...p }); }, __labourResolve: async () => {} };
 const ctx = { pending: [], waitUntil(p) { this.pending.push(p); } };
 let fail = 0, n = 0;

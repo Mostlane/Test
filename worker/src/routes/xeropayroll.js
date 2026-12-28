@@ -174,6 +174,8 @@ function dayItems(src, date, bank, absTypes) {
         if (ot > 0) items.push({ kind: "overtime", label: "Overtime", hours: ot / 60 });
       }
       if (Number(pd.fuel) > 0) notes.push(`${niceDay(date)}: mileage £${Number(pd.fuel).toFixed(2)} is not sent — add it to the pay run in Xero.`);
+      // Price work is an agreed price, not hours — only hours go to Xero.
+      if (Number(pd.priceN) > 0) notes.push(`${niceDay(date)}: price work £${Number(pd.price || 0).toFixed(2)} is not sent (it isn't hours) — add it to the pay run in Xero.`);
     } else if (pd.status === "off") {
       const isBank = pd.bank === true || !!(bank[date] && bank[date].label === pd.leave);
       const label = pd.leave || "Leave";
@@ -333,6 +335,8 @@ async function buildPreview(env, tid, weekStart, opts = {}) {
     if (!cfg.rates.ordinary) out.problem = out.problem || "No Xero pay item has been chosen for normal hours.";
     else if (live && !rateName(cfg.rates.ordinary)) out.problem = out.problem || "The Xero pay item chosen for normal hours no longer exists.";
 
+    // Receipts are paid back with the wages, but they aren't hours: nothing is sent for them.
+    if (src0.field && Number(src0.field.expenses) > 0) out.warnings.push(`Receipts of £${Number(src0.field.expenses).toFixed(2)} are to be paid back this week — they are not sent to Xero. Add them to the pay run in Xero as an expense reimbursement.`);
     if (src0.field && src0.office && (src0.field.worked || 0) > 0 && (src0.office.clocked || 0) > 0) out.warnings.push("They have hours on BOTH the engineers' sheet and the office clock this week — both are sent. Check they aren't the same hours.");
     if (src0.office && src0.office.awaiting > 0) out.warnings.push("An office finish time was filled in automatically and never confirmed by them.");
     if (src0.office && src0.office.open) out.warnings.push("Their office clock was still running when the week was approved — that day's hours aren't counted.");

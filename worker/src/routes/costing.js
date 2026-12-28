@@ -500,22 +500,14 @@ export async function handle(request, env, ctx, url, sess) {
     const key = String(b.key || "").trim();
     const amount = Number(b.amount);
     if (!key || !Number.isFinite(amount)) return error("key and amount required", 400, env, request);
-    const fin = await cfgGet(env, tid, "proj_fin", {});
-    const cur = fin[key] || { value: 0, planned: 0, valuations: [] };
-    cur.valuations = Array.isArray(cur.valuations) ? cur.valuations : [];
-    const date = /^\d{4}-\d{2}-\d{2}/.test(String(b.date || "")) ? String(b.date).slice(0, 10) : londonDate(new Date().toISOString());
-    cur.valuations.push({ id: crypto.randomUUID(), amount: Math.round(amount * 100) / 100, date, note: String(b.note || "").slice(0, 200), final: !!b.final });
-    fin[key] = cur;
-    await cfgSet(env, tid, "proj_fin", fin);
+    const cur = await addProjValuation(env, tid, key, { amount, date: b.date, note: b.note, final: b.final });
     return json({ ok: true, fin: cur }, {}, env, request);
   }
   if (path === "/costing/fin/valuation/delete" && method === "POST") {
     if (!admin) return error("Forbidden", 403, env, request);
     const b = await request.json().catch(() => ({}));
     const key = String(b.key || "").trim(), id = String(b.id || "");
-    const fin = await cfgGet(env, tid, "proj_fin", {});
-    const cur = fin[key];
-    if (cur && Array.isArray(cur.valuations)) { cur.valuations = cur.valuations.filter(v => v.id !== id); await cfgSet(env, tid, "proj_fin", fin); }
+    const cur = await deleteProjValuation(env, tid, key, id);
     return json({ ok: true, fin: cur || null }, {}, env, request);
   }
 
@@ -1281,7 +1273,7 @@ function mergeDayMaps(a, b) {
   for (const [d, v] of Object.entries(b || {})) out[d] = (out[d] || 0) + v;
   return out;
 }
-function computeFin(f, cost, costByDay) {
+export function computeFin(f, cost, costByDay) {
   if (!f || (!(Number(f.value) > 0) && !(f.valuations && f.valuations.length) && !(Number(f.planned) > 0))) return null;
   const r = (x) => Math.round((Number(x) || 0) * 100) / 100;
   const value = r(f.value);
@@ -1566,6 +1558,30 @@ export async function writeProjFin(env, tid, costingKey, { value, planned, name 
   await cfgSet(env, tid, "proj_fin", fin);
   return fin[costingKey] || null;
 }
+// A project's value + valuations as stored (the whole map, or one key's row).
+export async function getProjFin(env, tid, costingKey) {
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  return costingKey === undefined ? fin : (fin[costingKey] || null);
+}
+// One valuation drawn against a project — the single writer, shared by the old
+// Job Costing page (/costing/fin/valuation) and Job costs (/labour/valuation).
+export async function addProjValuation(env, tid, costingKey, { amount, date, note, final } = {}) {
+  if (!costingKey || !Number.isFinite(Number(amount))) return null;
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  const cur = fin[costingKey] || { value: 0, planned: 0, valuations: [] };
+  cur.valuations = Array.isArray(cur.valuations) ? cur.valuations : [];
+  const d = /^\d{4}-\d{2}-\d{2}/.test(String(date || "")) ? String(date).slice(0, 10) : londonDate(new Date().toISOString());
+  cur.valuations.push({ id: crypto.randomUUID(), amount: Math.round(Number(amount) * 100) / 100, date: d, note: String(note || "").slice(0, 200), final: !!final });
+  fin[costingKey] = cur;
+  await cfgSet(env, tid, "proj_fin", fin);
+  return cur;
+}
+export async function deleteProjValuation(env, tid, costingKey, id) {
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  const cur = fin[costingKey];
+  if (cur && Array.isArray(cur.valuations)) { cur.valuations = cur.valuations.filter(v => v.id !== id); await cfgSet(env, tid, "proj_fin", fin); }
+  return cur || null;
+}
 // Rename a project's fin row when the project (and its normalised key) changes.
 export async function renameProjFinKey(env, tid, oldKey, newKey) {
   if (!oldKey || !newKey || oldKey === newKey) return false;
@@ -1596,7 +1612,7 @@ async function cfgSet(env, tid, name, value) {
     .bind(tid, `${name}:${tid}`, JSON.stringify(value)).run();
 }
 
-function normName(s) {
+export function normName(s) {
   return String(s || "").toLowerCase()
     .replace(/[’'`"]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }

@@ -2728,7 +2728,7 @@ payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
 (28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week, with reminders, the every-day rule and auto-invoice — see the last two blocks of this section.)
-Test: **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
+Tests: `test-labour-extras.mjs` (miles / price work / receipts / job value — the ninth-build block below) and **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -3262,6 +3262,71 @@ real labour + timesheets handlers on in-memory SQLite, the clock set by the test
   gets confirmed by "Confirm N ready days" with £0 fuel on its jobs. No warning exists for it (miles are optional by design).
 - Desktop screenshot harness (scratch only, made-up people, never the repo): a stand-in API with a pretend SiteLog DB, Chromium
   launched with `--lang=en-GB` (else time boxes render 12-hour), viewport 1440 wide.
+
+**MILES WORKED OUT · PRICE WORK · RECEIPTS · JOB VALUE + VALUATIONS (28 Dec 2026, ninth build — Jamie: "some people may do 'Price'
+work… we agree a rate for a job and that's all in"; "does this calculate mileage between jobs? … default from PO15 5RQ, a second option
+for their home postcode, a small button for a start postcode, and one for a finish postcode"; "a section to add a Receipt… paid back on
+that week's wages… a receipt image or document uploaded"; "if a postcode is not known… flag this, have a search, offer to save it against
+the site"; Job costs "directors only?… enter the job value… valuations… to ensure I don't take too much out". His card answers: the price
+is added by a DIRECTOR (the office only ticks Price work and never sees the figure); receipts come from the engineer AND the office).**
+Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node --no-warnings worker/tools/test-labour-extras.mjs`**
+(131 cases — the real labour + timesheets handlers on in-memory SQLite; postcode / road / place look-ups are stand-ins; made-up people).
+- **Miles are worked out, not typed** (`cfg.autoMiles`, default on; `cfg.basePostcode` default **PO15 5RQ**; both in People → settings).
+  A day's route = start → each stop in order → finish. Start/finish = the office postcode, or the person's HOME postcode when
+  `cfg.milesFrom[user]==="home"` (People editor "Miles worked out from"; home postcode = `profile.homePostcode` / an Additional person's
+  `rules.homePostcode`, typed by a director). Per day (stored): `d.miles = {from:"office"|"home", start, finish}` — the two buttons on
+  the card switch Office/Home for that day; **＋ start postcode / ＋ finish postcode** are one-offs. Per journey: `legMi` + `legSrc`
+  (`calc` road miles · `est` straight line ×1.25 when the road look-up fails · `typed`; a legacy `legMi>0` with no `legSrc` = typed). A
+  typed figure is never touched; "↺ work it out" clears it. `fillMiles()` runs on every unconfirmed day when it is built AND again in
+  POST /day before storing (the browser's figure is never trusted for an untyped leg); a CONFIRMED day is never reworked. Skipped for
+  no-vehicle/passenger, `basis:"site"` days and days with no stops. A stop's place, in order: its own `s.pc` → the job (lat/lon or
+  postcode) → the site register by code (pin or postcode, numeric-aware) → the project → `labour_places` (a remembered name). Caches
+  (self-migrating): **`labour_geo`** (postcode → lat/lng, postcodes.io), **`labour_routes`** (a→b road miles, Google Distance Matrix with
+  the existing `GOOGLE_MAPS_KEY`; the reverse direction is accepted; ≤48 look-ups a request), **`labour_places`**. Card-only, never
+  stored (`CARD_ONLY`, stripped by `storeJson`): `d.milesInfo`, `d.milesNote`, `s.noPc`, `s.priceIn`. The office never sees a home
+  postcode (only "Home" / `homeSet`). Hooks for tests: `env.__labourGeo`, `__labourRoute`, `__labourPlace`, `__labourNoMiles` (the four
+  older labour test files set this).
+- **Postcode not known:** the journey reads "no postcode", the card says so in red, and warnings **`nopc`** / **`nohome`** (miles set to
+  Home, no home postcode) / **`nobase`** keep the day out of "Confirm N ready days". **🔎 Find the postcode** → GET **/labour/place?q=**
+  (`placeSearch`: a typed postcode is checked; our own sites; postcodes.io; Google Geocoding, else the Distance-Matrix address trick —
+  fails soft) → POST **/labour/place `{name, code, jobId, ref, postcode, save}`**: with `save` it is written against the SITE (only if
+  the site has no good postcode), else the job, else remembered by name; without `save` it is used for that stop only (`s.pc`).
+- **Price work** — an agreed, all-in price for a job instead of hours. `cfg.priceWork[user]` (director, People → "Does price work").
+  Stop fields `price:true` + `priceAmt` (director-only: `stripMoney` removes it and sets `priceIn`; an office save keeps the stored
+  amount; the office can only tick Price work for someone set up for it). `computeDay` adds `priceN, priceMins, pricePay, priceMissing,
+  hourlyPay, allPrice`: the price job's time on site, the drive INTO it and (if it is last) the drive home are not paid by the hour,
+  and no own-vehicle mileage is paid on those journeys (`fuelMiles` = the miles fuel is paid on; sheet `perDay.paidMiles`). A day of
+  price work ONLY needs no times, no home times and no hourly rate. **A day that mixes hourly work with a price job needs the price
+  job's in and out times** (`PRICE_TIMES` in `missingFor`) — otherwise its hours would be paid twice. `allocateDay` puts each price on
+  its own job as on-site wages. POST **/labour/price `{date, username, i, amount}`** (director; also the £ box on the job and the
+  "Price work this week" table on Weekly payroll). Confirming a day with a price missing pushes the directors (tag `lprice:<dayId>`);
+  **/week/approve → 409 `needPrices`, NOT overridable**. A matched mate never copies the lead's price (`mateStop`) — they are paid their
+  own hours. Not sent to Xero (it isn't hours).
+- **Receipts** — table **`labour_receipts`** (pending | ok | rejected; kinds materials/parking/fuel/other). **A photo or PDF is
+  required** (≤15 MB) → R2 `labourreceipts/<tid>/<user>/<day>/…`, opened only through signed **GET /labour/receipt-file**
+  (PUBLIC_ROUTES; no link at all without a signing secret). POST **/labour/receipt** (multipart; before the capture gate): an engineer's
+  own = `pending` and pushes the office (tag `lrc:<id>`); the office adding one for someone, or a director, = `ok`. POST
+  **/labour/receipt/check `{id, action: ok|reject|reopen|edit,…}`** (capture; nobody checks their own unless a director; reject needs a
+  reason), POST **/labour/receipt/delete** (your own while pending; the office in an open week), GET **/labour/receipts**.
+  **Which week pays it (`receiptWeek`)**: the week of the receipt's date if that is this or last week and still open, else the week
+  being entered now, rolling past approved weeks — and **never a week before `officeEntryFrom`** (nobody approves those here). Sheet
+  rows gain `expenses, expensesN, expensesPending, price, priceN, priceMissing, toPay` (To pay = pay + fuel + receipts); the lock
+  fingerprint includes them; the self-employed invoice gets "Price work" and "Expenses (receipts)" lines (`createApprovedInvoice`
+  allows a week with only receipts). A receipt with a job picked costs to that job as materials (`pos` entry `receipt:true`). After
+  approval only a director can change an accepted receipt (the sheet then asks to be re-approved). Pages: a Receipts block on every
+  day card + "Receipts this week" on Weekly payroll (labour-log.html); a **🧾 Receipts** card + photo pop-up on the engineer's hours
+  (engineer-timesheet.html, office-entered weeks only; the image shrink always settles — 8 s timeout). Not sent to Xero.
+- **Job costs: value, profit, valuations** (directors only, as the whole page is). A project's value + valuations are the EXISTING
+  `proj_fin` store (costing.js — now exports `computeFin, normName, getProjFin, addProjValuation, deleteProjValuation`; the old Job
+  Costing page and the project hub read the same figures); a job's value is `sla_jobs.data.orderValue`, its valuations sit in proj_fin
+  under `job:<jobId>`. POST **/labour/jobvalue**, **/labour/valuation**, **/labour/valuation/delete** `{project|job, …}`. `finView` →
+  `row.fin {value, valuations, drawn, cost, drawnVsCost, profit, marginPct, leftToDraw, overdrawn, overCost}` — attached only on a
+  single job/project opened for ALL TIME (profit over a date range would mislead); list rows carry `value` + `drawn`. job-costs.html:
+  the "Value, profit and what has been drawn" card (job value box, five tiles, cost and drawn meters, valuations with a running "drawn
+  to date"), a confirm before a valuation that takes the total past the job value, red flags for overdrawn / cost over value.
+- **Not built / to know:** no per-person default price (each price is typed per job); a day-rate person on a mixed day gets the day
+  rate plus the price; the 5 Chapplins sites with no postcode or pin will ask for one the first time they are used; the tracker's
+  journey file is still not imported (times are typed; miles no longer are).
 
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."

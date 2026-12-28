@@ -1760,7 +1760,7 @@ function buildInvoicePdf({ number, name, details, company, monday, days, eff, to
 // The invoice for an OFFICE-ENTERED week. Every figure is the one a director
 // approved in Daily Labour (the frozen sheet row + its day lines) — nothing is
 // recalculated here, so the invoice can never differ from the approved sheet.
-function buildSheetInvoicePdf({ number, name, details, company, monday, row, lines, miles, labour, mileagePay, total, approvedBy, approvedAt }) {
+function buildSheetInvoicePdf({ number, name, details, company, monday, row, lines, miles, labour, mileagePay, total, approvedBy, approvedAt, receipts, expenses }) {
   const doc = new PdfDoc();
   const L = 48, R = 547;
   let y = 64;
@@ -1795,9 +1795,9 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
       doc.text(cDesc, y, fitDesc("Leave — " + ln.desc, cHours - cDesc - 40), { size: 10 });
       doc.text(cHours, y, ln.hours + " h", { size: 10, alignRight: true });
     } else {
-      doc.text(cDesc, y, fitDesc(ln.desc || "Site work", cHours - cDesc - 40), { size: 10 });
-      doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
-      if (hourly && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
+      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ""), cHours - cDesc - 40), { size: 10 });
+      if (ln.paidMins || !ln.priceN) doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
+      if ((hourly || ln.priceN) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
     }
     y += 15;
     if (ln.kind !== "leave" && ln.fuel > 0) {
@@ -1807,12 +1807,23 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
     }
     if (y > 720) { doc.newPage(); y = 60; }
   }
+  // Receipts paid back with this week's invoice (paid out of their own pocket).
+  const RK = { materials: "Materials", parking: "Parking", fuel: "Fuel", other: "Expense" };
+  for (const rc of receipts || []) {
+    doc.text(cDate, y, new Date(rc.date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), { size: 10 });
+    doc.text(cDesc, y, fitDesc("Receipt — " + (RK[rc.kind] || "Expense") + (rc.note ? ": " + rc.note : ""), cHours - cDesc - 40), { size: 10 });
+    doc.text(cAmt, y, money(rc.amount), { size: 10, alignRight: true });
+    y += 15;
+    if (y > 720) { doc.newPage(); y = 60; }
+  }
   y += 4; doc.hr(L, y, R); y += 18;
   const cTot = 280;
   const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
   const hours = p2((row.paidMins || 0) / 60), otH = p2((row.otMins || 0) / 60), normH = p2(hours - otH);
-  const pay = p2(row.pay), otPay = p2(row.otPay), rate = Number(row.rate) || 0, mult = Number(row.otMult) || 0;
-  if (!hourly) {
+  const priceTot = p2(row.price), priceN = Number(row.priceN) || 0;
+  const pay = p2(row.pay - priceTot), otPay = p2(row.otPay), rate = Number(row.rate) || 0, mult = Number(row.otMult) || 0;   // price work is its own line
+  if (priceN && !(pay > 0) && !(hours > 0)) { /* nothing but price work this week */ }
+  else if (!hourly) {
     doc.text(cTot, y, "Labour: " + (row.worked || 0) + " day(s)" + (rate ? " @ " + money(rate) : ""), { size: 10 });
     doc.text(cAmt, y, money(pay), { size: 10, alignRight: true }); y += 16;
   } else if (otH > 0) {
@@ -1824,6 +1835,10 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
     doc.text(cTot, y, "Labour: " + hours + " h" + (rate ? " @ " + money(rate) + "/h" : ""), { size: 10 });
     doc.text(cAmt, y, money(pay), { size: 10, alignRight: true }); y += 16;
   }
+  if (priceN) {
+    doc.text(cTot, y, "Price work: " + priceN + " job" + (priceN === 1 ? "" : "s"), { size: 10 });
+    doc.text(cAmt, y, money(priceTot), { size: 10, alignRight: true }); y += 16;
+  }
   if (p2(row.leavePay) > 0) {
     doc.text(cTot, y, "Holiday / leave: " + (row.leaveHours || 0) + " h", { size: 10 });
     doc.text(cAmt, y, money(p2(row.leavePay)), { size: 10, alignRight: true }); y += 16;
@@ -1831,6 +1846,10 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
   if (mileagePay > 0) {
     doc.text(cTot, y, "Mileage: " + miles + " mi", { size: 10 });
     doc.text(cAmt, y, money(mileagePay), { size: 10, alignRight: true }); y += 16;
+  }
+  if (p2(expenses) > 0) {
+    doc.text(cTot, y, "Expenses (receipts): " + ((receipts || []).length || 1), { size: 10 });
+    doc.text(cAmt, y, money(p2(expenses)), { size: 10, alignRight: true }); y += 16;
   }
   y += 6;
   doc.text(cTot, y, "TOTAL", { size: 12, bold: true });
@@ -1858,17 +1877,17 @@ export async function createApprovedInvoice(env, tid, username, monday, opts = {
   const ap = await approvedWeekFor(env, tid, username, monday);
   if (!ap.approved) return { ok: false, status: 409, error: "Your hours for this week haven't been approved yet — you can send your invoice once a director has approved them." };
   const row = ap.row;
-  if (!row || !(row.worked || row.leaveHours)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
+  if (!row || !(row.worked || row.leaveHours || Number(row.expenses) > 0)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
   if (row.noCost) return { ok: false, status: 400, error: "This week isn't paid by Mostlane directly — speak to the office." };
   if (row.noRate) return { ok: false, status: 400, error: "No pay rate is set for you — ask the office to add it, then the week needs approving again." };
   const cfg = await getCfg(env, tid);
   const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
-  const labour = p2(row.total != null ? row.total : row.pay), mileagePay = p2(row.fuel), total = p2(labour + mileagePay);
+  const labour = p2(row.total != null ? row.total : row.pay), mileagePay = p2(row.fuel), expenses = p2(row.expenses), total = p2(labour + mileagePay + expenses);
   const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
   const effI = effectiveCfg(cfg, u);
   const number = await nextInvoiceNumber(env, tid, username, effI);
   const pdf = buildSheetInvoicePdf({ number, name: displayName(u), details: effI.details, company: cfg.defaults.company, monday,
-    row, lines: ap.lines, miles, labour, mileagePay, total, approvedBy: ap.approvedBy, approvedAt: ap.approvedAt });
+    row, lines: ap.lines, miles, labour, mileagePay, total, approvedBy: ap.approvedBy, approvedAt: ap.approvedAt, receipts: ap.receipts || [], expenses });
   const key = `${INV_PREFIX(tid)}${encodeURIComponent(username)}/INV-${number}-${monday}.pdf`;
   const at = new Date().toISOString();
   await env.JOB_FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" },

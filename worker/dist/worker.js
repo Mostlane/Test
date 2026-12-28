@@ -7810,7 +7810,7 @@ async function handle6(request, env, ctx, url, sess) {
     const jobId = q.get("jobId") || q.get("job") || "";
     if (!jobId) return error("jobId required", 400, env, request);
     const SPEED_MPH = 30, FUEL_PER_MILE = 0.5, ROAD_FACTOR2 = 1.25, HQ_PC2 = "PO15 5RQ";
-    const r1 = (n) => Math.round(n * 10) / 10, r22 = (n) => Math.round(n * 100) / 100;
+    const r12 = (n) => Math.round(n * 10) / 10, r22 = (n) => Math.round(n * 100) / 100;
     const geoPc = async (pc) => {
       try {
         const r = await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(String(pc || "").toUpperCase().replace(/\s+/g, "")), { cf: { cacheTtl: 2592e3, cacheEverything: true } });
@@ -7896,10 +7896,10 @@ async function handle6(request, env, ctx, url, sess) {
         const gd = await gr.json();
         const el = gd && gd.status === "OK" && gd.rows && gd.rows[0] && gd.rows[0].elements && gd.rows[0].elements[0];
         if (el && el.status === "OK") {
-          rtDriveMins = r1(el.duration.value / 60 * 2);
+          rtDriveMins = r12(el.duration.value / 60 * 2);
           travelSource = "google";
           if (!rtMiles) {
-            rtMiles = r1(el.distance.value / 1609.344 * 2);
+            rtMiles = r12(el.distance.value / 1609.344 * 2);
             milesSource = "google";
           }
         }
@@ -7909,11 +7909,11 @@ async function handle6(request, env, ctx, url, sess) {
     if (!rtMiles && sitePc) {
       const base = await geoPc(HQ_PC2), dest = await geoPc(sitePc);
       if (base && dest) {
-        rtMiles = r1(havMi(base, dest) * ROAD_FACTOR2 * 2);
+        rtMiles = r12(havMi(base, dest) * ROAD_FACTOR2 * 2);
         milesSource = "geocoded";
       }
     }
-    if (!rtDriveMins) rtDriveMins = rtMiles > 0 ? r1(rtMiles / SPEED_MPH * 60) : 0;
+    if (!rtDriveMins) rtDriveMins = rtMiles > 0 ? r12(rtMiles / SPEED_MPH * 60) : 0;
     const rates = await ratesMap(env, tid);
     const hourlyOf = (u) => {
       const r = rates[u] || rates[String(u).toLowerCase()] || {};
@@ -7937,7 +7937,7 @@ async function handle6(request, env, ctx, url, sess) {
       onSiteCost += oCost;
       travelCost += tCost;
       fuelCost += fCost;
-      engineers.push({ name: u, onSiteMins: Math.round(e.mins), days, roundTripMiles: r1(engMiles), travelMins: Math.round(tMins), rate, onSiteCost: r22(oCost), travelCost: r22(tCost), fuelCost: r22(fCost), noRate: rate == null, planned: plannedEng.has(u) });
+      engineers.push({ name: u, onSiteMins: Math.round(e.mins), days, roundTripMiles: r12(engMiles), travelMins: Math.round(tMins), rate, onSiteCost: r22(oCost), travelCost: r22(tCost), fuelCost: r22(fCost), noRate: rate == null, planned: plannedEng.has(u) });
     }
     const poRows2 = await jobPoRows(env, jobId);
     let materials = 0, unpriced = 0;
@@ -7958,14 +7958,14 @@ async function handle6(request, env, ctx, url, sess) {
       site: siteName,
       milesSource,
       travelSource,
-      roundTripMiles: r1(rtMiles),
-      roundTripDriveMins: r1(rtDriveMins),
+      roundTripMiles: r12(rtMiles),
+      roundTripDriveMins: r12(rtDriveMins),
       orderNumber: jd.orderNumber || null,
       orderValue,
       profit,
       margin,
       labour: { onSiteMinutes: Math.round(onSiteMins), onSiteCost: r22(onSiteCost), travelMinutes: Math.round(travelMins), travelCost: r22(travelCost), cost: r22(labourCost), engineers, missingRate: anyNoRate },
-      fuel: { miles: r1(totalMiles), perMile: FUEL_PER_MILE, cost: r22(fuelCost) },
+      fuel: { miles: r12(totalMiles), perMile: FUEL_PER_MILE, cost: r22(fuelCost) },
       materials: { cost: r22(materials), unpriced, count: poRows2.length },
       total: r22(total),
       unpricedPOs: unpriced,
@@ -8023,25 +8023,14 @@ async function handle6(request, env, ctx, url, sess) {
     const key = String(b.key || "").trim();
     const amount = Number(b.amount);
     if (!key || !Number.isFinite(amount)) return error("key and amount required", 400, env, request);
-    const fin = await cfgGet(env, tid, "proj_fin", {});
-    const cur = fin[key] || { value: 0, planned: 0, valuations: [] };
-    cur.valuations = Array.isArray(cur.valuations) ? cur.valuations : [];
-    const date = /^\d{4}-\d{2}-\d{2}/.test(String(b.date || "")) ? String(b.date).slice(0, 10) : londonDate((/* @__PURE__ */ new Date()).toISOString());
-    cur.valuations.push({ id: crypto.randomUUID(), amount: Math.round(amount * 100) / 100, date, note: String(b.note || "").slice(0, 200), final: !!b.final });
-    fin[key] = cur;
-    await cfgSet(env, tid, "proj_fin", fin);
+    const cur = await addProjValuation(env, tid, key, { amount, date: b.date, note: b.note, final: b.final });
     return json({ ok: true, fin: cur }, {}, env, request);
   }
   if (path === "/costing/fin/valuation/delete" && method === "POST") {
     if (!admin) return error("Forbidden", 403, env, request);
     const b = await request.json().catch(() => ({}));
     const key = String(b.key || "").trim(), id = String(b.id || "");
-    const fin = await cfgGet(env, tid, "proj_fin", {});
-    const cur = fin[key];
-    if (cur && Array.isArray(cur.valuations)) {
-      cur.valuations = cur.valuations.filter((v) => v.id !== id);
-      await cfgSet(env, tid, "proj_fin", fin);
-    }
+    const cur = await deleteProjValuation(env, tid, key, id);
     return json({ ok: true, fin: cur || null }, {}, env, request);
   }
   if (path === "/costing/summary" && method === "GET") {
@@ -9177,6 +9166,30 @@ async function writeProjFin(env, tid, costingKey, { value, planned, name } = {})
   await cfgSet(env, tid, "proj_fin", fin);
   return fin[costingKey] || null;
 }
+async function getProjFin(env, tid, costingKey) {
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  return costingKey === void 0 ? fin : fin[costingKey] || null;
+}
+async function addProjValuation(env, tid, costingKey, { amount, date, note, final } = {}) {
+  if (!costingKey || !Number.isFinite(Number(amount))) return null;
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  const cur = fin[costingKey] || { value: 0, planned: 0, valuations: [] };
+  cur.valuations = Array.isArray(cur.valuations) ? cur.valuations : [];
+  const d = /^\d{4}-\d{2}-\d{2}/.test(String(date || "")) ? String(date).slice(0, 10) : londonDate((/* @__PURE__ */ new Date()).toISOString());
+  cur.valuations.push({ id: crypto.randomUUID(), amount: Math.round(Number(amount) * 100) / 100, date: d, note: String(note || "").slice(0, 200), final: !!final });
+  fin[costingKey] = cur;
+  await cfgSet(env, tid, "proj_fin", fin);
+  return cur;
+}
+async function deleteProjValuation(env, tid, costingKey, id) {
+  const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
+  const cur = fin[costingKey];
+  if (cur && Array.isArray(cur.valuations)) {
+    cur.valuations = cur.valuations.filter((v) => v.id !== id);
+    await cfgSet(env, tid, "proj_fin", fin);
+  }
+  return cur || null;
+}
 async function renameProjFinKey(env, tid, oldKey, newKey) {
   if (!oldKey || !newKey || oldKey === newKey) return false;
   const fin = await cfgGet(env, tid, "proj_fin", {}) || {};
@@ -9958,6 +9971,7 @@ function dayItems(src, date, bank, absTypes) {
         if (ot > 0) items.push({ kind: "overtime", label: "Overtime", hours: ot / 60 });
       }
       if (Number(pd.fuel) > 0) notes.push(`${niceDay(date)}: mileage \xA3${Number(pd.fuel).toFixed(2)} is not sent \u2014 add it to the pay run in Xero.`);
+      if (Number(pd.priceN) > 0) notes.push(`${niceDay(date)}: price work \xA3${Number(pd.price || 0).toFixed(2)} is not sent (it isn't hours) \u2014 add it to the pay run in Xero.`);
     } else if (pd.status === "off") {
       const isBank = pd.bank === true || !!(bank[date] && bank[date].label === pd.leave);
       const label2 = pd.leave || "Leave";
@@ -10164,6 +10178,7 @@ async function buildPreview(env, tid, weekStart, opts = {}) {
     if (src0.field && src0.field.noCost) out.problem = out.problem || 'Marked "not paid by us" in Daily Labour \u2014 not sent.';
     if (!cfg.rates.ordinary) out.problem = out.problem || "No Xero pay item has been chosen for normal hours.";
     else if (live && !rateName(cfg.rates.ordinary)) out.problem = out.problem || "The Xero pay item chosen for normal hours no longer exists.";
+    if (src0.field && Number(src0.field.expenses) > 0) out.warnings.push(`Receipts of \xA3${Number(src0.field.expenses).toFixed(2)} are to be paid back this week \u2014 they are not sent to Xero. Add them to the pay run in Xero as an expense reimbursement.`);
     if (src0.field && src0.office && (src0.field.worked || 0) > 0 && (src0.office.clocked || 0) > 0) out.warnings.push("They have hours on BOTH the engineers' sheet and the office clock this week \u2014 both are sent. Check they aren't the same hours.");
     if (src0.office && src0.office.awaiting > 0) out.warnings.push("An office finish time was filled in automatically and never confirmed by them.");
     if (src0.office && src0.office.open) out.warnings.push("Their office clock was still running when the week was approved \u2014 that day's hours aren't counted.");
@@ -10664,6 +10679,22 @@ async function ensureTables__raw(env) {
     await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_labour_queries_day ON labour_queries (tenant_id, day)").run();
   } catch {
   }
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_receipts (
+    id TEXT PRIMARY KEY, tenant_id INTEGER, username TEXT, day TEXT, week TEXT,
+    amount REAL, kind TEXT, note TEXT, job TEXT,
+    file_key TEXT, file_name TEXT, file_type TEXT,
+    status TEXT, reason TEXT, added_by TEXT, added_at TEXT, checked_by TEXT, checked_at TEXT )`).run();
+  try {
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_labour_receipts_week ON labour_receipts (tenant_id, week)").run();
+  } catch {
+  }
+  try {
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_labour_receipts_day ON labour_receipts (tenant_id, day)").run();
+  } catch {
+  }
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS labour_geo (pc TEXT PRIMARY KEY, lat REAL, lng REAL, label TEXT, at TEXT)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS labour_routes (a TEXT, b TEXT, miles REAL, mins INTEGER, at TEXT, PRIMARY KEY (a, b))").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS labour_places (tenant_id INTEGER, name_key TEXT, name TEXT, postcode TEXT, saved_by TEXT, at TEXT, PRIMARY KEY (tenant_id, name_key))").run();
   for (const sql of [
     "CREATE INDEX IF NOT EXISTS idx_sla_jobs_sched ON sla_jobs (tenant_id, scheduled_at)",
     "CREATE INDEX IF NOT EXISTS idx_jts_started ON job_time_segments (tenant_id, started_at)",
@@ -10695,6 +10726,10 @@ async function getCfg3(env, tid) {
   cfg.alerts = Object.assign({}, DEFAULT_ALERTS, stored && stored.alerts && typeof stored.alerts === "object" ? stored.alerts : {});
   cfg.capMins = Number.isFinite(Number(cfg.capMins)) ? Number(cfg.capMins) : 30;
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
+  cfg.milesFrom = cfg.milesFrom && typeof cfg.milesFrom === "object" ? cfg.milesFrom : {};
+  cfg.priceWork = cfg.priceWork && typeof cfg.priceWork === "object" ? cfg.priceWork : {};
+  cfg.basePostcode = PC_RE.test(normPc(cfg.basePostcode)) ? prettyPc(cfg.basePostcode) : "PO15 5RQ";
+  cfg.autoMiles = cfg.autoMiles !== false;
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf5(cfg.officeEntryFrom) : "";
   cfg.mustAccount = cfg.mustAccount !== false;
@@ -10838,7 +10873,8 @@ async function loadPeople(env, tid, cfg) {
       staffType,
       employment: e.selfEmployed ? "Self-employed" : "Employed",
       email: r.email || "",
-      active
+      active,
+      homePc: pcOr(prof.homePostcode)
     };
     const k = lc2(r.username);
     byLc.set(k, p);
@@ -10889,7 +10925,8 @@ async function loadPeople(env, tid, cfg) {
       active,
       extra: true,
       company: r.company || "",
-      sitelogId: r.sitelog_person_id ? String(r.sitelog_person_id) : ""
+      sitelogId: r.sitelog_person_id ? String(r.sitelog_person_id) : "",
+      homePc: pcOr(rules.homePostcode)
     };
     byLc.set(lc2(r.id), p);
     eff.set(lc2(r.id), e);
@@ -10919,7 +10956,18 @@ async function loadPeople(env, tid, cfg) {
     const e = eff.get(lc2(u)) || NO_EFF;
     return noCost.has(lc2(u)) ? Object.assign({}, e, { rate: null, noCost: true }) : e;
   };
-  return { all, byLc, eff, nameMap: nameMap3, extraBySitelog, nearName, leaver, effOf, person: (u) => byLc.get(lc2(u)) || null };
+  return {
+    all,
+    byLc,
+    eff,
+    nameMap: nameMap3,
+    extraBySitelog,
+    nearName,
+    leaver,
+    effOf,
+    person: (u) => byLc.get(lc2(u)) || null,
+    homePc: (u) => (byLc.get(lc2(u)) || {}).homePc || ""
+  };
 }
 function everydaySet(cfg, P) {
   if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc2));
@@ -10942,6 +10990,9 @@ function personOut(u, cfg, P, money3, ev) {
     rules: rulesOf(e),
     noRate: !e.rate && !e.noCost,
     noCost: !!e.noCost,
+    milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office",
+    homeSet: !!u.homePc,
+    priceWork: cfg.priceWork[u.username] === true,
     set: {
       travel: !!e.commute,
       travelMins: e.commuteMins || 30,
@@ -10956,8 +11007,43 @@ function personOut(u, cfg, P, money3, ev) {
   if (money3) {
     o.rate = e.rate || null;
     o.fuelRate = cfg.fuelRate[u.username] != null ? Number(cfg.fuelRate[u.username]) : null;
+    o.homePostcode = u.homePc || "";
   }
   return o;
+}
+function dayLegs(d) {
+  const lh = toMin(d.leftHome);
+  let gh = toMin(d.gotHome);
+  if (lh != null && gh === lh) gh = null;
+  const night = lh != null && gh != null && gh < lh;
+  if (night) gh += 1440;
+  const rows = (Array.isArray(d.stops) ? d.stops : []).map((s) => {
+    let a = toMin(s.arrive), l = toMin(s.leave);
+    if (a != null && l != null) {
+      if (l < a) l += 1440;
+      if (night && a < lh) {
+        a += 1440;
+        l += 1440;
+      }
+    } else {
+      a = null;
+      l = null;
+    }
+    return { s, a, l, site: s.kind !== "supplier", on: a != null ? l - a : Number(s.mins) || 0, miles: Number(s.legMi) || 0, drive: 0 };
+  });
+  const timed = rows.filter((r) => r.a != null).sort((x, y) => x.a - y.a);
+  let ti = 0;
+  const seq = rows.map((r) => r.a != null ? timed[ti++] : r);
+  let prev = lh, firstTimed = null, lastTimed = null;
+  for (const r of seq) {
+    if (r.a == null) continue;
+    if (prev != null) r.drive = Math.max(0, r.a - prev);
+    prev = prev == null ? r.l : Math.max(prev, r.l);
+    if (!firstTimed) firstTimed = r;
+    lastTimed = r;
+  }
+  const homeDrive = gh != null && lastTimed ? Math.max(0, gh - prev) : 0;
+  return { seq, firstTimed, lastTimed, homeDrive };
 }
 function computeDay(day, payRule, eff, cfg) {
   eff = eff || NO_EFF;
@@ -10968,7 +11054,7 @@ function computeDay(day, payRule, eff, cfg) {
   const night = lh != null && gh != null && gh < lh;
   if (night) gh += 1440;
   const iv = [];
-  let durSite = 0, durOther = 0, sumIndiv = 0, miles = 0;
+  let durSite = 0, durOther = 0, durPrice = 0, sumIndiv = 0, miles = 0;
   for (const s of stops) {
     miles += Number(s.legMi) || 0;
     let a = toMin(s.arrive), l = toMin(s.leave);
@@ -10979,11 +11065,13 @@ function computeDay(day, payRule, eff, cfg) {
         a += 1440;
         l += 1440;
       }
-      iv.push({ a, l, site });
+      iv.push({ a, l, site, price: isPriceStop(s) });
       sumIndiv += l - a;
     } else if (Number(s.mins) > 0) {
-      if (site) durSite += Number(s.mins);
-      else durOther += Number(s.mins);
+      if (site) {
+        durSite += Number(s.mins);
+        if (isPriceStop(s)) durPrice += Number(s.mins);
+      } else durOther += Number(s.mins);
     }
   }
   miles += Number((day.homeLeg || {}).legMi) || 0;
@@ -11019,9 +11107,25 @@ function computeDay(day, payRule, eff, cfg) {
   const travelMin2 = (firstLeg || 0) + internal + (lastLeg || 0);
   const dd = lh != null && gh != null ? gh - lh : null;
   const rule = PAY_RULES.includes(payRule) ? payRule : "door";
+  const priceStops = stops.filter(isPriceStop), hasPrice = priceStops.length > 0;
+  const allPrice = hasPrice && stops.filter((s) => s.kind !== "supplier").every(isPriceStop);
+  let priceMins = 0, priceDrive = 0, priceFirst = false, priceLast = false, priceMiles = 0, legs = null;
+  if (hasPrice) {
+    legs = dayLegs(day);
+    priceMins = union(iv.filter((x) => x.price)) + durPrice;
+    for (const r of legs.seq) if (r.a != null && isPriceStop(r.s)) priceDrive += r.drive;
+    priceFirst = !!legs.firstTimed && isPriceStop(legs.firstTimed.s);
+    priceLast = !!legs.lastTimed && isPriceStop(legs.lastTimed.s);
+    if (priceLast) priceDrive += legs.homeDrive;
+    for (const s of priceStops) priceMiles += Number(s.legMi) || 0;
+    if (isPriceStop(stops[stops.length - 1])) priceMiles += Number((day.homeLeg || {}).legMi) || 0;
+  }
   let base = null, commute = 0, lunch = 0, paid = null;
-  if (rule === "door") {
-    if (dd != null) {
+  if (allPrice) {
+    base = dd;
+    paid = 0;
+  } else if (rule === "door") {
+    if (dd != null && !hasPrice) {
       const c = dayCalc({
         start: day.leftHome,
         finish: day.gotHome,
@@ -11032,10 +11136,22 @@ function computeDay(day, payRule, eff, cfg) {
       commute = c.commute;
       lunch = c.lunch;
       paid = c.paid;
+    } else if (dd != null) {
+      const cm = eff.commute ? eff.commuteMins || 30 : 0, capc = (x) => x == null ? cm : Math.min(cm, x);
+      commute = (priceFirst ? 0 : capc(firstLeg)) + (priceLast ? 0 : capc(lastLeg));
+      const left = Math.max(0, dd - commute - priceMins - priceDrive);
+      lunch = eff.lunch && !day.noLunch && left >= (eff.lunchThresholdH || 6) * 60 ? eff.lunchMins || 30 : 0;
+      base = dd;
+      paid = Math.max(0, left - lunch);
     }
   } else {
-    base = onSite + other;
-    if (rule === "capped") base += internal + Math.min(cfg.capMins, firstLeg || 0) + Math.min(cfg.capMins, lastLeg || 0);
+    base = Math.max(0, onSite - priceMins) + other;
+    if (rule === "capped" && !hasPrice) base += internal + Math.min(cfg.capMins, firstLeg || 0) + Math.min(cfg.capMins, lastLeg || 0);
+    else if (rule === "capped") {
+      for (const r of legs.seq) if (r.a != null && r !== legs.firstTimed && !isPriceStop(r.s)) base += r.drive;
+      if (!priceFirst) base += Math.min(cfg.capMins, firstLeg || 0);
+      if (!priceLast) base += Math.min(cfg.capMins, lastLeg || 0);
+    }
     lunch = eff.lunch && !day.noLunch && base >= (eff.lunchThresholdH || 6) * 60 ? eff.lunchMins || 30 : 0;
     paid = Math.max(0, base - lunch);
   }
@@ -11043,7 +11159,7 @@ function computeDay(day, payRule, eff, cfg) {
   const rate = noCost ? null : eff.rate || null, rateType = eff.rateType === "day" ? "day" : "hour";
   let pay = noCost ? 0 : null, otMins = 0, otPay = 0;
   if (rate) {
-    if (rateType === "day") pay = rate;
+    if (rateType === "day") pay = allPrice ? 0 : rate;
     else if (paid != null) {
       const thr = (eff.overtimeThresholdH || 8) * 60;
       if (eff.overtimeMult > 0 && paid > thr) otMins = paid - thr;
@@ -11051,11 +11167,20 @@ function computeDay(day, payRule, eff, cfg) {
       pay = r2((paid - otMins) / 60 * rate + otPay);
     }
   }
+  let pricePay = 0, priceMissing = 0;
+  for (const s of priceStops) {
+    if (priceSet(s)) pricePay += Number(s.priceAmt) || 0;
+    else priceMissing++;
+  }
+  pricePay = noCost ? 0 : r2(pricePay);
+  const hourlyPay = pay;
+  if (hasPrice && !noCost) pay = r2((pay || 0) + pricePay);
   const own = cfg.fuelRate && day.username != null ? cfg.fuelRate[day.username] : null;
   const std = day.fuel === "allowance" ? cfg.fuelAllowancePerMile : cfg.fuelCompanyPerMile;
   const fuelRate = day.fuel === "none" || noCost ? 0 : own != null && Number.isFinite(Number(own)) ? Number(own) : std;
-  const fuel = r2(miles * (Number(fuelRate) || 0));
-  return {
+  const fuelMiles = hasPrice && day.fuel === "allowance" ? Math.max(0, miles - priceMiles) : miles;
+  const fuel = r2(fuelMiles * (Number(fuelRate) || 0));
+  const out = {
     onSite,
     other,
     travelMin: travelMin2,
@@ -11063,6 +11188,7 @@ function computeDay(day, payRule, eff, cfg) {
     lastLeg,
     internal,
     miles,
+    fuelMiles: r1(fuelMiles),
     dd,
     base,
     commute,
@@ -11075,11 +11201,13 @@ function computeDay(day, payRule, eff, cfg) {
     fuelPaid: day.fuel === "allowance" ? fuel : 0,
     rule,
     overlapMins,
-    noRate: !rate && !noCost,
+    noRate: !rate && !noCost && !allPrice,
     noCost,
     rateType,
     night
   };
+  if (hasPrice) Object.assign(out, { priceN: priceStops.length, priceMins, pricePay, priceMissing, hourlyPay: noCost ? 0 : hourlyPay, allPrice });
+  return out;
 }
 function missingFor(day, payRule, eff) {
   const out = [];
@@ -11089,11 +11217,14 @@ function missingFor(day, payRule, eff) {
   if (sites.some((s) => !String(s.name || "").trim() && !String(s.code || "").trim())) out.push("a site picked for every stop");
   const rule = PAY_RULES.includes(payRule) ? payRule : "door";
   const dayRate = !!eff && eff.rateType === "day";
-  const untimed = stops.some((s) => !(toMin(s.arrive) != null && toMin(s.leave) != null || Number(s.mins) > 0));
+  const allPrice = sites.length > 0 && sites.every(isPriceStop);
+  const untimed = stops.some((s) => !isPriceStop(s) && !(toMin(s.arrive) != null && toMin(s.leave) != null || Number(s.mins) > 0));
   if (untimed && !(dayRate && stops.length === 1 && sites.length === 1)) out.push("in and out times for every stop");
+  if (!dayRate && rule !== "onsite" && !allPrice && sites.some((s) => isPriceStop(s) && !(toMin(s.arrive) != null && toMin(s.leave) != null)))
+    out.push(PRICE_TIMES);
   const lh = toMin(day.leftHome), gh = toMin(day.gotHome);
-  if (!dayRate && rule !== "onsite" && (lh == null || gh == null || lh === gh)) out.push("left-home and got-home times");
-  if (eff && !eff.rate && !eff.noCost) out.push(NEED_RATE);
+  if (!dayRate && rule !== "onsite" && !allPrice && (lh == null || gh == null || lh === gh)) out.push("left-home and got-home times");
+  if (eff && !eff.rate && !eff.noCost && !allPrice) out.push(NEED_RATE);
   return out;
 }
 function warnFor(day, c) {
@@ -11128,6 +11259,10 @@ function warnFor(day, c) {
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
+  const nopc = stops.filter((s) => s.noPc).map((s) => s.name || s.code || (s.kind === "supplier" ? "A supplier stop" : "A stop"));
+  if (nopc.length) w.push({ k: "nopc", msg: `${few(nopc, (x) => x)}: no postcode \u2014 the miles to and from ${nopc.length > 1 ? "them" : "it"} can't be worked out. Find the postcode, or type the miles in.` });
+  if (day.milesNote && day.milesNote.k === "nohome") w.push({ k: "nohome", msg: "Miles are set to start from home, but no home postcode is set for them \u2014 a director adds it in People (or switch the day to the office)." });
+  else if (day.milesNote) w.push({ k: "nobase", msg: `The postcode ${day.milesNote.pc || "the miles start from"} couldn't be found, so the first and last journeys can't be worked out \u2014 check it.` });
   if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded \u2014 check they worked, and cancel the leave if they did` });
   if (day.query && day.query.status === "open") w.push({ k: "query", msg: `They have queried this day: "${String(day.query.text || "").slice(0, 160)}" \u2014 answer it before confirming` });
   return w;
@@ -11140,8 +11275,14 @@ function stripMoney(d) {
     delete c.fuelPaid;
     delete c.pay;
     delete c.otPay;
+    delete c.pricePay;
+    delete c.hourlyPay;
   }
   delete d.rate;
+  for (const s of d.stops || []) if (s && s.price) {
+    s.priceIn = priceSet(s);
+    delete s.priceAmt;
+  }
   return d;
 }
 function stripSheetMoney(sh) {
@@ -11155,6 +11296,8 @@ function stripSheetMoney(sh) {
       delete o.total;
       delete o.rate;
       delete o.otMult;
+      delete o.price;
+      delete o.toPay;
     }
   };
   for (const p of sh.sheet || []) {
@@ -11210,6 +11353,12 @@ function cleanStop(s) {
   if (cm > 0) o.claimMins = cm;
   for (const k of ["jobId", "ref", "projectId", "siteType", "src", "autoOut", "tapOut"]) if (s[k]) o[k] = str(s[k], 80);
   for (const k of ["booked", "noSignOut", "autoClosed", "picked"]) if (s[k]) o[k] = true;
+  if (LEG_SRC.has(s.legSrc)) o.legSrc = s.legSrc;
+  if (pcOr(s.pc)) o.pc = pcOr(s.pc);
+  if (o.kind === "site" && s.price === true) {
+    o.price = true;
+    if (priceSet(s)) o.priceAmt = r2(numIn(s.priceAmt, 0, 1e6));
+  }
   return o;
 }
 function cleanDay(d) {
@@ -11220,7 +11369,7 @@ function cleanDay(d) {
     leftHome: hmOr(d.leftHome),
     gotHome: hmOr(d.gotHome),
     homeSrc: str(d.homeSrc, 20),
-    homeLeg: { legMi: numIn(hl.legMi, 0, 2e3), legMin: numIn(hl.legMin, 0, 1440) },
+    homeLeg: Object.assign({ legMi: numIn(hl.legMi, 0, 2e3), legMin: numIn(hl.legMin, 0, 1440) }, LEG_SRC.has(hl.legSrc) ? { legSrc: hl.legSrc } : {}),
     fuel: FUELS.includes(d.fuel) ? d.fuel : "company",
     noLunch: !!d.noLunch,
     matchTo: d.matchTo ? str(d.matchTo, 80) : null,
@@ -11228,6 +11377,13 @@ function cleanDay(d) {
   };
   if (d.leaveHours != null && d.leaveHours !== "") out.leaveHours = numIn(d.leaveHours, 0, 24);
   if (d.basis === "site") out.basis = "site";
+  if (d.miles && typeof d.miles === "object") {
+    const m = {};
+    if (d.miles.from === "home" || d.miles.from === "office") m.from = d.miles.from;
+    if (pcOr(d.miles.start)) m.start = pcOr(d.miles.start);
+    if (pcOr(d.miles.finish)) m.finish = pcOr(d.miles.finish);
+    if (Object.keys(m).length) out.miles = m;
+  }
   return out;
 }
 function numKey(code) {
@@ -11270,14 +11426,16 @@ function makeLinker(env, tid) {
       pumpMaintenance: !!d.pumpMaintenance,
       desc: jobDesc(r.description || d.description),
       sched: jobSchedDays(r, d),
-      created: londonDateOf(r.created_at)
+      created: londonDateOf(r.created_at),
+      pc: pcOr(d.postcode),
+      ll: llOf(d.lat, d.lon != null ? d.lon : d.lng)
     };
   };
   async function loadSites2() {
     if (sites) return sites;
-    const clientByCode = /* @__PURE__ */ new Map(), clientByName = /* @__PURE__ */ new Map(), codeByName = /* @__PURE__ */ new Map(), nameByCode = /* @__PURE__ */ new Map();
+    const clientByCode = /* @__PURE__ */ new Map(), clientByName = /* @__PURE__ */ new Map(), codeByName = /* @__PURE__ */ new Map(), nameByCode = /* @__PURE__ */ new Map(), whereByCode = /* @__PURE__ */ new Map();
     try {
-      const rows = (await db.prepare("SELECT site_number, site_name, client FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all()).results || [];
+      const rows = (await db.prepare("SELECT site_number, site_name, client, postcode, json_extract(data,'$.lat') AS lat, json_extract(data,'$.lng') AS lng FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all()).results || [];
       for (const r of rows) {
         const cl = r.client || "", code = String(r.site_number || "").trim(), nm = String(r.site_name || "").trim();
         if (code) {
@@ -11288,6 +11446,12 @@ function makeLinker(env, tid) {
             clientByCode.set(nk, cl);
             if (!nameByCode.has(nk)) nameByCode.set(nk, nm);
           }
+          const w = { pc: pcOr(r.postcode), ll: llOf(r.lat, r.lng) };
+          if (w.pc || w.ll) {
+            const ck = code.toLowerCase();
+            if (!whereByCode.has(ck)) whereByCode.set(ck, w);
+            if (nk && !whereByCode.has(nk)) whereByCode.set(nk, w);
+          }
         }
         if (nm) {
           clientByName.set(nm.toLowerCase(), cl);
@@ -11296,7 +11460,7 @@ function makeLinker(env, tid) {
       }
     } catch {
     }
-    return sites = { clientByCode, clientByName, codeByName, nameByCode };
+    return sites = { clientByCode, clientByName, codeByName, nameByCode, whereByCode };
   }
   async function loadJobs(ids, refs) {
     const run = async (col, vals, asked) => {
@@ -11365,7 +11529,222 @@ function makeLinker(env, tid) {
     const taps = await tapsNear(env, tid, far.map((x) => x.j.id), addDays3(dayStr, -FAR_JOB_DAYS), addDays3(dayStr, FAR_JOB_DAYS));
     for (const x of far) if (!(taps.get(x.j.id) || []).length) x.s.jobFar = { day: x.n.day, kind: x.n.kind };
   }
-  return { link, loadSites: loadSites2, annotate };
+  return { link, loadSites: loadSites2, annotate, loadJobs, jobOf: (id) => byId.get(String(id)) || null };
+}
+function crowMiles(a, b) {
+  const R2 = 3958.8, t = (x) => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLo = t(b.lng - a.lng);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(t(a.lat)) * Math.cos(t(b.lat)) * Math.sin(dLo / 2) ** 2;
+  return 2 * R2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+async function geocodePcs(env, list) {
+  const want = [...new Set((list || []).map(normPc).filter((x) => PC_RE.test(x)))];
+  const out = /* @__PURE__ */ new Map();
+  if (!want.length) return out;
+  for (let i = 0; i < want.length; i += 80) {
+    const chunk = want.slice(i, i + 80);
+    try {
+      for (const r of (await env.DB.prepare(`SELECT pc, lat, lng, label FROM labour_geo WHERE pc IN (${chunk.map(() => "?").join(",")})`).bind(...chunk).all()).results || []) {
+        const ll = llOf(r.lat, r.lng);
+        if (ll) out.set(r.pc, Object.assign(ll, { label: r.label || "" }));
+      }
+    } catch {
+    }
+  }
+  const miss = want.filter((x) => !out.has(x));
+  if (!miss.length) return out;
+  let found = /* @__PURE__ */ new Map();
+  try {
+    if (env.__labourGeo) found = await env.__labourGeo(miss);
+    else for (let i = 0; i < miss.length; i += 100) {
+      const res = await fetch("https://api.postcodes.io/postcodes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ postcodes: miss.slice(i, i + 100) }) });
+      const j = await res.json();
+      for (const r of j && j.result || []) {
+        const x = r && r.result;
+        if (x && Number.isFinite(x.latitude)) found.set(normPc(r.query), { lat: Number(x.latitude), lng: Number(x.longitude), label: [x.admin_ward, x.admin_district].filter(Boolean).join(", ") });
+      }
+    }
+  } catch {
+  }
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  for (const [k, g] of found || /* @__PURE__ */ new Map()) {
+    const ll = g && llOf(g.lat, g.lng);
+    if (!ll) continue;
+    out.set(normPc(k), Object.assign(ll, { label: g.label || "" }));
+    try {
+      await env.DB.prepare("INSERT INTO labour_geo (pc,lat,lng,label,at) VALUES (?,?,?,?,?) ON CONFLICT(pc) DO UPDATE SET lat=excluded.lat, lng=excluded.lng, label=excluded.label, at=excluded.at").bind(normPc(k), ll.lat, ll.lng, g.label || "", now2).run();
+    } catch {
+    }
+  }
+  return out;
+}
+async function routeMiles(env, pairs) {
+  const out = pairs.map(() => null), need = /* @__PURE__ */ new Map();
+  pairs.forEach((p, i) => {
+    const a = ptKey(p.a), b = ptKey(p.b);
+    if (a === b) {
+      out[i] = { miles: 0, src: "calc" };
+      return;
+    }
+    const k = a + "|" + b;
+    if (!need.has(k)) need.set(k, { a, b, pa: p.a, pb: p.b, idx: [] });
+    need.get(k).idx.push(i);
+  });
+  if (!need.size) return out;
+  const keys = [...new Set([...need.values()].flatMap((x) => [x.a, x.b]))], kept = /* @__PURE__ */ new Map();
+  for (let i = 0; i < keys.length; i += 40) {
+    const chunk = keys.slice(i, i + 40), ph = chunk.map(() => "?").join(",");
+    try {
+      for (const r of (await env.DB.prepare(`SELECT a, b, miles FROM labour_routes WHERE a IN (${ph})`).bind(...chunk).all()).results || []) kept.set(r.a + "|" + r.b, Number(r.miles));
+    } catch {
+    }
+  }
+  const todo = [];
+  for (const x of need.values()) {
+    const hit = kept.has(x.a + "|" + x.b) ? kept.get(x.a + "|" + x.b) : kept.has(x.b + "|" + x.a) ? kept.get(x.b + "|" + x.a) : null;
+    if (hit != null && Number.isFinite(hit)) {
+      for (const i of x.idx) out[i] = { miles: hit, src: "calc" };
+    } else todo.push(x);
+  }
+  const key = env.GOOGLE_MAPS_KEY || "";
+  const lookup = async (x) => {
+    try {
+      if (env.__labourRoute) return await env.__labourRoute(x.pa, x.pb);
+      if (!key) return null;
+      const u = "https://maps.googleapis.com/maps/api/distancematrix/json?mode=driving&units=imperial&origins=" + x.pa.lat + "," + x.pa.lng + "&destinations=" + x.pb.lat + "," + x.pb.lng + "&key=" + encodeURIComponent(key);
+      const j = await (await fetch(u)).json();
+      const el = j && j.rows && j.rows[0] && j.rows[0].elements && j.rows[0].elements[0];
+      return el && el.status === "OK" && el.distance ? el.distance.value / 1609.344 : null;
+    } catch {
+      return null;
+    }
+  };
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  const run = todo.slice(0, ROUTE_LOOKUPS);
+  for (let i = 0; i < run.length; i += 6) {
+    await Promise.all(run.slice(i, i + 6).map(async (x) => {
+      const mi = await lookup(x);
+      if (mi != null && Number.isFinite(Number(mi))) {
+        const v = r1(Number(mi));
+        x.done = true;
+        for (const k of x.idx) out[k] = { miles: v, src: "calc" };
+        try {
+          await env.DB.prepare("INSERT INTO labour_routes (a,b,miles,mins,at) VALUES (?,?,?,NULL,?) ON CONFLICT(a,b) DO UPDATE SET miles=excluded.miles, at=excluded.at").bind(x.a, x.b, v, now2).run();
+        } catch {
+        }
+      }
+    }));
+  }
+  for (const x of todo) if (!x.done) for (const k of x.idx) out[k] = { miles: r1(crowMiles(x.pa, x.pb) * 1.25), src: "est" };
+  return out;
+}
+async function stopFinder(env, tid, linker, stops) {
+  const db = tenantDB(env, tid);
+  const st = await linker.loadSites();
+  await linker.loadJobs(stops.map((s) => s && s.jobId), []);
+  const projIds = [...new Set(stops.map((s) => s && s.projectId).filter(Boolean).map(String))], projs = /* @__PURE__ */ new Map();
+  for (let i = 0; i < projIds.length; i += 60) {
+    const chunk = projIds.slice(i, i + 60), ph = chunk.map(() => "?").join(",");
+    let rows = [];
+    try {
+      rows = (await db.prepare(`SELECT id, site_number, json_extract(data,'$.postcode') AS pc, json_extract(data,'$.lat') AS lat, COALESCE(json_extract(data,'$.lon'), json_extract(data,'$.lng')) AS lng FROM projects WHERE tenant_id=? AND id IN (${ph})`).bind(tid, ...chunk).all()).results || [];
+    } catch {
+      try {
+        rows = (await db.prepare(`SELECT id, site_number FROM projects WHERE tenant_id=? AND id IN (${ph})`).bind(tid, ...chunk).all()).results || [];
+      } catch {
+      }
+    }
+    for (const r of rows) projs.set(String(r.id), r);
+  }
+  const names = [...new Set(stops.filter((s) => s && s.name).map((s) => placeKey(s.name)).filter(Boolean))], places = /* @__PURE__ */ new Map();
+  for (let i = 0; i < names.length; i += 60) {
+    const chunk = names.slice(i, i + 60);
+    try {
+      for (const r of (await db.prepare(`SELECT name_key, postcode FROM labour_places WHERE tenant_id=? AND name_key IN (${chunk.map(() => "?").join(",")})`).bind(tid, ...chunk).all()).results || []) places.set(r.name_key, pcOr(r.postcode));
+    } catch {
+    }
+  }
+  const siteAt = (code) => {
+    const c = String(code || "").trim().toLowerCase();
+    return c && (st.whereByCode.get(c) || st.whereByCode.get(numKey(c))) || null;
+  };
+  return (s) => {
+    if (!s) return null;
+    if (pcOr(s.pc)) return { pc: pcOr(s.pc) };
+    const j = s.jobId ? linker.jobOf(s.jobId) : null;
+    if (j && (j.ll || j.pc)) return { ll: j.ll, pc: j.pc };
+    const w = siteAt(s.code);
+    if (w) return w;
+    const pr = s.projectId ? projs.get(String(s.projectId)) : null;
+    if (pr) {
+      const ll = llOf(pr.lat, pr.lng), pc = pcOr(pr.pc);
+      if (ll || pc) return { ll, pc };
+      const w2 = siteAt(pr.site_number);
+      if (w2) return w2;
+    }
+    const pk = places.get(placeKey(s.name));
+    if (pk) return { pc: pk };
+    return null;
+  };
+}
+async function fillMiles(env, tid, cfg, P, linker, days, money3, pick) {
+  const on = milesOn(env, cfg);
+  const work = [];
+  for (const d of days) {
+    if (!d) continue;
+    const base = milesBaseOf(d, cfg), home = P.homePc(d.username);
+    d.milesInfo = on ? { office: cfg.basePostcode, homeSet: !!home, from: base.from, start: base.start, finish: base.finish } : null;
+    if (on && money3 && home) d.milesInfo.home = home;
+    delete d.milesNote;
+    for (const s of d.stops || []) if (s) delete s.noPc;
+    if (!on || pick && !pick(d)) continue;
+    if (d.fuel === "none" || d.basis === "site" || !(d.stops || []).length) continue;
+    work.push({ d, base, home });
+  }
+  if (!work.length) return;
+  const finder = await stopFinder(env, tid, linker, work.flatMap((w) => w.d.stops));
+  const raw = [];
+  for (const w of work) {
+    w.pts = w.d.stops.map((s) => finder(s));
+    const basePc = w.base.from === "home" ? w.home : cfg.basePostcode;
+    w.startPc = w.base.start || basePc;
+    w.finishPc = w.base.finish || basePc;
+    raw.push(w.startPc, w.finishPc, ...w.pts.filter((x) => x && !x.ll && x.pc).map((x) => x.pc));
+  }
+  const geo = await geocodePcs(env, raw);
+  const at = (x) => !x ? null : x.ll || geo.get(normPc(x.pc)) || null;
+  const pairs = [], slots = [];
+  for (const w of work) {
+    const d = w.d, n = d.stops.length;
+    const ll = w.pts.map(at), start = w.startPc ? geo.get(normPc(w.startPc)) || null : null, finish = w.finishPc ? geo.get(normPc(w.finishPc)) || null : null;
+    d.homeLeg = d.homeLeg && typeof d.homeLeg === "object" ? d.homeLeg : {};
+    const legs = d.stops.map((s, i) => ({ leg: s, from: i === 0 ? start : ll[i - 1], to: ll[i], stops: i === 0 ? [i] : [i - 1, i], base: i === 0 ? "start" : "" }));
+    legs.push({ leg: d.homeLeg, from: ll[n - 1], to: finish, stops: [n - 1], base: "finish" });
+    let noBase = "";
+    for (const L2 of legs) {
+      if (legTyped(L2.leg)) continue;
+      if (L2.from && L2.to) {
+        pairs.push({ a: L2.from, b: L2.to });
+        slots.push(L2.leg);
+        continue;
+      }
+      L2.leg.legMi = 0;
+      L2.leg.legSrc = "";
+      for (const i of L2.stops) if (!ll[i]) d.stops[i].noPc = true;
+      if (L2.base === "start" && !start) noBase = noBase || "start";
+      if (L2.base === "finish" && !finish) noBase = noBase || "finish";
+    }
+    if (noBase) {
+      const pc = noBase === "start" ? w.startPc : w.finishPc;
+      d.milesNote = !pc && w.base.from === "home" ? { k: "nohome" } : { k: "nobase", pc: pc || "" };
+    }
+  }
+  if (!pairs.length) return;
+  const res = await routeMiles(env, pairs);
+  slots.forEach((leg, i) => {
+    const r = res[i];
+    leg.legMi = r ? r.miles : 0;
+    leg.legSrc = r ? r.src : "";
+  });
 }
 function jobDesc(text) {
   let t = String(text || "").replace(/^[^\n]*EM\/PAT DAY PLAN \(auto\)[\s\S]*?— end of plan —/, "");
@@ -12192,13 +12571,14 @@ function finishDay(d, cfg, P) {
   d.missing = live ? missingFor(d, d.payRule, e) : [];
   d.warn = live ? warnFor(d, d.computed) : [];
   d.ready = (d.status === "est" || d.status === "open") && !d.missing.length && !d.warn.length;
-  d.needRate = live && !e.rate && !e.noCost;
+  d.needRate = live && !e.rate && !e.noCost && !(d.computed && d.computed.allPrice);
   d.noCost = !!e.noCost;
+  d.priceOk = cfg.priceWork[d.username] === true;
   d.noSign = live && !PAID(d.status) && d.stops.some((s) => s.noSignOut && !s.leave);
   d.needReason = d.status === "none" && !absenceOf(d) && !!d.pinned && accountScope(cfg, d.day);
   return d;
 }
-async function assembleDay(env, tid, dayStr, cfg, P) {
+async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   const linker = makeLinker(env, tid);
   const stored = await getStoredDays(env, tid, dayStr);
   const storedBy = new Map(stored.map((d) => [lc2(d.username), d]));
@@ -12253,9 +12633,60 @@ async function assembleDay(env, tid, dayStr, cfg, P) {
   }
   await linker.link(days.filter((d) => d.stored).map((d) => d.stops));
   await annotateDays(env, tid, dayStr, P, linker, days);
+  try {
+    await fillMiles(env, tid, cfg, P, linker, days, !!opts.money, (d) => !PAID(d.status) && d.status !== "none" && d.status !== "off");
+  } catch {
+  }
   for (const d of days) finishDay(d, cfg, P);
   const suggestions = (built.suggestions || []).filter((x) => !seen.has(lc2(x.username)));
   return { days, suggestions };
+}
+async function receiptsIn(env, tid, { week, weekFrom, weekTo, dayFrom, dayTo, username } = {}) {
+  const db = tenantDB(env, tid);
+  const w = ["tenant_id=?"], a = [tid];
+  if (week) {
+    w.push("week=?");
+    a.push(week);
+  }
+  if (weekFrom) {
+    w.push("week>=?");
+    a.push(weekFrom);
+  }
+  if (weekTo) {
+    w.push("week<=?");
+    a.push(weekTo);
+  }
+  if (dayFrom) {
+    w.push("day>=?");
+    a.push(dayFrom);
+  }
+  if (dayTo) {
+    w.push("day<=?");
+    a.push(dayTo);
+  }
+  try {
+    return ((await db.prepare(`SELECT * FROM labour_receipts WHERE ${w.join(" AND ")} ORDER BY day, added_at`).bind(...a).all()).results || []).filter((r) => !username || lc2(r.username) === lc2(username));
+  } catch {
+    return [];
+  }
+}
+async function receiptOut(env, origin, r, P) {
+  const o = shapeReceipt(r);
+  const per = P && P.person(r.username);
+  o.name = per && per.name || r.username;
+  o.url = r.file_key && fileSigningEnabled(env) ? await signedFileUrl(env, origin, "/labour/receipt-file", r.file_key, 7 * 86400, { stable: true }) : "";
+  return o;
+}
+async function receiptWeek(env, tid, dayStr, today, cfg) {
+  const cur = mondayOf5(today), w0 = mondayOf5(dayStr);
+  let w = w0 >= addDays3(cur, -7) && w0 <= cur ? w0 : cur;
+  const from = cfg && cfg.officeEntryFrom;
+  if (from && w < from) w = mondayOf5(from);
+  for (let i = 0; i < 8; i++) {
+    if (await weekStatus(env, tid, w) === "open") return w;
+    w = addDays3(w, 7);
+  }
+  return w;
 }
 async function buildSheet(env, tid, from, to, cfg, P) {
   const db = tenantDB(env, tid);
@@ -12284,6 +12715,13 @@ async function buildSheet(env, tid, from, to, cfg, P) {
         fuel: 0,
         miles: 0,
         pending: 0,
+        price: 0,
+        priceN: 0,
+        priceMissing: 0,
+        expenses: 0,
+        expensesN: 0,
+        expensesPending: 0,
+        hourlyDays: 0,
         leaveDays: 0,
         leaveHours: 0,
         leavePay: 0,
@@ -12318,7 +12756,24 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.otPay += c.otPay || 0;
       p.fuel += c.fuelPaid || 0;
       p.miles += c.miles || 0;
-      p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuelPaid || 0, miles: c.miles || 0 };
+      p.perDay[d.day] = {
+        status: d.status,
+        rule,
+        paidMins: c.paid,
+        otMins: c.otMins || 0,
+        pay: c.pay,
+        otPay: c.otPay || 0,
+        fuel: c.fuelPaid || 0,
+        miles: c.miles || 0,
+        paidMiles: d.fuel === "allowance" ? c.fuelMiles != null ? c.fuelMiles : c.miles || 0 : 0
+      };
+      if (!c.allPrice) p.hourlyDays++;
+      if (c.priceN) {
+        p.price += c.pricePay || 0;
+        p.priceN += c.priceN;
+        p.priceMissing += c.priceMissing || 0;
+        Object.assign(p.perDay[d.day], { price: c.pricePay || 0, priceN: c.priceN, priceMissing: c.priceMissing || 0 });
+      }
     } else if (d.status === "none") {
       if (ab) {
         p.absDays++;
@@ -12383,21 +12838,59 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.perDay[date] = { status: "off", leave: type, half, hours, bank: !!bh };
     }
   }
-  const sheet = [...people.values()].filter((p) => p.worked || p.pending || p.leaveDays || p.absDays).map((p) => {
+  const receipts = [];
+  for (const r of await receiptsIn(env, tid, { weekFrom: from, weekTo: to })) {
+    if (r.status === "rejected") continue;
+    const p = rowFor(r.username);
+    if (r.status === "ok") {
+      p.expenses += Number(r.amount) || 0;
+      p.expensesN++;
+    } else p.expensesPending++;
+    receipts.push(r);
+  }
+  const sheet = [...people.values()].filter((p) => p.worked || p.pending || p.leaveDays || p.absDays || p.expensesN || p.expensesPending).map((p) => {
     p.pay = r2(p.pay);
     p.otPay = r2(p.otPay);
     p.fuel = r2(p.fuel);
     p.leavePay = r2(p.leavePay);
     p.total = r2(p.pay + p.leavePay);
+    p.price = r2(p.price);
+    p.expenses = r2(p.expenses);
+    p.toPay = r2(p.total + p.fuel + p.expenses);
+    if (p.noRate && p.worked && !p.hourlyDays && !p.leaveHours) p.noRate = false;
+    delete p.hourlyDays;
     return p;
   }).sort((a, b) => (EMP_ORDER[a.employment] ?? 9) - (EMP_ORDER[b.employment] ?? 9) || String(a.name).localeCompare(String(b.name)));
-  const zero = { worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0, leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, absDays: 0, total: 0, noRate: 0 };
+  const zero = {
+    worked: 0,
+    paidMins: 0,
+    otMins: 0,
+    pay: 0,
+    otPay: 0,
+    fuel: 0,
+    miles: 0,
+    pending: 0,
+    leaveDays: 0,
+    leaveHours: 0,
+    leavePay: 0,
+    leaveMissing: 0,
+    absDays: 0,
+    total: 0,
+    noRate: 0,
+    price: 0,
+    priceN: 0,
+    priceMissing: 0,
+    expenses: 0,
+    expensesN: 0,
+    expensesPending: 0,
+    toPay: 0
+  };
   const totals = sheet.reduce((t, p) => {
     for (const k of Object.keys(zero)) t[k] += k === "noRate" ? p.noRate && (p.worked || p.leaveHours) ? 1 : 0 : Number(p[k]) || 0;
     return t;
   }, Object.assign({}, zero));
-  for (const k of ["pay", "otPay", "fuel", "leavePay", "total"]) totals[k] = r2(totals[k]);
-  return { sheet, totals };
+  for (const k of ["pay", "otPay", "fuel", "leavePay", "total", "price", "expenses", "toPay"]) totals[k] = r2(totals[k]);
+  return { sheet, totals, receipts: receipts.map(shapeReceipt) };
 }
 async function officeRows(env, tid, weekStart) {
   const { officeWeekSummary: officeWeekSummary2 } = await Promise.resolve().then(() => (init_office(), office_exports));
@@ -12439,7 +12932,7 @@ async function captureUsers(env, tid, P, except) {
   }
   return [...out];
 }
-async function myWeek(env, tid, who, monday, cfg, P) {
+async function myWeek(env, tid, who, monday, cfg, P, origin) {
   const db = tenantDB(env, tid);
   const days = weekDays2(monday), from = days[0], to = days[6], today = londonDay2();
   const per = P.person(who);
@@ -12465,7 +12958,7 @@ async function myWeek(env, tid, who, monday, cfg, P) {
   const showMoney = approved && !!e.selfEmployed && !!frow;
   const qs = new Map((await queriesIn(env, tid, from, to, { username })).map((x) => [x.day, x]));
   const officeEntered = !!cfg.officeEntryFrom && monday >= cfg.officeEntryFrom;
-  const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0 };
+  const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0, priceN: 0 };
   for (const date of days) {
     const d = stored.get(date), fd = frow && frow.perDay ? frow.perDay[date] : null;
     const lv = leave[date] || null, bh = !e.selfEmployed && bank[date] ? bank[date] : null;
@@ -12481,13 +12974,13 @@ async function myWeek(env, tid, who, monday, cfg, P) {
         rule,
         leftHome: rule === "onsite" ? "" : d.leftHome || "",
         gotHome: rule === "onsite" ? "" : d.gotHome || "",
-        stops: (d.stops || []).map((s) => ({
+        stops: (d.stops || []).map((s) => Object.assign({
           name: s.name || s.code || (s.kind === "supplier" ? "Supplier" : "Site"),
           kind: s.kind === "supplier" ? "supplier" : "site",
           arrive: s.arrive || "",
           leave: s.leave || "",
           mins: Number(s.mins) || 0
-        })),
+        }, isPriceStop(s) ? { price: true } : {})),
         paidMins: paid,
         otMins: ot,
         commute: c.commute || 0,
@@ -12497,15 +12990,20 @@ async function myWeek(env, tid, who, monday, cfg, P) {
         doorMins: c.dd,
         onSiteMins: c.onSite,
         travelMins: c.travelMin,
-        miles: d.fuel === "allowance" ? c.miles || 0 : 0
+        miles: d.fuel === "allowance" ? c.fuelMiles != null ? c.fuelMiles : c.miles || 0 : 0
       });
       tot.worked++;
       if (paid != null) tot.paidMins += paid;
       tot.otMins += ot;
       tot.miles += o.miles;
+      if (c.priceN) {
+        o.priceN = c.priceN;
+        tot.priceN += c.priceN;
+      }
       if (showMoney && fd && PAID(fd.status)) {
         o.pay = fd.pay;
         o.fuel = fd.fuel || 0;
+        if (fd.price) o.price = fd.price;
       }
     } else if (d && d.status === "none") {
       o.state = "none";
@@ -12539,8 +13037,20 @@ async function myWeek(env, tid, who, monday, cfg, P) {
     otPay: frow.otPay || 0,
     leavePay: frow.leavePay || 0,
     fuel: frow.fuel || 0,
-    total: r2((frow.total != null ? frow.total : frow.pay || 0) + (frow.fuel || 0))
+    price: frow.price || 0,
+    expenses: frow.expenses || 0,
+    total: invoiceTotal(frow)
   } : null;
+  const recs = /* @__PURE__ */ new Map();
+  for (const r of await receiptsIn(env, tid, { week: monday, username })) recs.set(r.id, r);
+  for (const r of await receiptsIn(env, tid, { dayFrom: from, dayTo: to, username })) recs.set(r.id, r);
+  const receipts = [];
+  for (const r of [...recs.values()].sort((a, b) => String(a.day).localeCompare(String(b.day)) || String(a.added_at).localeCompare(String(b.added_at)))) {
+    const o = await receiptOut(env, origin || "", r, P);
+    o.canDelete = r.status === "pending" && lc2(r.added_by) === lc2(username);
+    receipts.push(o);
+  }
+  tot.expenses = r2(receipts.filter((r) => r.status === "ok" && r.week === monday).reduce((t, r) => t + r.amount, 0));
   return {
     week: monday,
     officeEntered,
@@ -12553,10 +13063,11 @@ async function myWeek(env, tid, who, monday, cfg, P) {
     locked: approved,
     approvedBy: approved ? wk.approved_by || "" : "",
     approvedAt: approved ? wk.approved_at || "" : "",
-    onSheet: !!(frow && (frow.worked || frow.leaveHours)),
+    onSheet: !!(frow && (frow.worked || frow.leaveHours || frow.expenses)),
     days: out,
     totals: tot,
-    money: money3
+    money: money3,
+    receipts
   };
 }
 async function approvedWeekFor(env, tid, username, monday) {
@@ -12577,81 +13088,67 @@ async function approvedWeekFor(env, tid, username, monday) {
     if (PAID(pd.status)) {
       const d = stored.get(date);
       const names = d ? [...new Set((d.stops || []).filter((s) => s.kind !== "supplier").map((s) => s.name || s.code).filter(Boolean))] : [];
-      out.lines.push({ date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.miles || 0 : 0 });
+      out.lines.push(Object.assign(
+        { date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.paidMiles != null ? pd.paidMiles : pd.miles || 0 : 0 },
+        pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {}
+      ));
     } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
     else if (pd.status === "none" && pd.paid && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.absence || "Leave", hours: Number(pd.hours) });
   }
+  if (Number(row.expenses) > 0) out.receipts = (await receiptsIn(env, tid, { week: monday, username })).filter((r) => r.status === "ok").map((r) => ({ date: r.day, kind: r.kind || "other", note: r.note || "", amount: Number(r.amount) || 0 }));
   return out;
 }
 function allocateDay(d, c, eff, cfg) {
   eff = eff || NO_EFF;
-  const lh = toMin(d.leftHome);
-  let gh = toMin(d.gotHome);
-  if (lh != null && gh === lh) gh = null;
-  const night = lh != null && gh != null && gh < lh;
-  if (night) gh += 1440;
-  const rows = (Array.isArray(d.stops) ? d.stops : []).map((s) => {
-    let a = toMin(s.arrive), l = toMin(s.leave);
-    if (a != null && l != null) {
-      if (l < a) l += 1440;
-      if (night && a < lh) {
-        a += 1440;
-        l += 1440;
-      }
-    } else {
-      a = null;
-      l = null;
-    }
-    return { s, a, l, site: s.kind !== "supplier", on: a != null ? l - a : Number(s.mins) || 0, miles: Number(s.legMi) || 0, drive: 0 };
-  });
-  const timed = rows.filter((r) => r.a != null).sort((x, y) => x.a - y.a);
-  let ti = 0;
-  const seq = rows.map((r) => r.a != null ? timed[ti++] : r);
-  let prev = lh, firstTimed = null, lastTimed = null;
-  for (const r of seq) {
-    if (r.a == null) continue;
-    if (prev != null) r.drive = Math.max(0, r.a - prev);
-    prev = prev == null ? r.l : Math.max(prev, r.l);
-    if (!firstTimed) firstTimed = r;
-    lastTimed = r;
-  }
-  const homeDrive = gh != null && lastTimed ? Math.max(0, gh - prev) : 0;
+  const { seq, firstTimed, lastTimed, homeDrive } = dayLegs(d);
   const homeMiles = Number((d.homeLeg || {}).legMi) || 0;
   const rule = c.rule, cap2 = Number(cfg.capMins) || 30, cm = eff.commute ? eff.commuteMins || 30 : 0;
   const paidDrive = (r) => rule === "onsite" ? 0 : r !== firstTimed ? r.drive : rule === "capped" ? Math.min(cap2, r.drive) : Math.max(0, r.drive - cm);
-  const paidHome = rule === "onsite" ? 0 : rule === "capped" ? Math.min(cap2, homeDrive) : Math.max(0, homeDrive - cm);
+  const paidHome = rule === "onsite" || lastTimed && isPriceStop(lastTimed.s) ? 0 : rule === "capped" ? Math.min(cap2, homeDrive) : Math.max(0, homeDrive - cm);
   const sites = seq.filter((r) => r.site);
   if (!sites.length) return [];
-  const acc = new Map(sites.map((r) => [r, { stop: r.s, siteMins: r.on, driveMins: 0, wS: 0, wD: 0, miles: 0 }]));
-  const siteTotal = sites.reduce((t, r) => t + r.on, 0);
+  const acc = new Map(sites.map((r) => [r, { stop: r.s, price: isPriceStop(r.s), siteMins: r.on, driveMins: 0, wS: 0, wD: 0, miles: 0 }]));
+  const siteTotal = sites.reduce((t, r) => t + (isPriceStop(r.s) ? 0 : r.on), 0);
   const siteScale = siteTotal > 0 ? Math.max(0, siteTotal - (c.lunch || 0)) / siteTotal : 1;
   seq.forEach((r, i) => {
     const t = r.site ? r : seq.slice(i + 1).find((x) => x.site) || seq.slice(0, i).reverse().find((x) => x.site);
     const a = acc.get(t);
-    if (r.site) a.wS += r.on * siteScale;
-    else {
+    if (r.site) {
+      if (!a.price) a.wS += r.on * siteScale;
+    } else {
       a.driveMins += r.on;
-      a.wD += r.on;
+      if (!a.price) a.wD += r.on;
     }
     a.driveMins += r.drive;
-    a.wD += paidDrive(r);
+    if (!a.price) a.wD += paidDrive(r);
     a.miles += r.miles;
   });
   const last = acc.get(sites[sites.length - 1]);
   last.driveMins += homeDrive;
-  last.wD += paidHome;
+  if (!last.price) last.wD += paidHome;
   last.miles += homeMiles;
-  const list = [...acc.values()];
-  const W9 = list.reduce((t, a) => t + a.wS + a.wD, 0), pay = c.pay || 0, perMile = c.miles > 0 ? (c.fuel || 0) / c.miles : 0;
-  return list.map((a) => ({
-    stop: a.stop,
-    siteMins: a.siteMins,
-    driveMins: a.driveMins,
-    miles: a.miles,
-    fuel: a.miles * perMile,
-    wagesSite: W9 > 0 ? pay * a.wS / W9 : pay / list.length,
-    wagesDrive: W9 > 0 ? pay * a.wD / W9 : 0
-  }));
+  const list = [...acc.values()], hourly = list.filter((a) => !a.price);
+  const W9 = list.reduce((t, a) => t + a.wS + a.wD, 0);
+  const pay = Math.max(0, (c.pay || 0) - (c.pricePay || 0));
+  const even = (a) => hourly.length ? a.price ? 0 : 1 / hourly.length : 1 / list.length;
+  const fm = (a) => d.fuel === "allowance" && a.price ? 0 : a.miles, fuelMiles = list.reduce((t, a) => t + fm(a), 0);
+  return list.map((a) => {
+    const price = a.price && !c.noCost && priceSet(a.stop) ? Number(a.stop.priceAmt) || 0 : 0;
+    const o = {
+      stop: a.stop,
+      siteMins: a.siteMins,
+      driveMins: a.driveMins,
+      miles: a.miles,
+      fuel: fuelMiles > 0 ? (c.fuel || 0) * fm(a) / fuelMiles : 0,
+      wagesSite: (W9 > 0 ? pay * a.wS / W9 : pay * even(a)) + price,
+      wagesDrive: W9 > 0 ? pay * a.wD / W9 : 0
+    };
+    if (a.price) {
+      o.price = true;
+      o.priceAmt = price;
+    }
+    return o;
+  });
 }
 function buildJobCosts(rows, cfg, P, projByNumber) {
   const days = rows.map(shapeDay);
@@ -12711,6 +13208,14 @@ function buildJobCosts(rows, cfg, P, projByNumber) {
       pp.miles += a.miles;
       pp.days.add(d.day);
       const bd = { day: d.day, name, siteMins: a.siteMins, driveMins: a.driveMins, wagesSite: r2(a.wagesSite), wagesDrive: r2(a.wagesDrive), fuel: r2(a.fuel), miles: a.miles };
+      if (a.price) {
+        bd.price = true;
+        r.priceN++;
+        if (!priceSet(a.stop)) {
+          bd.priceMissing = true;
+          r.priceMissing++;
+        }
+      }
       if (siteOnly) {
         bd.siteOnly = true;
         pp.siteOnly.add(d.day);
@@ -12792,11 +13297,15 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
   let projs = [];
   try {
-    projs = (await db.prepare("SELECT id, number, name, site_number FROM projects WHERE tenant_id=?").bind(tid).all()).results || [];
+    projs = (await db.prepare("SELECT id, number, name, site_number, json_extract(data,'$.links.costingKey') AS ck, json_extract(data,'$.contractValue') AS cv FROM projects WHERE tenant_id=?").bind(tid).all()).results || [];
   } catch {
     try {
-      projs = (await db.prepare("SELECT id, number, name FROM projects WHERE tenant_id=?").bind(tid).all()).results || [];
+      projs = (await db.prepare("SELECT id, number, name, site_number FROM projects WHERE tenant_id=?").bind(tid).all()).results || [];
     } catch {
+      try {
+        projs = (await db.prepare("SELECT id, number, name FROM projects WHERE tenant_id=?").bind(tid).all()).results || [];
+      } catch {
+      }
     }
   }
   const projById = /* @__PURE__ */ new Map(), projByNumber = /* @__PURE__ */ new Map(), projByName = /* @__PURE__ */ new Map();
@@ -12828,9 +13337,17 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
       }
     }
   }
+  const recs = [];
+  for (const r of await receiptsIn(env, tid, { dayFrom: from, dayTo: to })) {
+    if (r.status !== "ok") continue;
+    const j = safeParse2(r.job);
+    if (!j || !(j.jobId || j.code || j.projectId)) continue;
+    recs.push({ r, j });
+  }
   const ids = /* @__PURE__ */ new Set();
   for (const r of map.values()) if (r.jobId) ids.add(String(r.jobId));
   for (const po of pos || []) if (po.job_id) ids.add(String(po.job_id));
+  for (const x of recs) if (x.j.jobId) ids.add(String(x.j.jobId));
   const jobs = /* @__PURE__ */ new Map(), idList2 = [...ids];
   for (let i = 0; i < idList2.length; i += 40) {
     const chunk = idList2.slice(i, i + 40);
@@ -12897,6 +13414,21 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
     r.poCount++;
     r.pos.push({ po: po.po_number, supplier: po.supplier || "", description: String(po.description || "").slice(0, 200), cost, d: po.d || "", sub });
   }
+  const RKIND = { materials: "Materials", parking: "Parking", fuel: "Fuel", other: "Expense" };
+  for (const { r: rc, j } of recs) {
+    const { key, type } = costKeyOf(j, dupes);
+    const row = rowFor(key, type, { name: j.name || "", code: j.code || "", ref: type === "job" ? j.ref || "" : "", jobId: type === "job" ? String(j.jobId) : "", projectId: j.projectId || "" });
+    const amt = Number(rc.amount) || 0, per = P.person(rc.username);
+    row.materials += amt;
+    row.receipts += amt;
+    row.receiptN++;
+    row.pos.push({ po: "Receipt", supplier: per && per.name || rc.username, description: (RKIND[rc.kind] || "Expense") + (rc.note ? " \u2014 " + rc.note : ""), cost: amt, d: rc.day, sub: false, receipt: true });
+  }
+  let finMap = {};
+  try {
+    finMap = await getProjFin(env, tid) || {};
+  } catch {
+  }
   let dirVisits = null;
   if (opts && opts.directors) {
     try {
@@ -12933,7 +13465,15 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
         r.name = pr.name || r.name;
         r.code = pr.number || r.code;
         r.projectId = String(pr.id);
+        const fk = pr.ck || normName(pr.name), f = finMap[fk] || null;
+        r.finKey = fk;
+        r.value = f && Number(f.value) > 0 ? Number(f.value) : Number(pr.cv) > 0 ? Number(pr.cv) : null;
+        r._vals = f && f.valuations || [];
       }
+    } else if (r.jobId) {
+      const f = finMap["job:" + r.jobId] || null;
+      r.finKey = "job:" + r.jobId;
+      r._vals = f && f.valuations || [];
     }
     r.siteOnly = 0;
     r.noRate = 0;
@@ -12951,8 +13491,14 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
     }).sort((a, b) => b.wages + b.fuel - (a.wages + a.fuel) || b.siteMins - a.siteMins);
     r.byDay.sort((a, b) => a.day < b.day ? 1 : a.day > b.day ? -1 : a.name.localeCompare(b.name));
     r.pos.sort((a, b) => String(b.d).localeCompare(String(a.d)));
-    for (const k of ["wagesSite", "wagesDrive", "fuel", "materials", "subcon"]) r[k] = r2(r[k]);
+    for (const k of ["wagesSite", "wagesDrive", "fuel", "materials", "subcon", "receipts"]) r[k] = r2(r[k]);
     r.total = r2(r.wagesSite + r.wagesDrive + r.fuel + r.materials + r.subcon);
+    if (r.finKey) {
+      const vals = r._vals || [];
+      r.drawn = r2(vals.reduce((t, v) => t + (Number(v.amount) || 0), 0));
+      if (opts && opts.fin) r.fin = finView(r.finKey, r.value, vals, r.total);
+    }
+    delete r._vals;
     for (const k of Object.keys(totals)) totals[k] += Number(r[k]) || 0;
     out.push(r);
   }
@@ -13419,7 +13965,136 @@ async function weekInvoices(env, tid, weekStart) {
   }
   return out;
 }
+async function priceList(env, tid, from, to, P, money3) {
+  const db = tenantDB(env, tid), out = [];
+  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day").bind(tid, from, to).all()).results || [];
+  for (const r of rows) {
+    if (r.status === "none" || r.status === "off") continue;
+    const d = shapeDay(r), per = P.person(d.username);
+    (d.stops || []).forEach((st, i) => {
+      if (!isPriceStop(st)) return;
+      const o = {
+        day: d.day,
+        username: d.username,
+        name: per && per.name || d.username,
+        i,
+        site: st.name || st.code || "Site",
+        ref: st.ref || "",
+        jobId: st.jobId || "",
+        confirmed: PAID(d.status),
+        set: priceSet(st)
+      };
+      if (money3) o.amount = priceSet(st) ? Number(st.priceAmt) : null;
+      out.push(o);
+    });
+  }
+  return out;
+}
+async function placeSearch(env, tid, term, cfg) {
+  const db = tenantDB(env, tid), out = [], seen = /* @__PURE__ */ new Set();
+  const add = (postcode, label2, kind) => {
+    const pc = pcOr(postcode);
+    if (!pc || seen.has(pc + "|" + lc2(label2))) return;
+    seen.add(pc + "|" + lc2(label2));
+    out.push({ postcode: pc, label: String(label2 || "").slice(0, 140), kind });
+  };
+  const t = String(term || "").trim();
+  if (t.length < 2) return out;
+  if (PC_RE.test(normPc(t))) {
+    const g = await geocodePcs(env, [t]);
+    const hit = g.get(normPc(t));
+    if (hit) add(t, hit.label || "Postcode found", "postcode");
+    return out;
+  }
+  try {
+    const like = "%" + t.replace(/[\\%_]/g, (m) => "\\" + m) + "%";
+    const rows = (await db.prepare("SELECT site_number, site_name, postcode FROM sites WHERE tenant_id=? AND COALESCE(active,1)<>0 AND postcode IS NOT NULL AND postcode<>'' AND (site_name LIKE ? ESCAPE '\\' OR site_number LIKE ? ESCAPE '\\') LIMIT 6").bind(tid, like, like).all()).results || [];
+    for (const r of rows) add(r.postcode, `${r.site_number ? r.site_number + " \u2014 " : ""}${r.site_name || ""}`, "site");
+  } catch {
+  }
+  if (env.__labourPlace) {
+    try {
+      for (const x of await env.__labourPlace(t) || []) add(x.postcode, x.label, x.kind || "address");
+    } catch {
+    }
+    return out.slice(0, 10);
+  }
+  if (/^[A-Za-z]{1,2}\d/.test(t) && t.length <= 8) {
+    try {
+      const j = await (await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(t.replace(/\s+/g, "")) + "/autocomplete?limit=6")).json();
+      for (const pc of j && j.result || []) add(pc, "Postcode", "postcode");
+    } catch {
+    }
+  }
+  const key = env.GOOGLE_MAPS_KEY || "";
+  if (key && out.length < 6) {
+    let got = false;
+    try {
+      const j = await (await fetch("https://maps.googleapis.com/maps/api/geocode/json?region=uk&components=country:GB&address=" + encodeURIComponent(t) + "&key=" + encodeURIComponent(key))).json();
+      for (const r of (j && j.results || []).slice(0, 4)) {
+        const comp = (r.address_components || []).find((c) => (c.types || []).includes("postal_code"));
+        const m = PC_IN.exec(comp && comp.long_name || r.formatted_address || "");
+        if (m) {
+          add(m[1] + m[2], r.formatted_address || t, "address");
+          got = true;
+        }
+      }
+    } catch {
+    }
+    if (!got) {
+      try {
+        const j = await (await fetch("https://maps.googleapis.com/maps/api/distancematrix/json?units=imperial&origins=" + encodeURIComponent(cfg.basePostcode) + "&destinations=" + encodeURIComponent(t + ", UK") + "&key=" + encodeURIComponent(key))).json();
+        const a = j && j.destination_addresses && j.destination_addresses[0], m = PC_IN.exec(a || "");
+        if (m) add(m[1] + m[2], a, "address");
+      } catch {
+      }
+    }
+  }
+  return out.slice(0, 10);
+}
+async function projFinKey(env, tid, projectId) {
+  const db = tenantDB(env, tid);
+  let pr = null;
+  try {
+    pr = await db.prepare("SELECT id, name, number, json_extract(data,'$.links.costingKey') AS ck, json_extract(data,'$.contractValue') AS cv FROM projects WHERE tenant_id=? AND id=?").bind(tid, projectId).first();
+  } catch {
+    try {
+      pr = await db.prepare("SELECT id, name, number FROM projects WHERE tenant_id=? AND id=?").bind(tid, projectId).first();
+    } catch {
+    }
+  }
+  if (!pr) return null;
+  return { key: pr.ck || normName(pr.name), name: pr.name || "", number: pr.number || "", cv: Number(pr.cv) > 0 ? Number(pr.cv) : null };
+}
+function finView(key, value, valuations, cost) {
+  const list = (Array.isArray(valuations) ? valuations : []).map((v) => ({ id: v.id || "", amount: r2(v.amount), date: v.date || "", note: v.note || "", final: !!v.final })).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const drawn = r2(list.reduce((t, v) => t + v.amount, 0)), val2 = Number(value) > 0 ? r2(value) : null;
+  const o = { key, value: val2, valuations: list, drawn, cost: r2(cost) };
+  o.drawnVsCost = r2(drawn - o.cost);
+  if (val2 != null) {
+    o.profit = r2(val2 - o.cost);
+    o.marginPct = Math.round((val2 - o.cost) / val2 * 1e3) / 10;
+    o.leftToDraw = r2(val2 - drawn);
+    o.overdrawn = drawn > val2 + 5e-3;
+    o.overCost = o.cost > val2 + 5e-3;
+  }
+  return o;
+}
 async function handle9(request, env, ctx, url, sess) {
+  if (url.pathname === "/labour/receipt-file" && request.method.toUpperCase() === "GET") {
+    const key = url.searchParams.get("key") || "";
+    if (!key.startsWith("labourreceipts/")) return error("Bad key", 400, env, request);
+    if (!fileSigningEnabled(env) || !await verifyFileSig(env, key, url.searchParams)) return error("Link expired or invalid", 403, env, request);
+    const obj = env.JOB_FILES ? await env.JOB_FILES.get(key) : null;
+    if (!obj) return new Response("Not found", { status: 404, headers: corsHeaders(env, request) });
+    return new Response(obj.body, { status: 200, headers: {
+      ...corsHeaders(env, request),
+      "Content-Type": obj.httpMetadata && obj.httpMetadata.contentType || "application/octet-stream",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=3600"
+    } });
+  }
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -13439,7 +14114,7 @@ async function handle9(request, env, ctx, url, sess) {
     const want = str(q.get("user") || "", 80);
     const who = want && lc2(want) !== lc2(me) && (canCapture || perms.TimesheetAdmin === "Yes") ? want : me;
     const monday = mondayOf5(DATE_RE2.test(q.get("week") || "") ? q.get("week") : londonDay2());
-    const out = await myWeek(env, tid, who, monday, cfg, P);
+    const out = await myWeek(env, tid, who, monday, cfg, P, url.origin);
     const mine = lc2(out.username) === lc2(me);
     return reply(Object.assign({ ok: true, canQuery: mine && out.officeEntered && !out.locked, viewingUser: mine ? null : out.username }, out));
   }
@@ -13488,6 +14163,83 @@ async function handle9(request, env, ctx, url, sess) {
     if (!cfg.officeEntryFrom) return reply({ ok: true, notes: [] });
     const P = await loadPeople(env, tid, cfg);
     return reply({ ok: true, notes: await attentionFor(env, tid, me, perms, cfg, P) });
+  }
+  if (sub === "/receipt" && method === "POST") {
+    let form = null;
+    try {
+      form = await request.formData();
+    } catch {
+    }
+    if (!form) return error("Send the receipt as a form with its picture", 400, env, request);
+    const cfg = await getCfg3(env, tid);
+    const P = await loadPeople(env, tid, cfg);
+    const want = str(form.get("username") || "", 80);
+    const forOther = !!want && lc2(want) !== lc2(me);
+    if (forOther && !canCapture) return error("You can only add your own receipts", 403, env, request);
+    const per = P.person(forOther ? want : me);
+    if (!per) return error("Unknown person", 400, env, request);
+    const dayStr = String(form.get("date") || ""), today = londonDay2(nowOf(env));
+    if (!DATE_RE2.test(dayStr)) return error("Pick the date on the receipt", 400, env, request);
+    if (dayStr > today) return error("That date hasn't happened yet", 400, env, request);
+    if (dayStr < addDays3(today, -92)) return error("That receipt is more than three months old \u2014 speak to the office.", 400, env, request);
+    const amount = r2(parseFloat(form.get("amount")));
+    if (!(amount > 0) || amount > 1e4) return error("Enter the amount on the receipt", 400, env, request);
+    const kind = RECEIPT_KINDS.includes(String(form.get("kind") || "")) ? String(form.get("kind")) : "other";
+    const note = str(form.get("note") || "", 200).trim();
+    if (kind === "other" && note.length < 2) return error("Say what it was for", 400, env, request);
+    const file = form.get("file");
+    if (!file || typeof file === "string" || !(file.size > 0)) return error("Add a photo or document of the receipt \u2014 it can't be paid back without one.", 400, env, request);
+    if (file.size > RECEIPT_MAX) return error("That file is too big (15 MB at most)", 400, env, request);
+    const fname = str(file.name || "receipt", 120).replace(/[^\w.\- ]+/g, "_") || "receipt";
+    const ftype = String(file.type || "").toLowerCase() || (/\.pdf$/i.test(fname) ? "application/pdf" : /\.png$/i.test(fname) ? "image/png" : /\.(jpe?g)$/i.test(fname) ? "image/jpeg" : "");
+    if (!RECEIPT_TYPES.test(ftype)) return error("The receipt needs to be a photo or a PDF", 400, env, request);
+    if (!env.JOB_FILES) return error("File storage isn't available", 503, env, request);
+    let job = null;
+    {
+      const j = safeParse2(String(form.get("job") || ""));
+      if (j && typeof j === "object" && (j.jobId || j.code || j.projectId)) {
+        const st = cleanStop({ kind: "site", name: j.name, code: j.code, jobId: j.jobId, ref: j.ref, projectId: j.projectId });
+        try {
+          await makeLinker(env, tid).link([[st]]);
+        } catch {
+        }
+        job = { name: st.name || "", code: st.code || "", jobId: st.jobId || "", ref: st.ref || "", projectId: st.projectId || "", siteType: st.siteType || "", cat: st.cat || null };
+      }
+    }
+    const id = "rc-" + crypto.randomUUID().slice(0, 12), now2 = (/* @__PURE__ */ new Date()).toISOString();
+    const key = `labourreceipts/${tid}/${encodeURIComponent(per.username)}/${dayStr}/${id}-${fname}`;
+    await env.JOB_FILES.put(key, file.stream ? file.stream() : file, { httpMetadata: { contentType: ftype }, customMetadata: { by: me, at: now2 } });
+    const status = forOther || isDirector ? "ok" : "pending";
+    const week = await receiptWeek(env, tid, dayStr, today, cfg);
+    await db.prepare("INSERT INTO labour_receipts (id,tenant_id,username,day,week,amount,kind,note,job,file_key,file_name,file_type,status,reason,added_by,added_at,checked_by,checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)").bind(id, tid, per.username, dayStr, week, amount, kind, note, job ? JSON.stringify(job) : null, key, fname, ftype, status, me, now2, status === "ok" ? me : null, status === "ok" ? now2 : null).run();
+    if (status === "pending") {
+      const tell = (async () => {
+        const names = await captureUsers(env, tid, P, me);
+        await pushTo(env, tid, names, { title: "\u{1F9FE} Receipt to check", body: `${per.name} \u2014 \xA3${amount.toFixed(2)} ${kind === "other" ? note : kind} (${niceDay2(dayStr)})`, url: "/labour-log.html#week=" + week, tag: receiptTag(id), actionable: true });
+      })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
+      else await tell;
+    }
+    const row = await db.prepare("SELECT * FROM labour_receipts WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    return reply({ ok: true, receipt: await receiptOut(env, url.origin, row, P), paidWith: week }, 200, `Added a receipt for ${per.name} \u2014 ${niceDay2(dayStr)}`);
+  }
+  if (sub === "/receipt/delete" && method === "POST") {
+    const b = await readBody();
+    const id = str(b.id, 60);
+    const r = await db.prepare("SELECT * FROM labour_receipts WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    if (!r) return error("That receipt has already gone", 404, env, request);
+    const mine = lc2(r.added_by) === lc2(me) && lc2(r.username) === lc2(me) && r.status === "pending";
+    if (!mine && !canCapture) return error("That receipt has been checked \u2014 speak to the office.", 403, env, request);
+    if (!mine && r.status === "ok" && !isDirector && await weekStatus(env, tid, r.week) !== "open") return error("That week has been approved \u2014 ask a director.", 409, env, request);
+    await db.prepare("DELETE FROM labour_receipts WHERE tenant_id=? AND id=?").bind(tid, id).run();
+    try {
+      if (r.file_key && env.JOB_FILES && env.JOB_FILES.delete) await env.JOB_FILES.delete(r.file_key);
+    } catch {
+    }
+    const done = resolveTag(env, tid, receiptTag(id), { body: "Receipt removed \u2014 nothing to do." });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(done);
+    else await done;
+    return reply({ ok: true }, 200, "Removed a receipt");
   }
   if (!canCapture) return error("Labour log access required", 403, env, request);
   const lockedFor = async (dayStr) => {
@@ -13551,6 +14303,13 @@ async function handle9(request, env, ctx, url, sess) {
       }
       if ("startDate" in b) next.startDate = DATE_RE2.test(String(b.startDate || "")) ? b.startDate : "";
       if ("officeEntryFrom" in b) next.officeEntryFrom = DATE_RE2.test(String(b.officeEntryFrom || "")) ? mondayOf5(b.officeEntryFrom) : "";
+      if ("autoMiles" in b) next.autoMiles = b.autoMiles !== false;
+      if ("basePostcode" in b) {
+        const pc = pcOr(b.basePostcode);
+        if (!pc) return error("Enter a full postcode for the office, like PO15 5RQ", 400, env, request);
+        if (!env.__labourNoMiles && !(await geocodePcs(env, [pc])).has(normPc(pc))) return error(`The postcode ${pc} wasn't found \u2014 check it.`, 400, env, request);
+        next.basePostcode = pc;
+      }
       if ("emailDow" in b) next.emailDow = Math.round(numIn(b.emailDow, 0, 6));
       if (hmOr(b.emailTime)) next.emailTime = b.emailTime;
       await saveCfg2(env, tid, next);
@@ -13627,9 +14386,39 @@ async function handle9(request, env, ctx, url, sess) {
       cfgDirty = true;
       note = note || (b.noCost === true ? `Marked ${per.name} as not paid by us (on a subcontractor's PO) in Daily Labour` : `Took the "not paid by us" mark off ${per.name} in Daily Labour`);
     }
-    const guarded = ["payRule", "vehicle", "fuelRate", "rate", "rateType", "otMult", "otAfterH", "travel", "travelMins", "lunch", "lunchMins", "name", "company", "active"].filter((k) => has(k) && !(creating && (k === "name" || k === "company")));
+    const guarded = ["payRule", "vehicle", "fuelRate", "rate", "rateType", "otMult", "otAfterH", "travel", "travelMins", "lunch", "lunchMins", "name", "company", "active", "homePostcode", "milesFrom", "priceWork"].filter((k) => has(k) && !(creating && (k === "name" || k === "company")));
     if (guarded.length) {
       if (!isDirector) return error("Only a director can change pay rules", 403, env, request);
+      if (has("milesFrom")) {
+        if (b.milesFrom === "home") cfg.milesFrom[username] = "home";
+        else delete cfg.milesFrom[username];
+        cfgDirty = true;
+      }
+      if (has("priceWork")) {
+        if (b.priceWork === true) cfg.priceWork[username] = true;
+        else delete cfg.priceWork[username];
+        cfgDirty = true;
+      }
+      if (has("homePostcode")) {
+        const raw = String(b.homePostcode || "").trim(), pc = pcOr(raw);
+        if (raw && !pc) return error("Enter a full home postcode, like PO15 5RQ (or leave it blank)", 400, env, request);
+        if (pc && !env.__labourNoMiles && !(await geocodePcs(env, [pc])).has(normPc(pc))) return error(`The postcode ${pc} wasn't found \u2014 check it.`, 400, env, request);
+        if (per.extra) {
+          const row0 = await db.prepare("SELECT rules FROM labour_people WHERE tenant_id=? AND id=?").bind(tid, username).first();
+          const rules0 = safeParse2(row0 && row0.rules) || {};
+          if (pc) rules0.homePostcode = pc;
+          else delete rules0.homePostcode;
+          await db.prepare("UPDATE labour_people SET rules=?, updated_at=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(rules0), now2, tid, username).run();
+        } else if (pc !== (per.homePc || "")) {
+          const urow = await db.prepare("SELECT profile FROM users WHERE tenant_id=? AND username=?").bind(tid, username).first();
+          const prof = safeParse2(urow && urow.profile) || {};
+          if (pc) prof.homePostcode = pc;
+          else delete prof.homePostcode;
+          delete prof.homeLat;
+          delete prof.homeLng;
+          await db.prepare("UPDATE users SET profile=? WHERE tenant_id=? AND username=?").bind(JSON.stringify(prof), tid, username).run();
+        }
+      }
       if (has("payRule") && PAY_RULES.includes(b.payRule)) {
         cfg.payRules[username] = b.payRule;
         cfgDirty = true;
@@ -13743,7 +14532,7 @@ async function handle9(request, env, ctx, url, sess) {
     const dayStr = DATE_RE2.test(q.get("date") || "") ? q.get("date") : londonDay2();
     const cfg = await getCfg3(env, tid);
     const P = await loadPeople(env, tid, cfg);
-    const { days, suggestions } = await assembleDay(env, tid, dayStr, cfg, P);
+    const { days, suggestions } = await assembleDay(env, tid, dayStr, cfg, P, { money: canMoney2 });
     let bank = {};
     try {
       bank = await bankHolidaysInRange(env, tid, dayStr, dayStr);
@@ -13775,13 +14564,38 @@ async function handle9(request, env, ctx, url, sess) {
     const cfg = await getCfg3(env, tid);
     const mode = ["save", "confirm", "none", "reopen"].includes(b.mode) ? b.mode : "save";
     const id = dayId(dayStr, username);
-    const existing = await db.prepare("SELECT status, pay_rule, confirmed_by, confirmed_at FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    const existing = await db.prepare("SELECT status, pay_rule, confirmed_by, confirmed_at, data FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, id).first();
     const payload = cleanDay(b.day);
+    {
+      const before = (existing && safeParse2(existing.data) || {}).stops || [];
+      const keyOf = (s) => s.jobId ? "j:" + s.jobId : s.code ? "c:" + lc2(s.code) : "n:" + lc2(s.name);
+      const pool = before.filter(isPriceStop).map((s) => ({ k: keyOf(s), s }));
+      for (const s of payload.stops) {
+        if (!s.price) continue;
+        const i = pool.findIndex((x) => x.k === keyOf(s)), was = i >= 0 ? pool.splice(i, 1)[0].s : null;
+        if (isDirector) continue;
+        if (!was && cfg.priceWork[username] !== true) {
+          delete s.price;
+          delete s.priceAmt;
+          continue;
+        }
+        if (was && priceSet(was)) s.priceAmt = Number(was.priceAmt);
+        else delete s.priceAmt;
+      }
+    }
     const payRule = ruleOfDay(payload, cfg, P, username);
     payload.name = per.name;
     payload.role = per.role;
     const linker = makeLinker(env, tid);
     await linker.link([payload.stops]);
+    payload.username = username;
+    payload.day = dayStr;
+    if (mode !== "none") {
+      try {
+        await fillMiles(env, tid, cfg, P, linker, [payload], isDirector);
+      } catch {
+      }
+    }
     const e = P.effOf(username);
     const missing = missingFor(payload, payRule, e);
     const wasMatched = existing && existing.status === "matched";
@@ -13819,17 +14633,17 @@ async function handle9(request, env, ctx, url, sess) {
     await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
-        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(id, tid, dayStr, username, status, payRule, JSON.stringify(payload), cBy, cAt, now2, me).run();
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(id, tid, dayStr, username, status, payRule, storeJson(payload), cBy, cAt, now2, me).run();
     if (status === "ok") {
       try {
         const mates = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day=? AND status='matched'").bind(tid, dayStr).all()).results || [];
         for (const m of mates) {
           const md = safeParse2(m.data) || {};
           if (lc2(md.matchTo) !== lc2(username)) continue;
-          const copy = Object.assign({}, md, { stops: payload.stops.map((s) => Object.assign({}, s)), leftHome: payload.leftHome, gotHome: payload.gotHome, homeSrc: payload.homeSrc, homeLeg: Object.assign({}, payload.homeLeg) });
+          const copy = Object.assign({}, md, { stops: payload.stops.map(mateStop), leftHome: payload.leftHome, gotHome: payload.gotHome, homeSrc: payload.homeSrc, homeLeg: Object.assign({}, payload.homeLeg) });
           if (payload.basis === "site") copy.basis = "site";
           else delete copy.basis;
-          await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(JSON.stringify(copy), now2, me, tid, m.id).run();
+          await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(storeJson(copy), now2, me, tid, m.id).run();
         }
       } catch {
       }
@@ -13849,6 +14663,20 @@ async function handle9(request, env, ctx, url, sess) {
     } catch {
     }
     const out = finishDay(outDay, cfg, P);
+    {
+      const miss = PAID(status) && out.computed && out.computed.priceMissing || 0;
+      const tell = (async () => {
+        if (miss && !isDirector) await pushTo(
+          env,
+          tid,
+          (await directors(env, tid)).map((x) => x.username).filter((u) => lc2(u) !== lc2(me)),
+          { title: "\u{1F4B7} Price needed", body: `${per.name} \u2014 ${niceDay2(dayStr)}: ${miss} price-work job${miss > 1 ? "s need" : " needs"} its agreed price.`, url: "/labour-log.html#day=" + dayStr, tag: priceTag(id), actionable: true }
+        );
+        else if (!miss) await resolveTag(env, tid, priceTag(id), { body: "Price added \u2014 nothing to do." });
+      })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
+      else await tell;
+    }
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? `Marked as not in${payload.absence ? " (" + payload.absence.label + ")" : ""}:` : mode === "reopen" ? "Reopened" : demoted ? "Edited (no longer complete \u2014 back to draft):" : "Saved a draft for";
     return reply({ ok: true, id, status, demoted, day: canMoney2 ? out : stripMoney(out) }, 200, `${verb} ${per.name} \u2014 ${niceDay2(dayStr)}`);
   }
@@ -13906,7 +14734,7 @@ async function handle9(request, env, ctx, url, sess) {
     const payRule = ruleOfDay(leadDay, cfg, P, mate.username);
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const payload = {
-      stops: (leadDay.stops || []).map((s) => Object.assign({}, s)),
+      stops: (leadDay.stops || []).map(mateStop),
       leftHome: leadDay.leftHome || "",
       gotHome: leadDay.gotHome || "",
       homeSrc: leadDay.homeSrc || "",
@@ -13922,7 +14750,7 @@ async function handle9(request, env, ctx, url, sess) {
     await db.prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
-        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(dayId(dayStr, mate.username), tid, dayStr, mate.username, "matched", payRule, JSON.stringify(payload), me, now2, now2, me).run();
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(dayId(dayStr, mate.username), tid, dayStr, mate.username, "matched", payRule, storeJson(payload), me, now2, now2, me).run();
     return reply({ ok: true, matched: mate.username, to: lead.username }, 200, `Matched ${mate.name} to ${lead.name}'s day \u2014 ${niceDay2(dayStr)}`);
   }
   if (sub === "/leave" && method === "POST") {
@@ -13947,6 +14775,208 @@ async function handle9(request, env, ctx, url, sess) {
       await db.prepare("INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(id, tid, b.date, per.username, "off", "door", JSON.stringify({ stops: [], leaveHours: hours, name: per.name, role: per.role }), me, now2, now2, me).run();
     }
     return reply({ ok: true, hours }, 200, clear ? `Cleared leave hours for ${per.name} \u2014 ${niceDay2(b.date)}` : `Set ${hours}h paid leave for ${per.name} \u2014 ${niceDay2(b.date)}`);
+  }
+  if (sub === "/receipts" && method === "GET") {
+    const P = await loadPeople(env, tid);
+    const week = DATE_RE2.test(q.get("week") || "") ? mondayOf5(q.get("week")) : "";
+    const rows = week ? await receiptsIn(env, tid, { week, username: q.get("user") || "" }) : await receiptsIn(env, tid, { dayFrom: DATE_RE2.test(q.get("from") || "") ? q.get("from") : addDays3(londonDay2(), -35), dayTo: DATE_RE2.test(q.get("to") || "") ? q.get("to") : londonDay2(), username: q.get("user") || "" });
+    const out = [];
+    for (const r of rows) out.push(await receiptOut(env, url.origin, r, P));
+    return reply({ ok: true, receipts: out });
+  }
+  if (sub === "/receipt/check" && method === "POST") {
+    const b = await readBody();
+    const id = str(b.id, 60);
+    const r = await db.prepare("SELECT * FROM labour_receipts WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    if (!r) return error("That receipt has gone", 404, env, request);
+    const P = await loadPeople(env, tid);
+    const per = P.person(r.username) || { name: r.username, username: r.username };
+    const action = ["ok", "reject", "reopen", "edit"].includes(b.action) ? b.action : "";
+    if (!action) return error("Say what to do with the receipt", 400, env, request);
+    if (r.status === "ok" && !isDirector && await weekStatus(env, tid, r.week) !== "open") return error("That week has been approved \u2014 ask a director.", 409, env, request);
+    if (action === "ok" && lc2(r.username) === lc2(me) && !isDirector) return error("Someone else needs to check your own receipt.", 403, env, request);
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    let amount = Number(r.amount) || 0, kind = r.kind, note = r.note || "", job = r.job;
+    if ("amount" in b) {
+      const a = r2(parseFloat(b.amount));
+      if (!(a > 0) || a > 1e4) return error("Enter the amount on the receipt", 400, env, request);
+      amount = a;
+    }
+    if ("kind" in b && RECEIPT_KINDS.includes(b.kind)) kind = b.kind;
+    if ("note" in b) note = str(b.note, 200).trim();
+    if ("job" in b) {
+      const j = b.job;
+      job = null;
+      if (j && typeof j === "object" && (j.jobId || j.code || j.projectId)) {
+        const st = cleanStop({ kind: "site", name: j.name, code: j.code, jobId: j.jobId, ref: j.ref, projectId: j.projectId });
+        try {
+          await makeLinker(env, tid).link([[st]]);
+        } catch {
+        }
+        job = JSON.stringify({ name: st.name || "", code: st.code || "", jobId: st.jobId || "", ref: st.ref || "", projectId: st.projectId || "", siteType: st.siteType || "", cat: st.cat || null });
+      }
+    }
+    let status = r.status, reason = r.reason || null, week = r.week, cBy = r.checked_by, cAt = r.checked_at;
+    if (action === "ok") {
+      status = "ok";
+      reason = null;
+      cBy = me;
+      cAt = now2;
+      if (await weekStatus(env, tid, week) !== "open") week = await receiptWeek(env, tid, r.day, londonDay2(nowOf(env)), await getCfg3(env, tid));
+    } else if (action === "reject") {
+      status = "rejected";
+      reason = str(b.reason, 200).trim();
+      if (reason.length < 2) return error("Say why it isn't being paid", 400, env, request);
+      cBy = me;
+      cAt = now2;
+    } else if (action === "reopen") {
+      status = "pending";
+      reason = null;
+      cBy = null;
+      cAt = null;
+    }
+    await db.prepare("UPDATE labour_receipts SET amount=?, kind=?, note=?, job=?, status=?, reason=?, week=?, checked_by=?, checked_at=? WHERE tenant_id=? AND id=?").bind(amount, kind, note, job, status, reason, week, cBy, cAt, tid, id).run();
+    if (action === "ok" || action === "reject") {
+      const tell = (async () => {
+        await resolveTag(env, tid, receiptTag(id), { body: action === "ok" ? `Accepted by ${(P.person(me) || {}).name || me}.` : `Not accepted by ${(P.person(me) || {}).name || me}.` });
+        if (r.status === "pending" && lc2(r.username) !== lc2(me) && !per.extra)
+          await pushTo(env, tid, [per.username], action === "ok" ? { title: "\u2713 Receipt accepted", body: `\xA3${amount.toFixed(2)} (${niceDay2(r.day)}) will be paid with the week of ${niceDay2(week)}.`, url: "/engineer-timesheet.html?week=" + week, tag: ("lrcd:" + id).slice(0, 60) } : { title: "\u2717 Receipt not accepted", body: `\xA3${amount.toFixed(2)} (${niceDay2(r.day)}): ${reason}`, url: "/engineer-timesheet.html?week=" + mondayOf5(r.day), tag: ("lrcd:" + id).slice(0, 60) });
+      })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
+      else await tell;
+    }
+    const row = await db.prepare("SELECT * FROM labour_receipts WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    const verb = action === "ok" ? "Accepted" : action === "reject" ? "Turned down" : action === "reopen" ? "Put back to be checked:" : "Changed";
+    return reply({ ok: true, receipt: await receiptOut(env, url.origin, row, P) }, 200, `${verb} a receipt for ${per.name} \u2014 ${niceDay2(r.day)}`);
+  }
+  if (sub === "/place" && method === "GET") {
+    const cfg = await getCfg3(env, tid);
+    return reply({ ok: true, results: await placeSearch(env, tid, (q.get("q") || "").slice(0, 120), cfg) });
+  }
+  if (sub === "/place" && method === "POST") {
+    const b = await readBody();
+    const pc = pcOr(b.postcode);
+    if (!pc) return error("Enter a full postcode, like PO15 5RQ", 400, env, request);
+    if (!env.__labourNoMiles && !(await geocodePcs(env, [pc])).has(normPc(pc))) return error(`The postcode ${pc} wasn't found \u2014 check it.`, 400, env, request);
+    let saved = "", label2 = "";
+    if (b.save !== false) {
+      const code = str(b.code, 40).trim(), name = str(b.name, 160).trim(), jobId = str(b.jobId, 80);
+      let site = null;
+      if (code) {
+        try {
+          const rows = (await db.prepare("SELECT site_number, site_name, postcode, data FROM sites WHERE tenant_id=? AND (LOWER(site_number)=? OR (CAST(site_number AS INTEGER)=CAST(? AS INTEGER) AND site_number GLOB '[0-9]*' AND ? GLOB '[0-9]*'))").bind(tid, lc2(code), code, code).all()).results || [];
+          site = rows.find((x) => lc2(x.site_number) === lc2(code)) || rows[0] || null;
+        } catch {
+        }
+      }
+      if (site) {
+        const have = pcOr(site.postcode), haveOk = have && (env.__labourNoMiles || (await geocodePcs(env, [have])).has(normPc(have)));
+        if (!haveOk) {
+          const data = safeParse2(site.data) || {};
+          data.postcode = pc;
+          await db.prepare("UPDATE sites SET postcode=?, data=? WHERE tenant_id=? AND site_number=?").bind(pc, JSON.stringify(data), tid, site.site_number).run();
+          saved = "site";
+          label2 = site.site_name || code;
+        }
+      } else if (jobId) {
+        try {
+          const res = await db.prepare("UPDATE sla_jobs SET data=json_set(data,'$.postcode',?) WHERE tenant_id=? AND id=? AND COALESCE(json_extract(data,'$.postcode'),'')=''").bind(pc, tid, jobId).run();
+          if (res && res.meta && res.meta.changes > 0) {
+            saved = "job";
+            label2 = name || str(b.ref, 80);
+          }
+        } catch {
+        }
+      }
+      if (!saved && !site && name) {
+        await db.prepare("INSERT INTO labour_places (tenant_id,name_key,name,postcode,saved_by,at) VALUES (?,?,?,?,?,?) ON CONFLICT(tenant_id,name_key) DO UPDATE SET postcode=excluded.postcode, name=excluded.name, saved_by=excluded.saved_by, at=excluded.at").bind(tid, placeKey(name), name, pc, me, (/* @__PURE__ */ new Date()).toISOString()).run();
+        saved = "place";
+        label2 = name;
+      }
+    }
+    PICK_MEMO.clear();
+    return reply({ ok: true, postcode: pc, saved, label: label2 }, 200, saved === "site" ? `Saved the postcode ${pc} against the site ${label2}` : saved === "job" ? `Saved the postcode ${pc} against a job (${label2})` : saved === "place" ? `Remembered the postcode ${pc} for ${label2}` : void 0);
+  }
+  if (sub === "/price" && method === "POST") {
+    if (!isDirector) return error("Only a director can set a price", 403, env, request);
+    const b = await readBody();
+    const dayStr = String(b.date || "");
+    if (!DATE_RE2.test(dayStr) || !b.username) return error("date and username required", 400, env, request);
+    const cfg = await getCfg3(env, tid);
+    const P = await loadPeople(env, tid, cfg);
+    const per = P.person(b.username);
+    if (!per) return error("Unknown person", 400, env, request);
+    const id = dayId(dayStr, per.username);
+    const row = await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    if (!row) return error("That day hasn't been saved yet \u2014 open it and tick Price work on the job first.", 404, env, request);
+    const d = shapeDay(row), stops = Array.isArray(d.stops) ? d.stops : [], i = Math.round(Number(b.i));
+    const st = stops[i];
+    if (!st || !isPriceStop(st)) return error("That job isn't marked as price work any more \u2014 reload the page.", 409, env, request);
+    const clear = b.amount == null || b.amount === "";
+    const amt = clear ? null : r2(parseFloat(b.amount));
+    if (!clear && !(amt >= 0 && amt <= 1e6)) return error("Enter the agreed price", 400, env, request);
+    if (clear) delete st.priceAmt;
+    else st.priceAmt = amt;
+    const data = safeParse2(row.data) || {};
+    data.stops = stops;
+    const now2 = (/* @__PURE__ */ new Date()).toISOString();
+    await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(storeJson(data), now2, me, tid, id).run();
+    const linker = makeLinker(env, tid);
+    const outDay = shapeDay(Object.assign({}, row, { data: storeJson(data) }));
+    outDay.pinned = everydaySet(cfg, P).has(lc2(per.username));
+    try {
+      await linker.link([outDay.stops]);
+      await annotateDays(env, tid, dayStr, P, linker, [outDay]);
+      await fillMiles(env, tid, cfg, P, linker, [outDay], true, () => false);
+    } catch {
+    }
+    const out = finishDay(outDay, cfg, P);
+    if (!(out.computed && out.computed.priceMissing)) {
+      const done = resolveTag(env, tid, priceTag(id), { body: "Price added \u2014 nothing to do." });
+      if (ctx && ctx.waitUntil) ctx.waitUntil(done);
+      else await done;
+    }
+    return reply({ ok: true, day: out }, 200, `${clear ? "Cleared" : "Set"} the price for ${per.name}'s price work \u2014 ${st.name || st.code || "a job"}, ${niceDay2(dayStr)}`);
+  }
+  if ((sub === "/jobvalue" || sub === "/valuation" || sub === "/valuation/delete") && method === "POST") {
+    if (!isDirector) return error("Directors only", 403, env, request);
+    const b = await readBody();
+    const projectId = str(b.project, 80), jobId = str(b.job, 80);
+    let key = "", name = "";
+    if (projectId) {
+      const pk = await projFinKey(env, tid, projectId);
+      if (!pk) return error("That project wasn't found", 404, env, request);
+      key = pk.key;
+      name = pk.name;
+    } else if (jobId) {
+      const j = await db.prepare("SELECT id, helpdesk_ref, json_extract(data,'$.siteName') AS site_name FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
+      if (!j) return error("That job wasn't found", 404, env, request);
+      key = "job:" + jobId;
+      name = [j.helpdesk_ref, j.site_name].filter(Boolean).join(" \u2014 ");
+    } else return error("Say which project or job", 400, env, request);
+    if (sub === "/jobvalue") {
+      const clear = b.value == null || b.value === "";
+      const v = clear ? null : r2(parseFloat(b.value));
+      if (!clear && !(v >= 0 && v <= 1e8)) return error("Enter the job value", 400, env, request);
+      if (projectId) {
+        await writeProjFin(env, tid, key, { value: v, name });
+        try {
+          await db.prepare(v == null ? "UPDATE projects SET data=json_remove(COALESCE(data,'{}'),'$.contractValue') WHERE tenant_id=? AND id=?" : "UPDATE projects SET data=json_set(COALESCE(data,'{}'),'$.contractValue',?) WHERE tenant_id=? AND id=?").bind(...v == null ? [tid, projectId] : [v, tid, projectId]).run();
+        } catch {
+        }
+      } else {
+        await db.prepare(v == null ? "UPDATE sla_jobs SET data=json_remove(data,'$.orderValue') WHERE tenant_id=? AND id=?" : "UPDATE sla_jobs SET data=json_set(data,'$.orderValue',?) WHERE tenant_id=? AND id=?").bind(...v == null ? [tid, jobId] : [v, tid, jobId]).run();
+      }
+      return reply({ ok: true, value: v }, 200, `${clear ? "Cleared" : "Set"} the job value for ${name || "a job"}`);
+    }
+    if (sub === "/valuation") {
+      const amt = r2(parseFloat(b.amount));
+      if (!(amt > 0 && amt <= 1e8)) return error("Enter the amount drawn", 400, env, request);
+      await addProjValuation(env, tid, key, { amount: amt, date: DATE_RE2.test(String(b.date || "")) ? b.date : londonDay2(), note: str(b.note, 200), final: b.final === true });
+      return reply({ ok: true }, 200, `Added a valuation against ${name || "a job"}`);
+    }
+    await deleteProjValuation(env, tid, key, str(b.id, 80));
+    return reply({ ok: true }, 200, `Removed a valuation from ${name || "a job"}`);
   }
   if (sub === "/nosign" && method === "GET") {
     const cfg = await getCfg3(env, tid);
@@ -14010,6 +15040,9 @@ async function handle9(request, env, ctx, url, sess) {
         });
       }
     }
+    const prices = await priceList(env, tid, days[0], days[6], P, canMoney2);
+    const receipts = [];
+    for (const r of await receiptsIn(env, tid, { week: weekStart })) receipts.push(await receiptOut(env, url.origin, r, P));
     return reply({
       ok: true,
       weekStart,
@@ -14024,6 +15057,8 @@ async function handle9(request, env, ctx, url, sess) {
       invoices,
       officeEntered,
       absenceTypes: cfg.absenceTypes,
+      prices,
+      receipts,
       officeEntryFrom: cfg.officeEntryFrom || "",
       approvedBy: wk ? wk.approved_by : null,
       approvedAt: wk ? wk.approved_at : null,
@@ -14052,6 +15087,14 @@ async function handle9(request, env, ctx, url, sess) {
         error: `${account.missing.length} working day${account.missing.length > 1 ? "s are" : " is"} not accounted for \u2014 enter the day, or pick the reason they weren't in.`,
         unaccounted: account.missing
       }, 409);
+    {
+      const need = (await priceList(env, tid, days[0], days[6], P, false)).filter((x) => x.confirmed && !x.set);
+      if (need.length) return reply({
+        ok: false,
+        error: `${need.length} price-work job${need.length > 1 ? "s have" : " has"} no price yet \u2014 add ${need.length > 1 ? "them" : "it"} before approving.`,
+        needPrices: need.map((x) => ({ day: x.day, username: x.username, name: x.name, site: x.site, i: x.i }))
+      }, 409);
+    }
     const sheet = Object.assign({ days }, await buildSheet(env, tid, days[0], days[6], cfg, P));
     try {
       sheet.office = await officeRows(env, tid, weekStart);
@@ -14101,7 +15144,7 @@ async function handle9(request, env, ctx, url, sess) {
           continue;
         }
         if (!((eng.byUser || {})[p.username] || {}).autoInvoice) continue;
-        if (!(p.worked || p.leaveHours) || p.noCost || p.noRate || !(invoiceTotal(p) > 0)) continue;
+        if (!(p.worked || p.leaveHours || p.expenses) || p.noCost || p.noRate || !(invoiceTotal(p) > 0)) continue;
         try {
           const r = await createApprovedInvoice(env, tid, p.username, weekStart, { auto: true });
           if (r && r.ok) autoInvoices.push({ username: p.username, name: p.name, number: r.number });
@@ -14203,7 +15246,8 @@ async function handle9(request, env, ctx, url, sess) {
     }
     const cfg = await getCfg3(env, tid);
     const P = await loadPeople(env, tid, cfg);
-    const rep = await jobCostsReport(env, tid, from, to, cfg, P, { directors: !!one });
+    const allTime = from === "2020-01-01";
+    const rep = await jobCostsReport(env, tid, from, to, cfg, P, { directors: !!one, fin: !!one && allTime });
     if (one) {
       const byCode = (code) => {
         const k = "c:" + lc2(code).trim();
@@ -14220,10 +15264,37 @@ async function handle9(request, env, ctx, url, sess) {
         if (!row) {
           const j = await db.prepare("SELECT helpdesk_ref, site_code, status, json_extract(data,'$.siteName') AS site_name FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, id).first();
           if (j && isProjCode(j.site_code)) row = byCode(j.site_code);
-          if (!row && j) row = Object.assign(blankRow("j:" + id, isProjCode(j.site_code) ? "project" : "job"), { name: j.site_name || "", code: String(j.site_code || ""), ref: j.helpdesk_ref || "", jobId: id, status: j.status || "", total: 0, people: [] });
+          if (!row && j) {
+            row = Object.assign(blankRow("j:" + id, isProjCode(j.site_code) ? "project" : "job"), { name: j.site_name || "", code: String(j.site_code || ""), ref: j.helpdesk_ref || "", jobId: id, status: j.status || "", total: 0, people: [] });
+            if (row.type === "job") {
+              const jv = await db.prepare("SELECT json_extract(data,'$.orderValue') AS v FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, id).first();
+              row.value = jv && Number(jv.v) > 0 ? Number(jv.v) : null;
+              row.finKey = "job:" + id;
+              const f = await getProjFin(env, tid, row.finKey);
+              row.drawn = r2((f && f.valuations || []).reduce((t, v) => t + (Number(v.amount) || 0), 0));
+              if (allTime) row.fin = finView(row.finKey, row.value, f && f.valuations || [], 0);
+            }
+          }
         }
       } else row = byCode(q.get("code"));
-      return reply({ ok: true, from: rep.from, to: rep.to, row, pending: rep.pending, poLinked: rep.poLinked });
+      if (!row && q.get("project")) {
+        const pk = await projFinKey(env, tid, String(q.get("project")));
+        if (pk) {
+          const f = await getProjFin(env, tid, pk.key), value = f && Number(f.value) > 0 ? Number(f.value) : pk.cv;
+          row = Object.assign(blankRow("p:" + q.get("project"), "project"), {
+            name: pk.name,
+            code: pk.number,
+            projectId: String(q.get("project")),
+            total: 0,
+            people: [],
+            value,
+            finKey: pk.key,
+            drawn: r2((f && f.valuations || []).reduce((t, v) => t + (Number(v.amount) || 0), 0))
+          });
+          if (allTime) row.fin = finView(pk.key, value, f && f.valuations || [], 0);
+        }
+      }
+      return reply({ ok: true, from: rep.from, to: rep.to, row, allTime, pending: rep.pending, poLinked: rep.poLinked });
     }
     const detail = q.get("detail") === "1";
     const slim = rep.rows.map((r) => {
@@ -14237,7 +15308,7 @@ async function handle9(request, env, ctx, url, sess) {
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, NEED_RATE, hmOr, str, numIn, COOP_CLIENTS, ELS_CLIENTS, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, __test2;
+var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -14247,6 +15318,8 @@ var init_labour = __esm({
     init_holidays();
     init_timesheets();
     init_costing();
+    init_filesign();
+    init_http();
     CFG_KEY3 = (tid) => `labour:cfg:${tid}`;
     ALERT_KEY = (tid) => `labour:alerted:${tid}`;
     DEFAULT_ALERTS = {
@@ -14297,6 +15370,14 @@ var init_labour = __esm({
       // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
       officeEntryFrom: "",
       // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
+      basePostcode: "PO15 5RQ",
+      // the OFFICE — miles are worked out from here unless a day (or a person) starts from home
+      autoMiles: true,
+      // work out each journey's miles from the postcodes (typed miles always win)
+      milesFrom: {},
+      // { username: "home" } — people whose miles normally start from home (default: the office)
+      priceWork: {},
+      // { username: true } — people who do price work (an agreed all-in price for a job)
       mustAccount: true,
       // everyday people: every working day needs a confirmed day, booked holiday, or a reason (office-entered weeks)
       absenceTypes: null
@@ -14312,6 +15393,14 @@ var init_labour = __esm({
     ensureTables = onceMigration(ensureTables__raw);
     lc2 = (s) => String(s || "").toLowerCase();
     r2 = (n) => Math.round(n * 100) / 100;
+    r1 = (n) => Math.round(n * 10) / 10;
+    normPc = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    PC_RE = /^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/;
+    prettyPc = (v) => {
+      const x = normPc(v);
+      return x.length > 4 ? x.slice(0, -3) + " " + x.slice(-3) : x;
+    };
+    pcOr = (v) => PC_RE.test(normPc(v)) ? prettyPc(v) : "";
     normId = (s) => String(s || "").toLowerCase().replace(/\s+/g, ".").trim();
     naive = (iso) => iso.replace("T", " ").slice(0, 19);
     DATE_RE2 = /^\d{4}-\d{2}-\d{2}$/;
@@ -14349,15 +15438,41 @@ var init_labour = __esm({
       ot: e.rateType !== "day" && e.overtimeMult > 0 ? { mult: e.overtimeMult, afterH: e.overtimeThresholdH || 8 } : null
     });
     fuelDefaultFor = (cfg, username, e, extra) => FUELS.includes(cfg.fuelDefault[username]) ? cfg.fuelDefault[username] : extra ? "none" : e && e.mileage ? "allowance" : "company";
+    mateStop = (s) => {
+      const o = Object.assign({}, s);
+      delete o.price;
+      delete o.priceAmt;
+      delete o.priceIn;
+      return o;
+    };
+    isPriceStop = (s) => !!s && s.kind !== "supplier" && s.price === true;
+    priceSet = (s) => s.priceAmt != null && s.priceAmt !== "" && Number.isFinite(Number(s.priceAmt));
     NEED_RATE = "a pay rate for this person (or mark them as not paid by us)";
+    PRICE_TIMES = "in and out times for the price-work job (the rest of the day is paid by the hour, so its hours have to be taken out)";
     hmOr = (v) => typeof v === "string" && HM_RE.test(v) ? v : "";
     str = (v, n) => String(v == null ? "" : v).slice(0, n);
     numIn = (v, lo, hi) => {
       const n = Number(v);
       return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : 0;
     };
+    LEG_SRC = /* @__PURE__ */ new Set(["typed", "calc", "est"]);
     COOP_CLIENTS = /* @__PURE__ */ new Set(["retail", "cobra", "wenzels"]);
     ELS_CLIENTS = /* @__PURE__ */ new Set(["els", "els_private"]);
+    llOf = (lat, lng) => {
+      const a = Number(lat), b = Number(lng);
+      return lat != null && lat !== "" && Number.isFinite(a) && Number.isFinite(b) && (a || b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 ? { lat: a, lng: b } : null;
+    };
+    ptKey = (p) => p.lat.toFixed(4) + "," + p.lng.toFixed(4);
+    placeKey = (name) => lc2(name).replace(/[^a-z0-9]+/g, " ").trim();
+    milesOn = (env, cfg) => !!cfg && cfg.autoMiles !== false && !(env && env.__labourNoMiles);
+    ROUTE_LOOKUPS = 48;
+    legTyped = (x) => !!x && (x.legSrc === "typed" || !x.legSrc && Number(x.legMi) > 0);
+    milesBaseOf = (d, cfg) => {
+      const m = d && d.miles && typeof d.miles === "object" ? d.miles : {};
+      return { from: m.from === "home" || m.from === "office" ? m.from : cfg.milesFrom[d.username] === "home" ? "home" : "office", start: pcOr(m.start), finish: pcOr(m.finish) };
+    };
+    CARD_ONLY = /* @__PURE__ */ new Set(["milesInfo", "milesNote", "noPc", "priceIn"]);
+    storeJson = (o) => JSON.stringify(o, (k, v) => CARD_ONLY.has(k) ? void 0 : v);
     NEAR_JOB_DAYS = 14;
     FAR_JOB_DAYS = 7;
     whoTxt = (names) => {
@@ -14384,9 +15499,32 @@ var init_labour = __esm({
     };
     stillNoSignOut = (data) => ((safeParse2(data) || {}).stops || []).some((x) => x && x.noSignOut && !x.leave);
     DEAD_JOB = (s) => /cancel/i.test(String(s || ""));
+    RECEIPT_KINDS = ["materials", "parking", "fuel", "other"];
+    RECEIPT_MAX = 15 * 1024 * 1024;
+    RECEIPT_TYPES = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/pdf)$/i;
+    receiptTag = (id) => ("lrc:" + id).slice(0, 60);
+    shapeReceipt = (r) => ({
+      id: r.id,
+      day: r.day,
+      week: r.week,
+      username: r.username,
+      amount: Number(r.amount) || 0,
+      kind: r.kind || "other",
+      note: r.note || "",
+      job: safeParse2(r.job) || null,
+      fileName: r.file_name || "",
+      fileType: r.file_type || "",
+      status: r.status || "pending",
+      reason: r.reason || "",
+      addedBy: r.added_by || "",
+      addedAt: r.added_at || "",
+      checkedBy: r.checked_by || "",
+      checkedAt: r.checked_at || ""
+    });
     EMP_ORDER = { "Employed": 0, "Self-employed": 1, "Additional": 2 };
     fingerprint = (sh) => JSON.stringify([
-      (sh && sh.sheet || []).map((p) => [lc2(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0, p.absDays || 0]),
+      (sh && sh.sheet || []).map((p) => [lc2(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0, p.absDays || 0].concat(p.expenses || p.fuel ? [Math.round((p.expenses || 0) * 100), Math.round((p.fuel || 0) * 100)] : [])),
+      // receipts and mileage too — left off where there are none, so sheets approved before receipts existed still compare equal
       sh && Array.isArray(sh.office) ? sh.office.map((o) => [lc2(o.username), Math.round(o.paid || 0)]) : null
     ]);
     queryId = (dayStr, username) => `${dayStr}:${lc2(username)}`;
@@ -14425,6 +15563,10 @@ var init_labour = __esm({
       poCount: 0,
       unpriced: 0,
       visits: 0,
+      receipts: 0,
+      receiptN: 0,
+      priceN: 0,
+      priceMissing: 0,
       people: /* @__PURE__ */ new Map(),
       byDay: [],
       pos: []
@@ -14449,11 +15591,13 @@ var init_labour = __esm({
     APPROVE_FROM_HOUR = 7;
     REMIND_TO_HOUR = 17;
     nowOf = (env) => env && env.__labourNow ? new Date(env.__labourNow) : /* @__PURE__ */ new Date();
-    lockKey = (week, row) => `${week}|${Math.round(row && row.paidMins || 0)}|${Number(row && row.leaveHours || 0)}|${Math.round((Number(row && row.total) || 0) * 100)}`;
+    lockKey = (week, row) => `${week}|${Math.round(row && row.paidMins || 0)}|${Number(row && row.leaveHours || 0)}|${Math.round((Number(row && row.total) || 0) * 100)}` + (row && row.expenses ? "|" + Math.round(row.expenses * 100) : "");
     REMIND_KEY = (tid) => `labour:reminded:${tid}`;
     escH = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     niceDay2 = (d) => (/* @__PURE__ */ new Date(d + "T12:00:00Z")).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-    invoiceTotal = (p) => r2((Number(p && (p.total != null ? p.total : p.pay)) || 0) + (Number(p && p.fuel) || 0));
+    invoiceTotal = (p) => r2((Number(p && (p.total != null ? p.total : p.pay)) || 0) + (Number(p && p.fuel) || 0) + (Number(p && p.expenses) || 0));
+    priceTag = (id) => ("lprice:" + id).slice(0, 60);
+    PC_IN = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/i;
     __test2 = {
       computeDay,
       missingFor,
@@ -14743,7 +15887,7 @@ async function jobTimeAuto(env, tid, username, monday, opts = {}) {
     }
   } catch {
   }
-  const homePc = normPc(await profileHomePostcode(env, tid, username)) || normPc(opts.homePostcode || "");
+  const homePc = normPc2(await profileHomePostcode(env, tid, username)) || normPc2(opts.homePostcode || "");
   let homeCoord;
   const getHome = async () => {
     if (homeCoord !== void 0) return homeCoord;
@@ -14756,7 +15900,7 @@ async function jobTimeAuto(env, tid, username, monday, opts = {}) {
     } catch {
     }
     if (!homeCoord) {
-      const pp = normPc(await profileHomePostcode(env, tid, username));
+      const pp = normPc2(await profileHomePostcode(env, tid, username));
       if (pp) homeCoord = await lookupPostcode(pp).catch(() => null);
     }
     if (!homeCoord && homePc) homeCoord = await lookupPostcode(homePc).catch(() => null);
@@ -15100,7 +16244,7 @@ Return your per-job suggested hours and any flags.`;
   return r.input || {};
 }
 function tsDeterministicVerdict(e) {
-  const r1 = (n) => Math.round(n * 10) / 10;
+  const r12 = (n) => Math.round(n * 10) / 10;
   const rank = { ok: 0, check: 1, flag: 2 };
   const flags = [];
   const byDate = {};
@@ -15114,17 +16258,17 @@ function tsDeterministicVerdict(e) {
     if (entered === 0 && moved && span != null && span >= 3) {
       v = "flag";
       sev = "high";
-      reason = `Van was out about ${r1(span)}h but no hours were booked.`;
+      reason = `Van was out about ${r12(span)}h but no hours were booked.`;
     } else if (entered > 0 && moved && span != null) {
       const over = entered - span;
       if (over > Math.max(2, span * 0.35)) {
         v = "flag";
         sev = "high";
-        reason = `Booked ${r1(entered)}h but the van was only out ${r1(span)}h.`;
+        reason = `Booked ${r12(entered)}h but the van was only out ${r12(span)}h.`;
       } else if (over > 1) {
         v = "check";
         sev = "medium";
-        reason = `Booked a bit more than the van was out (${r1(entered)}h vs ${r1(span)}h).`;
+        reason = `Booked a bit more than the van was out (${r12(entered)}h vs ${r12(span)}h).`;
       }
     }
     byDate[d.date] = v;
@@ -15625,7 +16769,7 @@ async function poOrderSiteNames(env) {
   return PO_ORD_CACHE.list;
 }
 async function lookupPostcode(pc) {
-  const r = await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(normPc(pc)), {
+  const r = await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(normPc2(pc)), {
     headers: { "Accept": "application/json" },
     cf: { cacheTtl: 30 * 86400, cacheEverything: true }
   });
@@ -15643,7 +16787,7 @@ function haversineMiles(a, b) {
 async function driveMinutesGoogle(env, fromPc, toPc, opts = {}) {
   const key = env && env.GOOGLE_MAPS_KEY;
   if (!key) return null;
-  const f = normPc(fromPc), t = normPc(toPc);
+  const f = normPc2(fromPc), t = normPc2(toPc);
   if (!f || !t) return null;
   const mk = f + "|" + t;
   if (opts.cached) {
@@ -15776,7 +16920,7 @@ async function jobsMetaForDay(env, tid, day) {
       meta[r.id] = {
         ref: r.helpdesk_ref || d.helpdeskRef || r.id,
         site: d.siteName || r.site_code || "",
-        pc: normPc(d.postcode || ""),
+        pc: normPc2(d.postcode || ""),
         sched: r.scheduled_at || ""
       };
     }
@@ -15787,7 +16931,7 @@ async function jobsMetaForDay(env, tid, day) {
 function visitedSequenceForDay(autoDay, day, jobsMeta) {
   const seq = [], seen = /* @__PURE__ */ new Set();
   const push = (site, pc) => {
-    pc = normPc(pc);
+    pc = normPc2(pc);
     if (!pc) return;
     if (seq.length && seq[seq.length - 1].pc === pc) return;
     if (seen.has(pc)) return;
@@ -15797,7 +16941,7 @@ function visitedSequenceForDay(autoDay, day, jobsMeta) {
   const byRef = {};
   for (const m of Object.values(jobsMeta || {})) if (m.ref) byRef[String(m.ref).toLowerCase()] = m;
   for (const j of autoDay && autoDay.jobs || []) {
-    let pc = normPc(j.postcode);
+    let pc = normPc2(j.postcode);
     if (!pc) {
       const m = byRef[String(j.ref || "").toLowerCase()];
       if (m) pc = m.pc;
@@ -15852,7 +16996,7 @@ async function scheduledSitesForWeek(env, tid, username, monday) {
       const engs = Array.isArray(d.assignedEngineers) && d.assignedEngineers.length ? d.assignedEngineers : d.assignedTo ? [d.assignedTo] : [];
       if (!engs.some(isMe)) continue;
       const date = lDate(r.scheduled_at);
-      (byDate[date] = byDate[date] || []).push({ site: d.siteName || "", pc: normPc(d.postcode || ""), sched: r.scheduled_at });
+      (byDate[date] = byDate[date] || []).push({ site: d.siteName || "", pc: normPc2(d.postcode || ""), sched: r.scheduled_at });
     }
     for (const k of Object.keys(byDate)) byDate[k].sort((a, b) => String(a.sched || "").localeCompare(String(b.sched || "")));
   } catch {
@@ -16159,14 +17303,14 @@ async function sweepTimesheetInvoiceEmails(env, tid = 1) {
 async function applyAutoMileage(env, tid, username, monday, days, eff, basePostcode) {
   const wantMi = !!(eff.selfEmployed && eff.mileage), wantCm = !!eff.commute;
   if (!wantMi && !wantCm) return { days, auto: { applies: false } };
-  const basePc = normPc(basePostcode || "PO15 5RQ");
-  const homePc = normPc(eff.homePostcode || "") || basePc;
-  const homeCm = wantCm ? normPc(await profileHomePostcode(env, tid, username)) || normPc(eff.homePostcode || "") || "" : "";
+  const basePc = normPc2(basePostcode || "PO15 5RQ");
+  const homePc = normPc2(eff.homePostcode || "") || basePc;
+  const homeCm = wantCm ? normPc2(await profileHomePostcode(env, tid, username)) || normPc2(eff.homePostcode || "") || "" : "";
   const autoDays = await jobTimeAuto(env, tid, username, monday).catch(() => ({}));
   const sched = await scheduledSitesForWeek(env, tid, username, monday).catch(() => ({}));
   const coordCache = /* @__PURE__ */ new Map();
   const coord = async (pc) => {
-    pc = normPc(pc);
+    pc = normPc2(pc);
     if (!pc) return null;
     if (coordCache.has(pc)) return coordCache.get(pc);
     const c = await lookupPostcode(pc).catch(() => null);
@@ -16183,7 +17327,7 @@ async function applyAutoMileage(env, tid, username, monday, days, eff, basePostc
     if (worked && !seq.length && (sched[date] || []).length) {
       const seen = /* @__PURE__ */ new Set();
       for (const s of sched[date]) {
-        const pc = normPc(s.pc);
+        const pc = normPc2(s.pc);
         if (!pc || seen.has(pc)) continue;
         if (seq.length && seq[seq.length - 1].pc === pc) continue;
         seq.push({ site: s.site || "", pc });
@@ -16347,7 +17491,7 @@ function buildInvoicePdf({ number, name, details, company, monday, days, eff, to
   doc.text(L2, y, "Generated via the Mostlane Portal on " + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ".", { size: 8, grey: true });
   return doc.bytes();
 }
-function buildSheetInvoicePdf({ number, name, details, company, monday, row, lines, miles, labour, mileagePay, total, approvedBy, approvedAt }) {
+function buildSheetInvoicePdf({ number, name, details, company, monday, row, lines, miles, labour, mileagePay, total, approvedBy, approvedAt, receipts, expenses }) {
   const doc = new PdfDoc();
   const L2 = 48, R2 = 547;
   let y = 64;
@@ -16395,9 +17539,9 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
       doc.text(cDesc, y, fitDesc("Leave \u2014 " + ln.desc, cHours - cDesc - 40), { size: 10 });
       doc.text(cHours, y, ln.hours + " h", { size: 10, alignRight: true });
     } else {
-      doc.text(cDesc, y, fitDesc(ln.desc || "Site work", cHours - cDesc - 40), { size: 10 });
-      doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
-      if (hourly && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
+      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ""), cHours - cDesc - 40), { size: 10 });
+      if (ln.paidMins || !ln.priceN) doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
+      if ((hourly || ln.priceN) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
     }
     y += 15;
     if (ln.kind !== "leave" && ln.fuel > 0) {
@@ -16410,14 +17554,27 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
       y = 60;
     }
   }
+  const RK = { materials: "Materials", parking: "Parking", fuel: "Fuel", other: "Expense" };
+  for (const rc of receipts || []) {
+    doc.text(cDate, y, (/* @__PURE__ */ new Date(rc.date + "T12:00:00Z")).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), { size: 10 });
+    doc.text(cDesc, y, fitDesc("Receipt \u2014 " + (RK[rc.kind] || "Expense") + (rc.note ? ": " + rc.note : ""), cHours - cDesc - 40), { size: 10 });
+    doc.text(cAmt, y, money(rc.amount), { size: 10, alignRight: true });
+    y += 15;
+    if (y > 720) {
+      doc.newPage();
+      y = 60;
+    }
+  }
   y += 4;
   doc.hr(L2, y, R2);
   y += 18;
   const cTot = 280;
   const p22 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const hours = p22((row.paidMins || 0) / 60), otH = p22((row.otMins || 0) / 60), normH = p22(hours - otH);
-  const pay = p22(row.pay), otPay = p22(row.otPay), rate = Number(row.rate) || 0, mult = Number(row.otMult) || 0;
-  if (!hourly) {
+  const priceTot = p22(row.price), priceN = Number(row.priceN) || 0;
+  const pay = p22(row.pay - priceTot), otPay = p22(row.otPay), rate = Number(row.rate) || 0, mult = Number(row.otMult) || 0;
+  if (priceN && !(pay > 0) && !(hours > 0)) {
+  } else if (!hourly) {
     doc.text(cTot, y, "Labour: " + (row.worked || 0) + " day(s)" + (rate ? " @ " + money(rate) : ""), { size: 10 });
     doc.text(cAmt, y, money(pay), { size: 10, alignRight: true });
     y += 16;
@@ -16433,6 +17590,11 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
     doc.text(cAmt, y, money(pay), { size: 10, alignRight: true });
     y += 16;
   }
+  if (priceN) {
+    doc.text(cTot, y, "Price work: " + priceN + " job" + (priceN === 1 ? "" : "s"), { size: 10 });
+    doc.text(cAmt, y, money(priceTot), { size: 10, alignRight: true });
+    y += 16;
+  }
   if (p22(row.leavePay) > 0) {
     doc.text(cTot, y, "Holiday / leave: " + (row.leaveHours || 0) + " h", { size: 10 });
     doc.text(cAmt, y, money(p22(row.leavePay)), { size: 10, alignRight: true });
@@ -16441,6 +17603,11 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
   if (mileagePay > 0) {
     doc.text(cTot, y, "Mileage: " + miles + " mi", { size: 10 });
     doc.text(cAmt, y, money(mileagePay), { size: 10, alignRight: true });
+    y += 16;
+  }
+  if (p22(expenses) > 0) {
+    doc.text(cTot, y, "Expenses (receipts): " + ((receipts || []).length || 1), { size: 10 });
+    doc.text(cAmt, y, money(p22(expenses)), { size: 10, alignRight: true });
     y += 16;
   }
   y += 6;
@@ -16463,12 +17630,12 @@ async function createApprovedInvoice(env, tid, username, monday, opts = {}) {
   const ap = await approvedWeekFor2(env, tid, username, monday);
   if (!ap.approved) return { ok: false, status: 409, error: "Your hours for this week haven't been approved yet \u2014 you can send your invoice once a director has approved them." };
   const row = ap.row;
-  if (!row || !(row.worked || row.leaveHours)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
+  if (!row || !(row.worked || row.leaveHours || Number(row.expenses) > 0)) return { ok: false, status: 400, error: "There are no approved hours for you this week." };
   if (row.noCost) return { ok: false, status: 400, error: "This week isn't paid by Mostlane directly \u2014 speak to the office." };
   if (row.noRate) return { ok: false, status: 400, error: "No pay rate is set for you \u2014 ask the office to add it, then the week needs approving again." };
   const cfg = await getCfg2(env, tid);
   const p22 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  const labour = p22(row.total != null ? row.total : row.pay), mileagePay = p22(row.fuel), total = p22(labour + mileagePay);
+  const labour = p22(row.total != null ? row.total : row.pay), mileagePay = p22(row.fuel), expenses = p22(row.expenses), total = p22(labour + mileagePay + expenses);
   const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
   const effI = effectiveCfg(cfg, u);
   const number = await nextInvoiceNumber(env, tid, username, effI);
@@ -16485,7 +17652,9 @@ async function createApprovedInvoice(env, tid, username, monday, opts = {}) {
     mileagePay,
     total,
     approvedBy: ap.approvedBy,
-    approvedAt: ap.approvedAt
+    approvedAt: ap.approvedAt,
+    receipts: ap.receipts || [],
+    expenses
   });
   const key = `${INV_PREFIX(tid)}${encodeURIComponent(username)}/INV-${number}-${monday}.pdf`;
   const at = (/* @__PURE__ */ new Date()).toISOString();
@@ -17335,7 +18504,7 @@ async function handle10(request, env, ctx, url, sess) {
     const monday = mondayOf6(b.week);
     const vans = Array.isArray(b.vans) ? b.vans : [];
     const scores = b.scores && typeof b.scores === "object" ? b.scores : {};
-    const r1 = (n) => Math.round(n * 10) / 10;
+    const r12 = (n) => Math.round(n * 10) / 10;
     const vanByReg = {};
     for (const v of vans) {
       const k = normReg(v && v.reg);
@@ -17384,8 +18553,8 @@ async function handle10(request, env, ctx, url, sess) {
           jobs,
           vanStart: vd ? vd.s || "" : "",
           vanEnd: vd ? vd.e || "" : "",
-          spanH: moved ? r1(vd.span / 60) : null,
-          driveH: vd && vd.drive ? r1(vd.drive / 60) : null,
+          spanH: moved ? r12(vd.span / 60) : null,
+          driveH: vd && vd.drive ? r12(vd.drive / 60) : null,
           locs: vd && Array.isArray(vd.locs) ? vd.locs.slice(0, 6) : [],
           trips: vd && Array.isArray(vd.trips_detail) ? vd.trips_detail : []
         };
@@ -17397,7 +18566,7 @@ async function handle10(request, env, ctx, url, sess) {
         name: displayName(u),
         reg,
         driveMins: van ? van.driveMins : null,
-        weekSpanH: r1(weekSpan / 60),
+        weekSpanH: r12(weekSpan / 60),
         score: scoreByReg[rk] != null ? scoreByReg[rk] : null,
         total,
         dayLog
@@ -17649,7 +18818,7 @@ async function handle10(request, env, ctx, url, sess) {
   }
   return error("Unknown timesheet route: " + sub, 404, env, request);
 }
-var CFG_KEY4, INV_PREFIX, isDateStr2, toMin2, normPc, round1, money, TABLES_ENSURED, TS_ACTIVE, MAX_SEG_MS2, normKey, DEFAULTS, VERIFY_KEY, normReg, remindersEnabled, DOW3, DOW_NAME, PO_MAP, PO_MAP_AT, PO_TABLES, PO_BLOB, PO_ORD, PO_ORD_CACHE, ROAD_FACTOR, DRIVE_MEMO, DRIVE_MEMO_TTL, AT_HOME_MILES, REMINDER_MODES, OFFICE_ENTERED_MSG, OFFICE_ADMIN_MSG, escHtml;
+var CFG_KEY4, INV_PREFIX, isDateStr2, toMin2, normPc2, round1, money, TABLES_ENSURED, TS_ACTIVE, MAX_SEG_MS2, normKey, DEFAULTS, VERIFY_KEY, normReg, remindersEnabled, DOW3, DOW_NAME, PO_MAP, PO_MAP_AT, PO_TABLES, PO_BLOB, PO_ORD, PO_ORD_CACHE, ROAD_FACTOR, DRIVE_MEMO, DRIVE_MEMO_TTL, AT_HOME_MILES, REMINDER_MODES, OFFICE_ENTERED_MSG, OFFICE_ADMIN_MSG, escHtml;
 var init_timesheets = __esm({
   "src/routes/timesheets.js"() {
     init_http();
@@ -17666,7 +18835,7 @@ var init_timesheets = __esm({
       const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(t || "").trim());
       return m ? +m[1] * 60 + +m[2] : null;
     };
-    normPc = (pc) => String(pc || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    normPc2 = (pc) => String(pc || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     round1 = (n) => Math.round(n * 10) / 10;
     money = (n) => "\xA3" + (Math.round(n * 100) / 100).toFixed(2);
     TABLES_ENSURED = false;
@@ -42057,7 +43226,7 @@ function ukDate(s) {
   const d = new Date(Date.UTC(+m[3], +m[2] - 1, +m[1], 9, 0));
   return Number.isFinite(d.getTime()) ? d.toISOString() : "";
 }
-var PC_RE = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i;
+var PC_RE2 = /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i;
 var domainOf = (a) => String(a || "").toLowerCase().trim().split("@").pop();
 var line = (re, t) => {
   const m = re.exec(t);
@@ -42069,7 +43238,7 @@ function concertoJob(subject, t) {
   const pr = line(/Priority\s*([1-4])/i, subject) || line(/SLA of Priority\s*([1-4])/i, t);
   const siteLine = line(/^\s*Site:\s*(.+)$/im, t);
   const code = line(/^\s*(\d{3,5})\b/, siteLine);
-  const postcode = (PC_RE.exec(siteLine) || [])[1] || "";
+  const postcode = (PC_RE2.exec(siteLine) || [])[1] || "";
   const fault = line(/Fault\/Issue:\s*([\s\S]+?)(?:\n\s*(?:Click here to login|Please log|$))/i, t);
   const respondBy = concertoDate(line(/target Response Date\s*&\s*Time:\s*([^\n]+)/i, t));
   const completeBy = concertoDate(line(/target Completion Date\s*&\s*Time:\s*([^\n]+)/i, t));
@@ -42162,7 +43331,7 @@ function concertoHelpdesk(subject, t) {
   const code = line(/^\s*(\d{3,5})\b/, stripped);
   const siteName = stripped.replace(/^\s*\d{3,5}\s*-\s*/, "").trim();
   const address = line(/^\s*Address\s*:\s*([^\n]+)/im, t).replace(/,\s*,+/g, ", ").trim();
-  const postcode = (PC_RE.exec(address) || PC_RE.exec(siteLine) || [])[1] || "";
+  const postcode = (PC_RE2.exec(address) || PC_RE2.exec(siteLine) || [])[1] || "";
   const telephone = phoneIn(line(/^\s*Telephone\s*:\s*([^\n]+)/im, t));
   const pr = line(/^\s*Urgency\s*:\s*Priority\s*([1-4])/im, t) || line(/Priority\s*([1-4])/i, t);
   const ro = /Raised on\s*:\s*(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})\s+at\s+(\d{1,2}):(\d{2})/i.exec(t);
@@ -42214,7 +43383,7 @@ function chapplinsJob(subject, t) {
   const pr = line(/\bP\s*([1-4])\b/i, subject);
   const subjHead = subject.replace(/\bP\s*[1-4]\b\s*-?\s*/i, "").split(/\s+-\s+/)[0].trim();
   const prefix2 = /estimate|quote/i.test(subjHead) && !/^new job raised/i.test(subjHead) ? subjHead + " \u2014 " : "";
-  const postcode = (PC_RE.exec(property) || PC_RE.exec(subject) || [])[1] || "";
+  const postcode = (PC_RE2.exec(property) || PC_RE2.exec(subject) || [])[1] || "";
   const contact = [name && "Tenant: " + name + (tenantRef ? " (" + tenantRef + ")" : ""), mobile && "Mobile: " + mobile, home && "Home: " + home, email && "Email: " + email].filter(Boolean).join(" \xB7 ");
   const missing = [];
   if (!jobNo) missing.push("job number");
@@ -42276,7 +43445,7 @@ function fbcJotform(subject, t) {
   }
   const isOther = /^other$/i.test(site);
   const addrBlock = (/^\s*(?:["']?Other["']?\s+)?Site Address[ \t]+([\s\S]+?)\n\s*(?:(?:["']?Other["']?\s+)?Site Access|Priority|Reported By)\b/im.exec(t) || [])[1] || "";
-  const postcode = (PC_RE.exec(addrBlock) || PC_RE.exec(t) || [])[1] || "";
+  const postcode = (PC_RE2.exec(addrBlock) || PC_RE2.exec(t) || [])[1] || "";
   const w3w = (/(\/\/\/[a-z]+\.[a-z]+\.[a-z]+)/i.exec(addrBlock) || [])[1] || "";
   const HOURS_LINE = /^[ \t]*(?:out of hours|in hours|office hours|24\s*\/\s*7|24 hours|any ?time)[^\n]*$/im;
   const hours = ((/([A-Za-z][^\n]*?\d\s*(?:am|pm)[^\n]*)/i.exec(addrBlock) || [])[1] || ((HOURS_LINE.exec(addrBlock) || [])[0] || "")).trim();
@@ -42443,7 +43612,7 @@ function templateDomain(sender) {
   const dom = domainOf(sender);
   return TEMPLATES.some((tpl) => tpl.domains.some((d) => dom === d || dom.endsWith("." + d)));
 }
-var normAddr = (s) => String(s || "").toLowerCase().replace(PC_RE, " ").replace(/\(.*?\)/g, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(flat|apartment|apt)\b/g, "flat").replace(/\s+/g, " ").trim();
+var normAddr = (s) => String(s || "").toLowerCase().replace(PC_RE2, " ").replace(/\(.*?\)/g, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(flat|apartment|apt)\b/g, "flat").replace(/\s+/g, " ").trim();
 async function lookupSite(env, tid, { client, address, postcode }) {
   if (!env || !env.DB || !address) return null;
   const pc = String(postcode || "").toUpperCase().replace(/\s+/g, "");
@@ -63756,6 +64925,9 @@ var PUBLIC_ROUTES = [
   ["GET", "/fleet/maintenance-doc"],
   // Employee-record documents (certs/scans) — signed URL, verified in-handler.
   ["GET", "/hr/record-file"],
+  // Daily Labour receipts (a photo or PDF of what someone paid for) — signed URL,
+  // verified in-handler; never opens without a signing secret.
+  ["GET", "/labour/receipt-file"],
   // Firestopping RIA seal photos (<img>) + product spec docs — signed URL,
   // verified in-handler. An <img> can't send a Bearer, so these must be public
   // (otherwise the seal photos 401 and show as broken thumbnails).

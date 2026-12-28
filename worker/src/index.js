@@ -545,6 +545,9 @@ const PUBLIC_ROUTES = [
   ["GET", "/fleet/maintenance-doc"],
   // Employee-record documents (certs/scans) — signed URL, verified in-handler.
   ["GET", "/hr/record-file"],
+  // Daily Labour receipts (a photo or PDF of what someone paid for) — signed URL,
+  // verified in-handler; never opens without a signing secret.
+  ["GET", "/labour/receipt-file"],
   // Firestopping RIA seal photos (<img>) + product spec docs — signed URL,
   // verified in-handler. An <img> can't send a Bearer, so these must be public
   // (otherwise the seal photos 401 and show as broken thumbnails).
