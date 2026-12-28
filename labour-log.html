@@ -936,7 +936,8 @@
     if(poOnly.length){ var pv=poOnly.reduce(function(a,x){return a+(x.materials||0)+(x.subcon||0);},0); notes.push(poOnly.length+" more job"+(poOnly.length>1?"s":"")+" had purchase orders this week but no labour ("+money(pv)+")"); }
     if((t.materials||0)+(t.subcon||0)>0) notes.push("purchase orders raised this week: materials "+money(t.materials||0)+", subcontractors "+money(t.subcon||0));
     if(SPEND.pending) notes.push(SPEND.pending+" day"+(SPEND.pending>1?"s":"")+" not confirmed yet — not in these figures");
-    if(notes.length) html+='<div class="hint" style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:0">'+esc(notes.join(" · "))+'. <a href="/job-costs.html" style="color:var(--accent);font-weight:700">Open Job costs</a></div>';
+    if(notes.length){ var nt=notes.join(" · "); nt=nt.charAt(0).toUpperCase()+nt.slice(1);
+      html+='<div class="hint" style="text-align:left;border-top:1px solid var(--line);padding-top:10px;margin-top:0">'+esc(nt)+'. <a href="/job-costs.html" style="color:var(--accent);font-weight:700">Open Job costs</a></div>'; }
     html+='</div>';
     box.innerHTML=html;
     box.querySelectorAll("[data-sk]").forEach(function(b){ b.onclick=function(){ SPOPEN[b.dataset.sk]=!SPOPEN[b.dataset.sk]; drawSpend(); }; });
