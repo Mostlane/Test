@@ -84,6 +84,22 @@
   table.t .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
   table.t tr.totr td{font-weight:700;background:var(--bg);border-bottom:none}
   .foot{font-size:12px;color:var(--soft);margin:14px 2px 0;line-height:1.5}
+  /* job value, profit and valuations */
+  .fin{padding:14px 16px;margin-bottom:12px}
+  .fin .fint{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:700;margin:0 0 10px}
+  .fin .frow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .fin input[type=number],.fin input[type=date],.fin input[type=text]{padding:7px 9px;border:1px solid #ccd5dd;border-radius:9px;font:600 13px var(--font);background:var(--card);color:var(--fg);box-sizing:border-box}
+  .meter{margin-top:12px}
+  .meter .ml{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--muted);font-weight:600;margin-bottom:4px}
+  .meter .ml b{color:var(--fg)}
+  .meter .mt{height:10px;border-radius:999px;background:var(--line);overflow:hidden}
+  .meter .mf{height:100%;border-radius:999px;background:var(--brand);min-width:2px}
+  .meter .mf.cost{background:#64748b}
+  .meter .mf.over{background:var(--bad)}
+  .finmsg{margin-top:12px;padding:9px 12px;border-radius:10px;font-size:13px;font-weight:600;border:1px solid var(--line2);background:var(--bg);color:var(--fg)}
+  .finmsg.bad{background:var(--badbg);border-color:var(--badln);color:#7f1d1d}
+  .finmsg.good{background:var(--okbg);border-color:var(--okln);color:#14532d}
+  .linkbtn{border:none;background:none;color:var(--brand);font:700 12px var(--font);cursor:pointer;text-decoration:underline;padding:0}
   #tip{position:fixed;z-index:60;pointer-events:none;background:#16202e;color:#fff;font:600 12px var(--font);padding:6px 9px;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:260px}
   #tip[hidden]{display:none}
 </style>
@@ -124,6 +140,7 @@
   var API = (window.MOSTLANE_API || "https://mostlane-api.jamie-def.workers.dev");
   function tok(){ try{ return localStorage.getItem("mostlaneToken")||""; }catch(e){ return ""; } }
   function api(p){ return fetch(API+p,{headers:{Authorization:"Bearer "+tok()}}).then(function(r){ return r.json().catch(function(){return null;}).then(function(j){ return {ok:r.ok,status:r.status,j:j}; }); }).catch(function(){ return {ok:false,status:0,j:null}; }); }
+  function post(p,body){ return fetch(API+p,{method:"POST",headers:{Authorization:"Bearer "+tok(),"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(r){ return r.json().catch(function(){return null;}).then(function(j){ return {ok:r.ok,status:r.status,j:j}; }); }).catch(function(){ return {ok:false,status:0,j:null}; }); }
   function errText(r,f){ if(r.status===401) return "You've been signed out — log in again."; if(r.status===403) return "Job costs are for directors (Full Access)."; if(r.status===0) return "No connection — try again."; return (r.j&&r.j.error)||f||"Something went wrong."; }
   var $=function(s){return document.querySelector(s);}, $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
   function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
@@ -228,23 +245,84 @@
       var meta=[]; if(r.siteMins) meta.push(hm(r.siteMins)+" on site"); if(r.driveMins) meta.push(hm(r.driveMins)+" driving"); if(r.miles) meta.push(mi(r.miles));
       if((r.people||[]).length) meta.push(r.people.length===1?r.people[0]:r.people.length+" people");
       return '<button class="row" data-key="'+esc(r.key)+'"><div class="r1"><div class="nm">'+tagOf(r)+esc(titleOf(r))+(r.code?'<span class="code">'+esc(r.code)+'</span>':"")+'</div><div class="tot">'+money(r.total)+'</div></div>'+segBar(r)+
-        '<div class="r3">'+bits+(meta.length?'<span>'+esc(meta.join(" · "))+'</span>':"")+(r.unpriced?'<span class="wflag">⚠ '+r.unpriced+' PO'+(r.unpriced>1?"s":"")+' not priced</span>':"")+(r.noRate?'<span class="wflag">⚠ '+r.noRate+' with no pay rate</span>':"")+'</div></button>';
+        '<div class="r3">'+bits+(meta.length?'<span>'+esc(meta.join(" · "))+'</span>':"")+(r.unpriced?'<span class="wflag">⚠ '+r.unpriced+' PO'+(r.unpriced>1?"s":"")+' not priced</span>':"")+(r.noRate?'<span class="wflag">⚠ '+r.noRate+' with no pay rate</span>':"")+
+        (r.value>0?'<span>value <b>'+money(r.value)+'</b>'+(r.drawn?' · drawn <b>'+money(r.drawn)+'</b>':'')+'</span>':"")+((r.value>0&&r.drawn>r.value+0.005)?'<span class="wflag">⚠ drawn more than its value</span>':"")+
+        (r.priceN?'<span>💷 price work</span>':"")+(r.priceMissing?'<span class="wflag">⚠ '+r.priceMissing+' price'+(r.priceMissing>1?"s":"")+' to add</span>':"")+'</div></button>';
     }).join("");
     $$("#rows .row").forEach(function(b){ b.onclick=function(e){ if(e.target.closest(".s")) return; openOne("key="+encodeURIComponent(b.dataset.key)+"&"+rangeQs()); }; });
     $("#csv").hidden=false;
   }
 
   // ── one project / job ──
+  var ONEQS="";
   function openOne(qs){
+    ONEQS=qs;
     $("#listView").hidden=true; var v=$("#oneView"); v.hidden=false; window.scrollTo(0,0);
     v.innerHTML='<div class="card empty">'+(window.MLUI&&MLUI.loading?MLUI.loading("Loading…"):"Loading…")+'</div>';
     return api("/labour/jobcosts?"+qs).then(function(r){
       if(!(r.ok&&r.j&&r.j.ok)){ v.innerHTML=backRow()+'<div class="card empty">'+esc(errText(r,"Couldn't load that job."))+'</div>'; wireBack(); return; }
-      renderOne(r.j.row, r.j, /(^|&)all=1|^(job|code|project)=/.test(qs) && !/from=/.test(qs));
+      renderOne(r.j.row, r.j, r.j.allTime!=null ? !!r.j.allTime : (/(^|&)all=1|^(job|code|project)=/.test(qs) && !/from=/.test(qs)));
     });
   }
   function backRow(){ return '<div class="backrow"><button class="btn ghost" id="backList">‹ All projects and jobs</button></div>'; }
   function wireBack(){ var b=$("#backList"); if(b) b.onclick=function(){ if(!FROM){ var r=rangeFor("thismonth"); FROM=r[0]; TO=r[1]; $("#from").value=FROM; $("#to").value=TO; } loadList(); }; }
+  // ── job value, profit, and what has been drawn against it (valuations) ──
+  function finTarget(r){ return (r.type==="project"&&r.projectId) ? {project:r.projectId} : (r.type==="job"&&r.jobId) ? {job:r.jobId} : null; }
+  function tileN(label,val,sub){ return '<div class="tile"><div class="tl">'+esc(label)+'</div><div class="tv">'+val+'</div><div class="ts">'+esc(sub||"")+'</div></div>'; }
+  function meter(label,amount,value,cls){
+    var p=value>0?amount/value:0, over=p>1.0005;
+    return '<div class="meter"><div class="ml"><span>'+esc(label)+'</span><span><b>'+money(amount)+'</b> of '+money(value)+' · '+pct(p)+(over?' — ⚠ over':'')+'</span></div><div class="mt" role="img" aria-label="'+esc(label+": "+money(amount)+" of "+money(value))+'"><div class="mf '+(over?"over":(cls||""))+'" style="width:'+Math.max(0,Math.min(100,p*100)).toFixed(1)+'%"></div></div></div>';
+  }
+  function finHtml(r){
+    if(!finTarget(r)) return "";
+    var f=r.fin;
+    if(!f) return '<div class="card fin"><div class="frow"><span>'+(r.value>0?'Job value <b>'+money(r.value)+'</b>'+(r.drawn?' · drawn so far <b>'+money(r.drawn)+'</b>':''):'No job value set yet.')+'</span><button class="btn ghost" id="finAll" style="margin-left:auto">Profit and valuations — all time</button></div><div class="foot" style="margin-top:6px">Profit and valuations are worked out over the job\'s whole life, not a date range.</div></div>';
+    var h='<div class="card fin"><div class="fint">Value, profit and what has been drawn</div>';
+    h+='<div class="frow"><label for="fvVal" style="font-weight:700">Job value (ex VAT) £</label><input type="number" id="fvVal" min="0" step="0.01" inputmode="decimal" value="'+(f.value!=null?f.value:"")+'" placeholder="not set" style="width:150px"><button class="btn" id="fvSave">Save</button><span id="fvState" style="font-size:12.5px;color:var(--muted)"></span></div>';
+    if(f.value!=null){
+      var left=f.profit, ltd=f.leftToDraw;
+      h+='<div class="tiles">'+tileN("Job value",money(f.value),"what the job is worth")+
+        tileN("Cost so far",money(f.cost),pct(f.cost/f.value)+" of the value")+
+        tileN(left>=0?"Left in the job":"Over the job value",money(Math.abs(left)),left>=0?("the profit if nothing more is spent · "+pct(left/f.value)+" margin"):"it has cost more than it is worth")+
+        tileN("Drawn so far",money(f.drawn),f.valuations.length+" valuation"+(f.valuations.length===1?"":"s")+" · "+pct(f.drawn/f.value)+" of the value")+
+        tileN(ltd>=0?"Left to draw":"Drawn too much",money(Math.abs(ltd)),ltd>=0?"of the value, not yet drawn":"more than the job is worth")+'</div>';
+      h+=meter("Cost so far",f.cost,f.value,"cost")+meter("Drawn so far",f.drawn,f.value,"");
+      if(f.overdrawn) h+='<div class="finmsg bad">⚠ You have drawn '+money(-ltd)+' more than the job is worth.</div>';
+      else if(f.overCost) h+='<div class="finmsg bad">▼ This job has cost '+money(-left)+' more than its value.</div>';
+      if(f.valuations.length) h+='<div class="finmsg">'+(f.drawnVsCost>=0?'Drawn so far is <b>'+money(f.drawnVsCost)+' more</b> than the job has cost so far.':'The job has cost <b>'+money(-f.drawnVsCost)+' more</b> than has been drawn so far.')+(ltd>=0?' There is <b>'+money(ltd)+'</b> of the job value left to draw.':'')+'</div>';
+    } else h+='<div class="foot" style="margin-top:8px">Set the job value to see the profit, what is left in the job and how much is left to draw.'+(f.drawn?' Drawn so far: <b>'+money(f.drawn)+'</b>.':'')+'</div>';
+    h+='<div style="margin:16px 0 6px;font-weight:700;font-size:13px">Valuations <span style="font-weight:500;color:var(--soft)">— each draw taken against this job</span></div>';
+    if(f.valuations.length){
+      var run=0;
+      h+='<div class="tw"><table class="t" style="min-width:420px"><thead><tr><th>Date</th><th>Note</th><th class="num">Amount</th><th class="num">Drawn to date</th><th></th></tr></thead><tbody>'+
+        f.valuations.map(function(v){ run+=v.amount; return '<tr><td style="white-space:nowrap">'+esc(nice(v.date))+'</td><td>'+esc(v.note||"")+(v.final?' <span class="tag">final</span>':"")+'</td><td class="num">'+money(v.amount)+'</td><td class="num">'+money(run)+((f.value!=null&&run>f.value+0.005)?' <span class="wflag">⚠</span>':"")+'</td><td class="num"><button class="linkbtn" data-vdel="'+esc(v.id)+'">remove</button></td></tr>'; }).join("")+
+        '</tbody></table></div>';
+    } else h+='<div class="foot" style="margin:0 0 8px">None yet.</div>';
+    h+='<div class="frow" style="margin-top:10px"><input type="date" id="fvDate" value="'+iso(new Date())+'" aria-label="Valuation date"><input type="number" id="fvAmt" min="0" step="0.01" inputmode="decimal" placeholder="Amount £" style="width:130px" aria-label="Valuation amount"><input type="text" id="fvNote" maxlength="200" placeholder="Note (e.g. Valuation 2)" style="flex:1;min-width:150px" aria-label="Note"><button class="btn" id="fvAdd">＋ Add valuation</button></div>';
+    return h+'</div>';
+  }
+  function wireFin(r){
+    var tgt=finTarget(r); if(!tgt) return;
+    var all=$("#finAll"); if(all) all.onclick=function(){ openOne((r.type==="project"?"project="+encodeURIComponent(r.projectId)+"&code="+encodeURIComponent(r.code||""):"job="+encodeURIComponent(r.jobId))); };
+    var f=r.fin; if(!f) return;
+    var st=function(t,bad){ var e=$("#fvState"); if(e){ e.textContent=t||""; e.style.color=bad?"var(--bad)":"var(--muted)"; } };
+    var send=function(path,body){ st("Saving…"); return post(path,Object.assign({},tgt,body)).then(function(x){ if(!(x.ok&&x.j&&x.j.ok)){ st(errText(x,"Not saved."),true); return false; } return openOne(ONEQS).then(function(){ return true; }); }); };
+    $("#fvSave").onclick=function(){ var v=$("#fvVal").value; if(v!==""&&!(parseFloat(v)>=0)){ st("Enter the job value in pounds.",true); return; } send("/labour/jobvalue",{value:v===""?null:parseFloat(v)}); };
+    $("#fvVal").addEventListener("keydown",function(e){ if(e.key==="Enter") $("#fvSave").click(); });
+    $("#fvAdd").onclick=function(){
+      var a=parseFloat($("#fvAmt").value); if(!(a>0)){ st("Enter the amount drawn.",true); return; }
+      var go=function(){ send("/labour/valuation",{amount:a,date:$("#fvDate").value,note:($("#fvNote").value||"").trim()}); };
+      // "Don't let me take too much out": say so before it is added.
+      if(f.value!=null && f.drawn+a>f.value+0.005){
+        var msg="That takes what you have drawn to "+money(f.drawn+a)+" — "+money(f.drawn+a-f.value)+" more than the job is worth ("+money(f.value)+"). Add it anyway?";
+        (window.MLUI&&MLUI.confirm?MLUI.confirm(msg,{title:"More than the job is worth",okLabel:"Add it anyway",danger:true}):Promise.resolve(window.confirm(msg))).then(function(ok){ if(ok) go(); });
+      } else go();
+    };
+    $$("#oneView [data-vdel]").forEach(function(b){ b.onclick=function(){
+      var msg="Remove this valuation?";
+      (window.MLUI&&MLUI.confirm?MLUI.confirm(msg,{title:"Remove valuation",okLabel:"Remove",danger:true}):Promise.resolve(window.confirm(msg))).then(function(ok){ if(ok) send("/labour/valuation/delete",{id:b.dataset.vdel}); });
+    }; });
+  }
   function renderOne(r,j,allTime){
     var v=$("#oneView");
     if(!r){ v.innerHTML=backRow()+'<div class="card empty"><b style="color:var(--fg)">Nothing has been costed to this yet.</b><br>Labour appears once a day on it is confirmed in Daily Labour; materials once a purchase order is raised against it.</div>'; wireBack(); return; }
@@ -256,12 +334,14 @@
     h+='<div class="card head"><div class="ttl">'+tagOf(r)+esc(titleOf(r))+(r.code?'<span class="code">'+esc(r.code)+'</span>':"")+'</div>'+
       '<div class="herosub" style="margin-bottom:8px">'+esc([r.status||"", allTime?"all time":rangeLabel()].filter(Boolean).join(" · "))+'</div>'+
       '<div class="hero">'+money(tot)+'</div><div class="herosub">total cost so far</div>';
-    if(r.value>0){
+    if(r.value>0 && allTime && !r.fin){
       var pr=r.value-tot, good=pr>=0;
       h+='<div class="profit '+(good?"good":"loss")+'">'+(good?"▲ Profit":"▼ Loss")+' <b>'+money(Math.abs(pr))+'</b><span>· order value '+money(r.value)+' · margin '+pct(pr/r.value)+'</span></div>';
     }
     h+=segBar(r)+tiles(r,{wagesSite:hm(r.siteMins)+" on site",wagesDrive:hm(r.driveMins)+" driving",fuel:mi(r.miles),materials:(r.poCount||0)+" PO"+((r.poCount||0)===1?"":"s")})+
       (links.length?'<div class="links">'+links.join("")+'</div>':"")+'</div>';
+    h+=finHtml(r);
+    if(r.priceMissing) h+='<div class="note">'+r.priceMissing+' price-work job'+(r.priceMissing>1?"s":"")+' here '+(r.priceMissing>1?"have":"has")+' no agreed price yet — the total will rise once '+(r.priceMissing>1?"they are":"it is")+' added in <a href="/labour-log.html">Daily Labour</a>.</div>';
     if(r.unpriced) h+='<div class="note">'+r.unpriced+' purchase order'+(r.unpriced>1?"s":"")+' on this '+(r.unpriced>1?"have":"has")+' no price yet — the total will rise.</div>';
     if(j.pending) h+='<div class="note info">Only confirmed days are costed. '+j.pending+' day'+(j.pending>1?"s":"")+' across all jobs in this period '+(j.pending>1?"are":"is")+' still to confirm.</div>';
     if(r.noRate) h+='<div class="note">'+r.noRate+' '+(r.noRate>1?"people here have":"person here has")+' no pay rate, so their hours are costed at £0 — the total will rise once a rate is set in <a href="/labour-log.html#people">Daily Labour → People</a>.</div>';
@@ -286,26 +366,26 @@
     var days=r.byDay||[];
     if(days.length){
       h+='<h2 class="sec">Day by day</h2><div class="card tw"><table class="t"><thead><tr><th>Day</th><th>Who</th><th class="num">On site</th><th class="num">Driving</th><th class="num">Miles</th><th class="num">On-site wages</th><th class="num">Driving wages</th><th class="num">Fuel</th></tr></thead><tbody>';
-      days.forEach(function(d){ h+='<tr><td style="white-space:nowrap">'+esc(nice(d.day))+'</td><td>'+esc(d.name)+(d.siteOnly?' <span class="tag">site time only</span>':"")+'</td><td class="num">'+hm(d.siteMins)+'</td><td class="num">'+hm(d.driveMins)+'</td><td class="num">'+mi(d.miles)+'</td><td class="num">'+(d.noCost?'<span class="tag">on a PO</span>':d.noRate?'<span class="wflag">no rate</span>':money(d.wagesSite))+'</td><td class="num">'+money(d.wagesDrive)+'</td><td class="num">'+money(d.fuel)+'</td></tr>'; });
+      days.forEach(function(d){ h+='<tr><td style="white-space:nowrap">'+esc(nice(d.day))+'</td><td>'+esc(d.name)+(d.siteOnly?' <span class="tag">site time only</span>':"")+(d.price?' <span class="tag">price work</span>':"")+(d.priceMissing?' <span class="wflag">price to add</span>':"")+'</td><td class="num">'+hm(d.siteMins)+'</td><td class="num">'+hm(d.driveMins)+'</td><td class="num">'+mi(d.miles)+'</td><td class="num">'+(d.noCost?'<span class="tag">on a PO</span>':d.noRate?'<span class="wflag">no rate</span>':money(d.wagesSite))+'</td><td class="num">'+money(d.wagesDrive)+'</td><td class="num">'+money(d.fuel)+'</td></tr>'; });
       h+='</tbody></table></div>';
     }
 
-    var pos=r.pos||[];
-    h+='<h2 class="sec">Purchase orders</h2><div class="card tw"><table class="t"><thead><tr><th>PO</th><th>Date</th><th>Supplier</th><th>For</th><th class="num">Cost (ex VAT)</th></tr></thead><tbody>';
+    var pos=r.pos||[], hasRc=pos.some(function(p){ return p.receipt; });
+    h+='<h2 class="sec">Purchase orders'+(hasRc?" and receipts":"")+'</h2><div class="card tw"><table class="t"><thead><tr><th>PO</th><th>Date</th><th>Supplier</th><th>For</th><th class="num">Cost (ex VAT)</th></tr></thead><tbody>';
     if(!pos.length) h+='<tr><td colspan="5" style="color:var(--soft)">No purchase orders against this'+(j.poLinked===false?" — the PO system could not be read":"")+'.</td></tr>';
-    pos.forEach(function(p){ h+='<tr><td><a href="/po-office.html?search='+encodeURIComponent(p.po)+'">'+esc(p.po)+'</a></td><td style="white-space:nowrap">'+esc(nice(p.d))+'</td><td>'+esc(p.supplier)+(p.sub?' <span class="tag">subcontractor</span>':"")+'</td><td>'+esc(p.description)+'</td><td class="num">'+(p.cost==null?'<span class="wflag">not priced yet</span>':money(p.cost))+'</td></tr>'; });
+    pos.forEach(function(p){ h+='<tr><td>'+(p.receipt?'🧾 Receipt':'<a href="/po-office.html?search='+encodeURIComponent(p.po)+'">'+esc(p.po)+'</a>')+'</td><td style="white-space:nowrap">'+esc(nice(p.d))+'</td><td>'+esc(p.supplier)+(p.sub?' <span class="tag">subcontractor</span>':"")+(p.receipt?' <span class="tag">paid by them</span>':"")+'</td><td>'+esc(p.description)+'</td><td class="num">'+(p.cost==null?'<span class="wflag">not priced yet</span>':money(p.cost))+'</td></tr>'; });
     if(pos.length>1) h+='<tr class="totr"><td colspan="4">Total priced</td><td class="num">'+money((r.materials||0)+(r.subcon||0))+'</td></tr>';
     h+='</tbody></table></div>';
-    h+='<div class="foot">How this is worked out: wages are each confirmed day\'s pay (overtime included), shared across that day\'s jobs by paid time. Time on site stays with its job. Each journey — its driving time and its miles — is charged to the job driven to, and the drive home to the last job of the day. Materials and subcontractors are the purchase orders raised against the job, ex VAT.</div>';
-    v.innerHTML=h; wireBack();
+    h+='<div class="foot">How this is worked out: wages are each confirmed day\'s pay (overtime included), shared across that day\'s jobs by paid time. Time on site stays with its job. Each journey — its driving time and its miles — is charged to the job driven to, and the drive home to the last job of the day. Materials and subcontractors are the purchase orders raised against the job, ex VAT — plus any receipts someone paid for themselves for it. A price-work job costs its agreed price, with no hourly wages on top.</div>';
+    v.innerHTML=h; wireBack(); wireFin(r);
   }
 
   // ── CSV of the list ──
   function csvCell(v){ v=String(v==null?"":v); return /[",\n]/.test(v)?('"'+v.replace(/"/g,'""')+'"'):v; }
   $("#csv").onclick=function(){
-    var head=["Type","Name","Code","Job ref","On-site wages (£)","Driving wages (£)","Fuel (£)","Materials (£)","Subcontractors (£)","Total (£)","Hours on site","Hours driving","Miles","POs","POs not priced","People"];
+    var head=["Type","Name","Code","Job ref","On-site wages (£)","Driving wages (£)","Fuel (£)","Materials (£)","Subcontractors (£)","Total (£)","Hours on site","Hours driving","Miles","POs","POs not priced","People","Job value (£)","Drawn (£)"];
     var lines=[head.map(csvCell).join(",")];
-    shown().forEach(function(r){ lines.push([r.type,r.name,r.code,r.ref,(r.wagesSite||0).toFixed(2),(r.wagesDrive||0).toFixed(2),(r.fuel||0).toFixed(2),(r.materials||0).toFixed(2),(r.subcon||0).toFixed(2),(r.total||0).toFixed(2),((r.siteMins||0)/60).toFixed(2),((r.driveMins||0)/60).toFixed(2),Math.round((r.miles||0)*10)/10,r.poCount||0,r.unpriced||0,(r.people||[]).join("; ")].map(csvCell).join(",")); });
+    shown().forEach(function(r){ lines.push([r.type,r.name,r.code,r.ref,(r.wagesSite||0).toFixed(2),(r.wagesDrive||0).toFixed(2),(r.fuel||0).toFixed(2),(r.materials||0).toFixed(2),(r.subcon||0).toFixed(2),(r.total||0).toFixed(2),((r.siteMins||0)/60).toFixed(2),((r.driveMins||0)/60).toFixed(2),Math.round((r.miles||0)*10)/10,r.poCount||0,r.unpriced||0,(r.people||[]).join("; "),r.value>0?Number(r.value).toFixed(2):"",r.drawn?Number(r.drawn).toFixed(2):""].map(csvCell).join(",")); });
     try{
       var blob=new Blob(["\uFEFF"+lines.join("\n")],{type:"text/csv;charset=utf-8"}), url=URL.createObjectURL(blob), a=document.createElement("a");
       a.href=url; a.download="job-costs-"+(RANGE==="all"?"all-time":FROM+"_"+TO)+".csv"; document.body.appendChild(a); a.click();

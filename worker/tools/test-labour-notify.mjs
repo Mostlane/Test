@@ -56,7 +56,7 @@ db.prepare("INSERT INTO sites (tenant_id,client,site_number,site_name,postcode,a
 db.prepare("INSERT INTO sites (tenant_id,client,site_number,site_name,postcode,active) VALUES (1,'projects','P0900','Harbour Fit-out','PO1 1AA',1)").run();
 db.prepare("INSERT INTO projects (id,tenant_id,number,name,status,site_number) VALUES ('PRJ-1','1','P0900','Harbour Fit-out','live','P0900')").run();
 
-const env = { DB: d1(db), JOB_FILES: { async put(k, v) { files.set(k, v); }, async get(k) { return files.has(k) ? { body: files.get(k) } : null; } },
+const env = { DB: d1(db), __labourNoMiles: true, JOB_FILES: { async put(k, v) { files.set(k, v); }, async get(k) { return files.has(k) ? { body: files.get(k) } : null; } },
   __labourNoMemo: true, __labourNow: at(TUE, "09:00"),
   __labourPush: async (who, p, o) => { pushes.push({ u: who, remind: !!(o && o.remind), ...p }); },
   __labourResolve: async (tag, outcome) => { resolved.push({ tag, body: outcome && outcome.body }); } };
