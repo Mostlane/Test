@@ -104,6 +104,7 @@
   }catch(e){} })();
 </script>
 <div class="wrap">
+  <div id="officeNote"></div>
   <div class="bar">
     <button class="btn" id="prevWk">‹ Prev</button>
     <span class="wk" id="wkLabel"></span>
@@ -244,6 +245,14 @@ async function load(){
   catch(e){why=(e&&e.message==="timeout")?"The server took more than 30 seconds — try again in a moment.":"No connection to the server.";}
   if(!r||!r.ok){g("body").innerHTML='<tr><td class="empty" colspan="12">'+esc((r&&r.error)||("Couldn't load — "+(why||"check your permissions.")))+' <button class="btn" onclick="load()">↻ Try again</button></td></tr>';return;}
   DATA=r;
+  // From the switch-over week engineers no longer fill in a timesheet — the office
+  // enters their hours in Daily Labour and a director approves them there.
+  { const on=g("officeNote"); if(on){
+      const fromTxt=r.officeEntryFrom?new Date(r.officeEntryFrom+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric"}):"";
+      on.innerHTML=r.officeEntered
+        ? '<div style="background:#eef4fb;border:1px solid #cfdff4;color:#0e3a6d;border-radius:12px;padding:11px 13px;margin:0 0 12px;font-size:14px">From <b>'+esc(fromTxt)+'</b> engineers don\u2019t fill in a timesheet. Their hours for this week are entered and approved in <a href="labour-log.html#week='+esc(WEEK)+'" style="color:#0e3a6d;font-weight:700">Daily Labour</a>. Nothing is typed here — this page still lists their invoices.</div>'
+        : (fromTxt?'<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:12px;padding:11px 13px;margin:0 0 12px;font-size:14px">From <b>'+esc(fromTxt)+'</b> the office enters engineers\u2019 hours in Daily Labour. Weeks before then stay here as they are.</div>':'');
+  } }
   try{const vr=await authFetchTO("/ts/verify?week="+WEEK).then(x=>x.json());VERIFY=(vr&&vr.ok&&vr.verify)||null;}catch(e){VERIFY=null;}
   renderTable();
 }
@@ -293,13 +302,15 @@ function renderTable(){
     const dchip=nDisp?` <span title="${nDisp} day(s) where they've said no lunch or changed their times — open ✎ to review" style="display:inline-block;background:#b45309;color:#fff;border-radius:999px;padding:1px 7px;font-size:10.5px;font-weight:700">⚑ ${nDisp} to review</span>`:"";
     return `<tr><td class="name"><a href="engineer-timesheet.html?user=${encodeURIComponent(u.username)}" title="Open ${esc(u.name)}’s timesheet (their view)" style="color:var(--brand);font-weight:600;text-decoration:none">${esc(u.name)}</a>${u.selfEmployed?'<span class="se">S/E</span>':""}${gap}${vchip}${dchip}</td>${cells}
       <td class="tot">${hmS(u.totals.paidMins)}${ot}${lv}${pay}</td><td class="hideS">${u.totals.miles||"—"}</td>
-      <td>${inv}</td><td style="white-space:nowrap">${u.approval?'<span title="Approved &amp; locked" style="color:#16a34a;font-size:15px">✅</span> ':''}<button class="btn" onclick="openEdit(${esc(JSON.stringify(String(u.username)))})" title="${u.approval?'Approved — open to view or re-open':'Edit / approve this week'}">✎</button></td></tr>`;
+      <td>${inv}</td><td style="white-space:nowrap">${u.approval?'<span title="Approved &amp; locked" style="color:#16a34a;font-size:15px">✅</span> ':''}<button class="btn" onclick="openEdit(${esc(JSON.stringify(String(u.username)))})" title="${DATA.officeEntered?'Open this week in Daily Labour':(u.approval?'Approved — open to view or re-open':'Edit / approve this week')}">${DATA.officeEntered?'↗':'✎'}</button></td></tr>`;
   }).join("");
 }
 g("showAll").onchange=renderTable;
 
 // ── Edit a user's week ───────────────────────────────────────────────────────
 function openEdit(username){
+  // An office-entered week has nothing to edit here — it is entered and approved in Daily Labour.
+  if(DATA&&DATA.officeEntered){ location.href="labour-log.html#week="+encodeURIComponent(WEEK); return; }
   const u=DATA.users.find(x=>x.username===username);if(!u)return;
   EDIT_U=u;
   g("editTitle").textContent="Edit — "+u.name;

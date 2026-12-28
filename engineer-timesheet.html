@@ -148,6 +148,32 @@
   .invlist a{color:var(--brand);font-weight:600;text-decoration:none}
   .invlist .li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:14px;align-items:center}
   .banner{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:13px;padding:11px 13px;margin-bottom:10px;font-size:14px}
+  /* hours entered by the office (view only) */
+  .offnote{background:#eef4fb;border:1px solid #cfdff4;color:#0e3a6d;border-radius:13px;padding:11px 13px;margin-bottom:10px;font-size:14px;line-height:1.4}
+  .offnote.ok{background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+  .offnote.soon{background:#fffbeb;border-color:#fde68a;color:#92400e}
+  .o-line{display:flex;justify-content:space-between;gap:12px;font-size:14.5px;padding:8px 0;border-bottom:1px solid #f0f3f8}
+  .o-line:last-child{border-bottom:none}
+  .o-line span{min-width:0;color:#334155;overflow-wrap:anywhere}
+  .o-line b{flex:none;font-variant-numeric:tabular-nums;color:var(--ink)}
+  .o-line.sub span,.o-line.sub b{color:var(--muted);font-weight:400;font-size:13.5px}
+  .o-line.paid b{color:var(--ok);font-size:16px}
+  .o-sum .wait{font-size:13.5px;color:#9aa8bd;font-weight:600}
+  .o-sum .off{font-size:13.5px;color:var(--muted);font-weight:600}
+  .qbox{margin-top:12px;border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.4;background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12}
+  .qbox.done{background:#f1f5f9;border-color:#e2e8f0;color:#334155}
+  .qbox b{display:block;font-size:12px;letter-spacing:.5px;text-transform:uppercase;margin-bottom:3px}
+  .qbox .ans{margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1}
+  .qbtn{margin-top:12px;width:100%;border:1.5px solid #cfdaea;background:#fff;color:var(--brand);border-radius:12px;padding:11px 12px;font:inherit;font-size:14.5px;font-weight:700;cursor:pointer}
+  .qtag{display:inline-block;background:#f97316;color:#fff;border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;margin-left:6px;vertical-align:middle}
+  .qtag.done{background:#64748b}
+  #qModal{position:fixed;inset:0;background:rgba(6,18,34,.55);z-index:2000;display:none;align-items:flex-end;justify-content:center}
+  #qModal.show{display:flex}
+  #qModal .sheet{background:#fff;width:100%;max-width:560px;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:100%;overflow-y:auto}
+  #qModal h3{font-size:18px;margin-bottom:4px}
+  #qModal textarea{margin-top:10px;min-height:110px;resize:vertical;font-size:16px}
+  #qModal .acts{display:flex;gap:10px;margin-top:12px}
+  #qModal .acts .btn{flex:1}
   /* save status */
   .savebar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;justify-content:center;z-index:50;pointer-events:none}
   .savebar .st{background:rgba(15,27,42,.85);color:#e8eef7;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:999px;padding:8px 18px;font-size:13px;font-weight:600;box-shadow:0 4px 16px rgba(3,22,52,.3);transition:opacity .3s}
@@ -173,6 +199,7 @@
     <button class="nav" id="nextWk">›</button>
   </div>
   <div id="invBanner"></div>
+  <div id="offNote"></div>
   <div id="dayCards"><div class="card pad muted">Loading your week…</div></div>
 
   <div class="card pad">
@@ -184,6 +211,13 @@
   <p class="muted" style="font-size:11.5px;margin:0 2px 20px" id="srcNote"></p>
 </div>
 <datalist id="siteList"></datalist>
+<div id="qModal"><div class="sheet">
+  <h3 id="qTitle">Query this day</h3>
+  <p class="muted" style="font-size:13.5px" id="qSub">Tell the office what is wrong. They will check it and reply here.</p>
+  <textarea id="qText" maxlength="600" placeholder="e.g. I left home at 6:30, not 7:10 — I went to the yard first."></textarea>
+  <div class="acts"><button class="btn" id="qCancel">Cancel</button><button class="btn primary" id="qSend">Send to the office</button></div>
+  <div class="acts" id="qWithdrawRow" style="display:none"><button class="btn" id="qWithdraw" style="color:#b91c1c">Withdraw this query</button></div>
+</div></div>
 <div class="savebar"><span class="st" id="saveState">All changes save automatically</span></div>
 
 <script>
@@ -222,6 +256,9 @@ const DOWFULL=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Su
 // notification) so it opens THAT week, not the current one.
 const WEEK_PARAM=new URLSearchParams(location.search).get("week")||"";
 let ME=null, WEEK=(/^\d{4}-\d{2}-\d{2}$/.test(WEEK_PARAM)?mondayOf(new Date(WEEK_PARAM+"T12:00:00")):mondayOf(new Date())), DAYS={}, INVOICE=null, ASSIGNED={}, AUTO={}, HOL={}, BANK={}, SITES=[], JOBMETA={}, APPROVAL=null, AUTOMI=null, DUE=null, REMIND=true, COMMUTE={};
+// From the switch-over week the OFFICE enters the hours (Daily Labour): OFFICE
+// = this week is one of those; LAB = what the office entered (GET /labour/my).
+let OFFICE=false, OFFICE_FROM="", LAB=null;
 // Only INPUT-mode booked rows (2+ jobs, nothing captured) can be a "gap" — a
 // captured or single-job (auto) day already has its hours from the system.
 function countEmptyBooked(){ let n=0; document.querySelectorAll('.card[data-date] .jhrow[data-booked="1"][data-mode="input"]').forEach(r=>{const inp=r.querySelector('.jh-hrs'); if(!(inp&&parseFloat(inp.value)>0))n++;}); return n; }
@@ -229,7 +266,7 @@ function markGaps(){ document.querySelectorAll('.card[data-date] .jhrow[data-boo
 // Persist any system-derived hours (a single-job day's paid figure) that aren't
 // saved yet, so a job isn't counted "blank" just because nobody touched a box.
 function maybeSavePrefill(){
-  if(INVOICE||APPROVAL||VIEWONLY)return;
+  if(INVOICE||APPROVAL||VIEWONLY||OFFICE)return;
   const days=collect();
   let dirty=false;
   for(const [date,d] of Object.entries(days)){
@@ -682,13 +719,13 @@ async function generateInvoice(){
 // retries on weak signal, flushes when the app is hidden/closed. ────────────
 let saveTimer=null,retryTimer=null,saveBusy=false,saveDirty=false;
 function queueSave(){
-  if(INVOICE||APPROVAL)return;
+  if(INVOICE||APPROVAL||OFFICE)return;
   saveDirty=true;
   clearTimeout(saveTimer);
   saveTimer=setTimeout(()=>doSave(),900);
 }
 async function doSave(opts={}){
-  if(INVOICE||APPROVAL||VIEWONLY)return;
+  if(INVOICE||APPROVAL||VIEWONLY||OFFICE)return;
   clearTimeout(saveTimer);clearTimeout(retryTimer);
   if(saveBusy){saveDirty=true;return;}
   saveBusy=true;saveDirty=false;
@@ -832,7 +869,7 @@ function cShape(r){
   if(!name&&!pc)return null;
   return {name:String(name||("Store "+code)).trim(),postcode:String(pc||"").toUpperCase(),code:String(code||"")};
 }
-function csNote(msg){const el=g("srcNote");if(el)el.textContent=msg;}
+function csNote(msg){const el=g("srcNote");if(el)el.textContent=OFFICE?"":msg;}   // nothing is typed in an office-entered week, so no site-list notes
 async function loadCSites(){
   if(CSITES){csNote("Site suggestions include "+CSITES.length+" sites from the store lists. (v8)");return CSITES;}
   try{const c=JSON.parse(sessionStorage.getItem("mlCSites")||"null");
@@ -963,14 +1000,209 @@ async function load(){
     DUE=(wkR&&wkR.due)||null;
     REMIND=!(wkR&&wkR.remindersOn===false);
     JOBMETA=(wkR&&wkR.jobMeta)||{};
+    OFFICE=!!(wkR&&wkR.officeEntered);
+    OFFICE_FROM=(wkR&&wkR.officeEntryFrom)||"";
+    LAB=null;
+    if(OFFICE){
+      LAB=await authFetchTO("/labour/my?week="+WEEK+VU,{},15000).then(r=>r.json());
+      if(!LAB||!LAB.ok)throw new Error("labour");
+    }
   }catch(e){
     g("dayCards").innerHTML='<div class="card">Couldn\'t load your timesheet — <button class="btn" onclick="load()">try again</button></div>';
     return;
   }
   if(VIEWONLY)viewChrome();
+  if(OFFICE){ renderOffice(); if(VIEWONLY)applyViewOnly(); return; }
+  g("offNote").innerHTML=(OFFICE_FROM&&!VIEWONLY)?`<div class="offnote soon">From the week of <b>${esc(niceDate(OFFICE_FROM))}</b> the office enters your hours for you. You will see them here, and can query a day if something is wrong.</div>`:"";
   render();
   if(VIEWONLY)applyViewOnly();
 }
+
+// ── Hours entered by the office (view only) ─────────────────────────────────
+// From the switch-over week nothing is typed here: the office enters each day
+// (Daily Labour), a director approves the week, and it locks. This shows what
+// was entered, lets the engineer QUERY a day until the week is approved, and —
+// for self-employed — submits the invoice from the approved hours.
+function niceDate(iso){return new Date(iso+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});}
+function setWeekLabel(){
+  const sun=new Date(addDays(WEEK,6)+"T12:00:00Z"),mon=new Date(WEEK+"T12:00:00Z");
+  g("wkLabel").innerHTML=`<b>${mon.toLocaleDateString("en-GB",{day:"numeric",month:"short"})} – ${sun.toLocaleDateString("en-GB",{day:"numeric",month:"short"})}</b><span>${WEEK===mondayOf(new Date())?"This week":sun.getFullYear()}</span>`;
+}
+function oLine(k,v,cls){return `<div class="o-line${cls?" "+cls:""}"><span>${k}</span><b>${v}</b></div>`;}
+function queryHtml(d){
+  const q=d.query; if(!q) return "";
+  if(q.status==="open") return `<div class="qbox"><b>Your query — waiting for the office</b>${esc(q.text)}</div>`;
+  return `<div class="qbox done"><b>Your query</b>${esc(q.text)}<div class="ans"><b>The office replied</b>${esc(q.reply||"Looked at — check the hours above.")}</div></div>`;
+}
+function renderOffice(){
+  setWeekLabel();
+  g("invBanner").innerHTML="";
+  const L=LAB, today=new Date().toLocaleDateString("en-CA",{timeZone:"Europe/London"});
+  const first=esc(String((ME&&ME.name)||L.name||"").split(" ")[0]);
+  let note;
+  if(L.locked) note=`<div class="offnote ok">✓ <b>Approved${L.approvedBy?" by "+esc(L.approvedBy):""}</b>${L.approvedAt?" on "+esc(niceDate(String(L.approvedAt).slice(0,10))):""}. This week is locked. If something is wrong, speak to the office.</div>`;
+  else note=`<div class="offnote">${VIEWONLY?"These hours are":"Your hours are"} <b>entered by the office</b>. ${VIEWONLY?"":"Check each day — tap <b>Query this day</b> if something is wrong. "}A director approves the week, then it locks.</div>`;
+  g("offNote").innerHTML=note;
+  const host=g("dayCards"); host.innerHTML="";
+  (L.days||[]).forEach((d,i)=>{
+    const card=document.createElement("div");
+    card.dataset.odate=d.date;
+    const isToday=d.date===today;
+    const dLabel=new Date(d.date+"T12:00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+    const q=d.query, qTag=q?`<span class="qtag${q.status==="open"?"":" done"}">${q.status==="open"?"Queried":"Answered"}</span>`:"";
+    let sum="", body="", cls="card"+(i>=5?" wknd":"");
+    if(d.state==="entered"){
+      const times=(d.leftHome&&d.gotHome)?`${esc(d.leftHome)}–${esc(d.gotHome)}`:"on site";
+      sum=`<span class="paid">${d.dayRate&&d.paidMins==null?"1 day":hmS(d.paidMins||0)}</span><br><span class="times">${times}${d.miles?` · ${Math.round(d.miles*10)/10} mi`:""}</span>`;
+      if(d.leftHome||d.gotHome) body+=oLine("Left home",esc(d.leftHome||"—"))+oLine("Got home",esc(d.gotHome||"—"));
+      (d.stops||[]).forEach(s=>{
+        const t=(s.arrive&&s.leave)?`${esc(s.arrive)}–${esc(s.leave)}`:(s.mins?hmS(s.mins):"—");
+        body+=oLine((s.kind==="supplier"?"🛒 ":"📍 ")+esc(s.name),t);
+      });
+      if(d.commute) body+=oLine("Travel not paid","−"+hmS(d.commute),"sub");
+      if(d.lunch) body+=oLine("Lunch","−"+hmS(d.lunch),"sub");
+      else if(d.noLunch) body+=oLine("Lunch","none taken","sub");
+      if(d.paidMins!=null) body+=oLine("Paid hours",hmS(d.paidMins),"paid");
+      if(d.otMins) body+=oLine("of which overtime",hmS(d.otMins),"sub");
+      if(d.miles) body+=oLine("Mileage",(Math.round(d.miles*10)/10)+" mi"+(d.fuel!=null?" · "+money(d.fuel):""),"sub");
+      if(d.pay!=null) body+=oLine("Pay",money(d.pay));
+      if(d.leave&&d.leave.half) body=`<div class="holbanner" style="margin-top:12px">🌴 ${esc(holName(d.leave.type))} — ${esc(d.leave.half)} half day</div>`+body;
+    }else if(d.state==="leave"){
+      cls+=" hol";
+      sum=`<span class="holtag">${esc(d.bank?d.leave.type:holName(d.leave.type))}${d.leave.half?" ("+esc(d.leave.half)+")":""}</span>`;
+      body=oLine("Paid hours",d.leave.hours==null?"not set yet":(d.leave.hours+" h"));
+    }else if(d.state==="none"){
+      sum=`<span class="off">Not worked</span>`;
+      body=`<p class="muted" style="font-size:14px;padding-top:12px">The office has this down as a day you didn't work.</p>`;
+    }else if(d.state==="future"){
+      sum=`<span class="empty">—</span>`;
+    }else{
+      // A weekend with nothing on it is normal, not the office running behind.
+      // …and once the week is approved, a day with nothing on it stays that way.
+      sum=(i>=5||L.locked)?`<span class="empty">Nothing entered</span>`:`<span class="wait">Not entered yet</span>`;
+      body=`<p class="muted" style="font-size:14px;padding-top:12px">${L.locked?"Nothing was entered for this day.":(i>=5?"Nothing has been entered for this day. If you worked it, query it so the office can add it.":"The office hasn't entered this day yet.")}</p>`;
+    }
+    body+=queryHtml(d);
+    const canQ=!!(L.canQuery&&!VIEWONLY&&(d.state==="entered"||d.state==="none"||d.state==="leave"||(d.state==="notyet"&&d.date<today)));
+    if(canQ) body+=`<button class="qbtn" data-q="${esc(d.date)}">${q&&q.status==="open"?"✏️ Change my query":"❓ Query this day"}</button>`;
+    card.className=cls;
+    card.innerHTML=`<div class="dhead"${body?"":' style="cursor:default"'}>
+        <span class="dow"><b>${DOWFULL[i]}${isToday?" · today":""}${qTag}</b><span>${dLabel}</span></span>
+        <span class="sum o-sum">${sum}</span>${body?'<span class="chev">›</span>':""}</div>`+(body?`<div class="cbody">${body}</div>`:"");
+    if(body) card.querySelector(".dhead").addEventListener("click",()=>card.classList.toggle("open"));
+    if(q&&q.status==="open") card.classList.add("open");
+    host.appendChild(card);
+  });
+  host.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>openQuery(b.dataset.q));
+  // Week totals — hours for everyone; money only once approved (self-employed).
+  const t=L.totals||{}, m=L.money;
+  let h=`<span>Paid time<b>${hmS(t.paidMins||0)}</b></span><span>Days<b>${t.worked||0}</b></span>`;
+  if(t.otMins>0) h+=`<span>Overtime<b>${hmS(t.otMins)}</b></span>`;
+  if(t.leaveHours>0) h+=`<span>Paid leave<b>${t.leaveHours}h</b></span>`;
+  if(t.miles>0) h+=`<span>Mileage<b>${t.miles} mi</b></span>`;
+  if(m){
+    h+=`<span>Labour<b>${money((m.pay||0)+(m.leavePay||0))}</b></span>`;
+    if(m.fuel) h+=`<span>Mileage pay<b>${money(m.fuel)}</b></span>`;
+    h+=`<span>Total<b>${money(m.total||0)}</b></span>`;
+  }
+  g("totals").innerHTML=h;
+  renderOfficeInvoice();
+  g("footNote").textContent=L.locked?"":"Hours can still change until a director approves the week."+(L.selfEmployed?" Your pay shows here once it is approved.":"");
+  g("srcNote").textContent="";
+  if(!VIEWONLY) g("saveState").textContent=L.locked?"Approved and locked":"Entered by the office — view only";
+}
+function renderOfficeInvoice(){
+  const card=g("invCard"), L=LAB;
+  if(!ME||!ME.selfEmployed){ card.style.display="none"; return; }
+  card.style.display="";
+  const allBtn=`<div class="invrow" style="margin-top:6px"><button class="btn" id="viewAllInv" style="display:none">📋 View all invoices</button></div><div class="invlist" id="invList" hidden></div>`;
+  if(INVOICE){
+    card.innerHTML=`<h3>🧾 Invoice</h3>
+      <div class="muted" style="font-size:12.5px;margin-bottom:4px">This week — sent</div>
+      <div class="li"><b>#${esc(INVOICE.number)}</b><span>${money(INVOICE.total||0)}</span>
+        <a href="${esc(INVOICE.url)}" target="_blank" style="margin-left:auto">Open / print</a>
+        <button class="btn del" id="thisWkDel" title="Delete this invoice" style="padding:6px 10px">🗑</button></div>`+allBtn;
+    if(INVOICE.id!=null)g("thisWkDel").onclick=()=>deleteInvoice(INVOICE.id,INVOICE.number,INVOICE.url);
+  }else if(!L.locked){
+    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">You can send your invoice once a director has approved this week's hours. You'll get a notification when they have.</p>`+allBtn;
+  }else if(!L.onSheet||!L.money){
+    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">There are no approved hours for you this week, so there is nothing to invoice.</p>`+allBtn;
+  }else{
+    card.innerHTML=`<h3>🧾 Invoice this week</h3>
+      <div class="invrow" style="flex-direction:column;align-items:stretch">
+        <label class="muted" style="font-size:12.5px">Your invoice details — the “From” box: name, address, UTR, bank details. Saves as you type.</label>
+        <textarea id="fromDetails" rows="6" style="font:inherit;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px">${esc((ME.details&&ME.details.length?ME.details:[ME.name||""]).join("\n"))}</textarea>
+      </div>
+      <div class="invrow muted">Approved total: <b style="color:var(--ink)">${money(L.money.total||0)}</b></div>
+      <div class="invrow"><label>Next invoice number <input type="number" id="nextNo" min="1" step="1" value="${esc(ME.nextInvoice)}" style="width:110px" ${ME.canSetNumber?"":"disabled"}></label>
+        <span class="muted" style="font-size:12.5px" id="noMsg">${ME.canSetNumber?"Set your starting number once — it counts up from there.":""}</span></div>
+      <div class="invrow"><button class="btn primary" id="genBtn">Submit invoice</button></div>`+allBtn;
+    if(ME.canSetNumber){
+      let noTimer=null;
+      g("nextNo").oninput=()=>{clearTimeout(noTimer);noTimer=setTimeout(async()=>{
+        const n=parseInt(g("nextNo").value,10); if(!n)return;
+        const r=await authFetchTO("/ts/invoice/next",{method:"POST",body:JSON.stringify({next:n})}).then(r=>r.json()).catch(()=>null);
+        if(r&&r.ok){ME.nextInvoice=n;g("noMsg").textContent="Saved ✓ — your next invoice will be number "+n+".";}
+        else g("noMsg").textContent=(r&&r.error)||"⚠️ Couldn't save that number — check your signal.";
+      },900);};
+    }
+    g("genBtn").onclick=submitOfficeInvoice;
+    let fdTimer=null;
+    g("fromDetails").oninput=()=>{clearTimeout(fdTimer);fdTimer=setTimeout(async()=>{
+      const details=g("fromDetails").value.split("\n").map(s=>s.trim()).filter(Boolean);
+      const r=await authFetchTO("/ts/me",{method:"POST",body:JSON.stringify({details})}).then(x=>x.json()).catch(()=>null);
+      if(r&&r.ok)ME.details=details;
+    },900);};
+  }
+  loadInvoiceList();
+}
+async function submitOfficeInvoice(){
+  if(VIEWONLY)return;
+  const btn=g("genBtn"), total=(LAB&&LAB.money)?money(LAB.money.total||0):"";
+  const msg="Send invoice number "+ME.nextInvoice+" for this week"+(total?" ("+total+")":"")+"?\n\nIt is made from the hours the office entered and a director approved.";
+  const ok=window.MLUI?await MLUI.confirm(msg,{title:"Submit invoice",okLabel:"Submit invoice"}):confirm(msg);
+  if(!ok)return;
+  // Save the From details first, so the invoice carries what is on screen.
+  if(g("fromDetails")){
+    const details=g("fromDetails").value.split("\n").map(s=>s.trim()).filter(Boolean);
+    await authFetchTO("/ts/me",{method:"POST",body:JSON.stringify({details})}).then(x=>x.json()).catch(()=>null);
+  }
+  if(btn){btn.disabled=true;btn.textContent="Sending…";}
+  const r=await authFetchTO("/ts/invoice",{method:"POST",body:JSON.stringify({week:WEEK})},20000).then(r=>r.json()).catch(()=>null);
+  if(!r||!r.ok){ if(btn){btn.disabled=false;btn.textContent="Submit invoice";} alert((r&&r.error)||"Couldn't send the invoice — check your signal and try again."); return; }
+  alert("Invoice "+r.number+" sent — "+money(r.total||0));
+  try{window.open(r.url,"_blank");}catch(e){}
+  await load();
+}
+// ── Query a day ──
+let Q_DATE="";
+function openQuery(date){
+  const d=((LAB&&LAB.days)||[]).find(x=>x.date===date); if(!d)return;
+  Q_DATE=date;
+  const open=d.query&&d.query.status==="open";
+  g("qTitle").textContent="Query "+niceDate(date);
+  g("qText").value=open?d.query.text:"";
+  g("qWithdrawRow").style.display=open?"flex":"none";
+  g("qSend").disabled=false; g("qSend").textContent="Send to the office";
+  g("qModal").classList.add("show");
+  setTimeout(()=>{try{g("qText").focus();}catch(e){}},50);
+}
+function closeQuery(){g("qModal").classList.remove("show");}
+g("qCancel").onclick=closeQuery;
+g("qModal").addEventListener("click",e=>{if(e.target===g("qModal"))closeQuery();});
+g("qSend").onclick=async()=>{
+  const text=g("qText").value.trim();
+  if(text.length<3){alert("Say what is wrong with the day.");return;}
+  g("qSend").disabled=true; g("qSend").textContent="Sending…";
+  const r=await authFetchTO("/labour/my/query",{method:"POST",body:JSON.stringify({date:Q_DATE,text})},15000).then(x=>x.json()).catch(()=>null);
+  if(!r||!r.ok){ g("qSend").disabled=false; g("qSend").textContent="Send to the office"; alert((r&&r.error)||"Couldn't send it — check your signal and try again."); return; }
+  closeQuery(); alert("Sent to the office."); await load();
+};
+g("qWithdraw").onclick=async()=>{
+  const r=await authFetchTO("/labour/my/query/withdraw",{method:"POST",body:JSON.stringify({date:Q_DATE})},15000).then(x=>x.json()).catch(()=>null);
+  if(!r||!r.ok){alert((r&&r.error)||"Couldn't withdraw it — try again.");return;}
+  closeQuery(); await load();
+};
 // Admin viewing an engineer's timesheet: title/back/banner + lock everything down.
 function viewChrome(){
   const nm=(ME&&ME.name)||VIEW_USER;

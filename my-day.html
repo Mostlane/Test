@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <script src="/portal-config.js?v=60"></script>
-  <script src="day-timesheet.js?v=4"></script>
+  <script src="day-timesheet.js?v=5"></script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>My Day — Mostlane</title>
@@ -585,8 +585,13 @@ function renderSummary(){
     </div>`;
   const tb = $("tsBtn");
   if(tb){
-    tb.onclick = ()=>{ if(window.MLDaySheet) MLDaySheet.open({date:todayLocal()}); };
+    tb.onclick = ()=>{
+      if(window.MLDaySheet && MLDaySheet.officeDay && MLDaySheet.officeDay(todayLocal())){ location.href="engineer-timesheet.html"; return; }
+      if(window.MLDaySheet) MLDaySheet.open({date:todayLocal()});
+    };
     if(window.MLDaySheet && MLDaySheet.isConfirmed){ MLDaySheet.isConfirmed(todayLocal()).then(ok=>{
+      // The office enters this week's hours — nothing to finish; the button shows them instead.
+      if(tb && MLDaySheet.officeDay && MLDaySheet.officeDay(todayLocal())){ tb.textContent="👁 My hours"; return; }
       if(!ok && tb){ tb.textContent="⚠️ Finish today's timesheet"; tb.style.background="#fff7e6"; tb.style.color="#a6710b"; }
     }); }
   }

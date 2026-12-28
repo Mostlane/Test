@@ -55,6 +55,7 @@ const DEFAULT_CFG = {
   emailTime: "08:00",         // London
   noCost: {},                 // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
   startDate: "",              // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
+  officeEntryFrom: "",        // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
 };
 const PAY_RULES = ["door", "capped", "onsite"];
 const FUELS = ["company", "allowance", "none"];
@@ -81,6 +82,12 @@ async function ensureTables__raw(env) {
     id TEXT PRIMARY KEY, tenant_id INTEGER, name TEXT, company TEXT,
     rate REAL, rate_type TEXT, rules TEXT, sitelog_person_id TEXT,
     active INTEGER DEFAULT 1, created_at TEXT, created_by TEXT, updated_at TEXT )`).run();
+  // An engineer's query on a day the office entered for them — one per person-day.
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS labour_queries (
+    id TEXT PRIMARY KEY, tenant_id INTEGER, day TEXT, username TEXT,
+    text TEXT, status TEXT, created_at TEXT,
+    reply TEXT, resolved_by TEXT, resolved_at TEXT )`).run();
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_labour_queries_day ON labour_queries (tenant_id, day)").run(); } catch {}
   // "What was booked / worked on this day" is asked on every day load and every
   // picker search — indexed so it reads that day's rows, not the whole table.
   for (const sql of ["CREATE INDEX IF NOT EXISTS idx_sla_jobs_sched ON sla_jobs (tenant_id, scheduled_at)",
@@ -107,6 +114,7 @@ async function getCfg(env, tid) {
   cfg.capMins = Number.isFinite(Number(cfg.capMins)) ? Number(cfg.capMins) : 30;
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
+  cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf(cfg.officeEntryFrom) : "";
   return cfg;
 }
 async function saveCfg(env, tid, cfg) {
@@ -399,6 +407,8 @@ function warnFor(day, c) {
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
   // Booked off for the whole day, yet time was recorded: one of the two is wrong.
   if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded — check they worked, and cancel the leave if they did` });
+  // The person themselves has said this day is wrong, and nobody has answered yet.
+  if (day.query && day.query.status === "open") w.push({ k: "query", msg: `They have queried this day: "${String(day.query.text || "").slice(0, 160)}" — answer it before confirming` });
   return w;
 }
 
@@ -412,7 +422,7 @@ function stripMoney(d) {
 }
 function stripSheetMoney(sh) {
   if (!sh) return sh;
-  const cut = o => { if (o) { delete o.pay; delete o.otPay; delete o.fuel; delete o.leavePay; delete o.total; } };
+  const cut = o => { if (o) { delete o.pay; delete o.otPay; delete o.fuel; delete o.leavePay; delete o.total; delete o.rate; delete o.otMult; } };
   for (const p of sh.sheet || []) { cut(p); for (const k in (p.perDay || {})) cut(p.perDay[k]); }
   cut(sh.totals);
   return sh;
@@ -1245,6 +1255,18 @@ async function assembleDay(env, tid, dayStr, cfg, P) {
     seen.add(k); storedBy.delete(k);
   }
   for (const s of storedBy.values()) { s.pinned = pinned.has(lc(s.username)); days.push(s); seen.add(lc(s.username)); }
+  // Queries raised by the people themselves. Someone who queried a day nothing
+  // was recorded for ("you missed my Saturday") still gets a card to answer on.
+  for (const qx of await queriesIn(env, tid, dayStr, dayStr)) {
+    const k = lc(qx.username); let d = days.find(x => lc(x.username) === k);
+    if (!d && qx.status === "open") {
+      const per = P.person(qx.username); if (!per) continue;
+      d = { day: dayStr, username: per.username, status: "open", pinned: pinned.has(k), stops: [], leftHome: "", gotHome: "", homeSrc: "", homeLeg: {},
+        fuel: fuelDefaultFor(cfg, per.username, P.effOf(per.username), per.extra), noLunch: false, leave: null, ev: {}, auto: true, signal: null };
+      days.push(d); seen.add(k);
+    }
+    if (d) d.query = qx;
+  }
   await linker.link(days.filter(d => d.stored).map(d => d.stops));
   await annotateDays(env, tid, dayStr, P, linker, days);
   for (const d of days) finishDay(d, cfg, P);
@@ -1268,6 +1290,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       const per = P.person(username), e = P.effOf(username);
       p = { username: (per && per.username) || username, name: (per && per.name) || username, role: (per && per.role) || "Field",
         employment: (per && per.employment) || "Employed", rateType: e.rateType === "day" ? "day" : "hour", noRate: !e.rate && !e.noCost, noCost: !!e.noCost,
+        rate: e.noCost ? null : (e.rate || null), otMult: e.overtimeMult || 0,
         worked: 0, paidMins: 0, otMins: 0, pay: 0, otPay: 0, fuel: 0, miles: 0, pending: 0,
         leaveDays: 0, leaveHours: 0, leavePay: 0, leaveMissing: 0, perDay: {} };
       people.set(k, p);
@@ -1333,7 +1356,126 @@ async function buildSheet(env, tid, from, to, cfg, P) {
 }
 const EMP_ORDER = { "Employed": 0, "Self-employed": 1, "Additional": 2 };
 // What "has anything changed since approval?" compares — hours, pay AND leave per person.
-const fingerprint = sh => JSON.stringify(((sh && sh.sheet) || []).map(p => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0]));
+const fingerprint = sh => JSON.stringify([((sh && sh.sheet) || []).map(p => [lc(p.username), p.worked, Math.round(p.paidMins || 0), Math.round((p.pay || 0) * 100), p.leaveHours || 0, Math.round((p.leavePay || 0) * 100), p.pending || 0]),
+  (sh && Array.isArray(sh.office)) ? sh.office.map(o => [lc(o.username), Math.round(o.paid || 0)]) : null]);
+// Office staff for a week — straight from the office clock (seconds). `awaiting`
+// = auto-stopped days whose finish the person has not confirmed yet.
+async function officeRows(env, tid, weekStart) {
+  const { officeWeekSummary } = await import("./office.js");
+  return ((await officeWeekSummary(env, tid, weekStart)).users || []).map(u => ({ username: u.username, name: u.name,
+    clocked: u.total || 0, leave: u.holidayTotal || 0, paid: u.paidTotal || 0, open: !!u.open, awaiting: u.awaiting || 0 }));
+}
+
+// ── Queries: an engineer says a day the office entered for them is wrong ────
+// One per person-day (asking again replaces it and re-opens it). Open queries
+// show on the day card, keep the day out of "confirm all ready", and a director
+// is shown them before a week can be approved.
+const queryId = (dayStr, username) => `${dayStr}:${lc(username)}`;
+const queryTag = id => ("lq:" + id).slice(0, 60);
+const shapeQuery = r => ({ id: r.id, day: r.day, username: r.username, text: r.text || "", status: r.status || "open", at: r.created_at || "",
+  reply: r.reply || "", resolvedBy: r.resolved_by || "", resolvedAt: r.resolved_at || "" });
+async function queriesIn(env, tid, from, to, opts = {}) {
+  const db = tenantDB(env, tid);
+  try {
+    const rows = (await db.prepare("SELECT * FROM labour_queries WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day, created_at").bind(tid, from, to).all()).results || [];
+    return rows.map(shapeQuery).filter(x => (!opts.openOnly || x.status === "open") && (!opts.username || lc(x.username) === lc(opts.username)));
+  } catch { return []; }
+}
+// Who deals with a query: everyone who enters the hours, plus the directors.
+async function captureUsers(env, tid, P, except) {
+  const db = tenantDB(env, tid); const out = new Set();
+  try {
+    const rows = (await db.prepare("SELECT DISTINCT username FROM user_permissions WHERE tenant_id=? AND permission IN ('LabourLog','FullAccess') AND value=1").bind(tid).all()).results || [];
+    for (const r of rows) { const per = P.person(r.username); if (per && per.active !== false && lc(r.username) !== lc(except)) out.add(r.username); }
+  } catch {}
+  return [...out];
+}
+
+// ── The engineer's own week — what the office entered for them ──────────────
+// Read-only. Hours for every confirmed day; a day still being entered reads "not
+// entered yet". Money appears only once a director has approved the week, and
+// only for a self-employed person (it is what their invoice will say) — exactly
+// what their own timesheet page has always shown.
+async function myWeek(env, tid, who, monday, cfg, P) {
+  const db = tenantDB(env, tid);
+  const days = weekDays(monday), from = days[0], to = days[6], today = londonDay();
+  const per = P.person(who);
+  const username = (per && per.username) || who;
+  const e = P.effOf(username);
+  const ids = days.map(d => dayId(d, username));
+  const rows = (await db.prepare(`SELECT * FROM labour_days WHERE tenant_id=? AND id IN (${ids.map(() => "?").join(",")})`).bind(tid, ...ids).all()).results || [];
+  const stored = new Map(rows.map(r => [r.day, shapeDay(r)]));
+  let leave = {}, bank = {};
+  try { const all = await approvedLeaveInRange(env, tid, from, to); for (const un of Object.keys(all || {})) if (lc(un) === lc(username)) leave = all[un] || {}; } catch {}
+  try { bank = await bankHolidaysInRange(env, tid, from, to); } catch {}
+  const wk = await db.prepare("SELECT status, data, approved_by, approved_at FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, monday).first();
+  const status = (wk && wk.status) || "open", approved = status !== "open";
+  const frozen = approved ? (safeParse(wk.data) || {}) : null;
+  const frow = frozen ? ((frozen.sheet || []).find(p => lc(p.username) === lc(username)) || null) : null;
+  const showMoney = approved && !!e.selfEmployed && !!frow;
+  const qs = new Map((await queriesIn(env, tid, from, to, { username })).map(x => [x.day, x]));
+  const officeEntered = !!cfg.officeEntryFrom && monday >= cfg.officeEntryFrom;
+  const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0 };
+  for (const date of days) {
+    const d = stored.get(date), fd = frow && frow.perDay ? frow.perDay[date] : null;
+    const lv = leave[date] || null, bh = (!e.selfEmployed && bank[date]) ? bank[date] : null;
+    const o = { date, state: date > today ? "future" : "notyet", query: qs.get(date) || null };
+    if (bh) o.bank = bh.label || "Bank holiday";
+    if (d && PAID(d.status)) {
+      const rule = ruleOfDay(d, cfg, P, username);
+      const c = computeDay(d, rule, e, cfg);
+      // Once approved, the hours shown are the APPROVED ones (a later edit shows only after a re-approve).
+      const paid = (fd && PAID(fd.status) && fd.paidMins != null) ? fd.paidMins : c.paid;
+      const ot = (fd && PAID(fd.status)) ? (fd.otMins || 0) : (c.otMins || 0);
+      Object.assign(o, { state: "entered", rule, leftHome: rule === "onsite" ? "" : (d.leftHome || ""), gotHome: rule === "onsite" ? "" : (d.gotHome || ""),
+        stops: (d.stops || []).map(s => ({ name: s.name || s.code || (s.kind === "supplier" ? "Supplier" : "Site"), kind: s.kind === "supplier" ? "supplier" : "site",
+          arrive: s.arrive || "", leave: s.leave || "", mins: Number(s.mins) || 0 })),
+        paidMins: paid, otMins: ot, commute: c.commute || 0, lunch: c.lunch || 0, noLunch: !!d.noLunch, dayRate: e.rateType === "day",
+        doorMins: c.dd, onSiteMins: c.onSite, travelMins: c.travelMin, miles: d.fuel === "allowance" ? (c.miles || 0) : 0 });
+      tot.worked++; if (paid != null) tot.paidMins += paid; tot.otMins += ot; tot.miles += o.miles;
+      if (showMoney && fd && PAID(fd.status)) { o.pay = fd.pay; o.fuel = fd.fuel || 0; }
+    } else if (d && d.status === "none") { o.state = "none"; }
+    if (o.state !== "entered" && (lv || bh)) {
+      const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : null);
+      o.state = "leave"; o.leave = { type: bh ? (bh.label || "Bank holiday") : (lv.type || "Holiday"), half: (!bh && lv && lv.half) || "", hours: hours == null ? null : hours };
+      if (hours != null) tot.leaveHours += Number(hours) || 0;
+    } else if (o.state === "entered" && lv && lv.half) { o.leave = { type: lv.type || "Holiday", half: lv.half, hours: (d && d.leaveHours != null) ? Number(d.leaveHours) : null }; }
+    out.push(o);
+  }
+  tot.miles = Math.round(tot.miles * 10) / 10;
+  const money = showMoney ? { rate: frow.rate || null, rateType: frow.rateType || "hour", otMult: frow.otMult || 0,
+    pay: frow.pay || 0, otPay: frow.otPay || 0, leavePay: frow.leavePay || 0, fuel: frow.fuel || 0, total: r2((frow.total != null ? frow.total : (frow.pay || 0)) + (frow.fuel || 0)) } : null;
+  return { week: monday, officeEntered, officeEntryFrom: cfg.officeEntryFrom || "", username, name: (per && per.name) || username,
+    employment: (per && per.employment) || "Employed", selfEmployed: !!e.selfEmployed, status, locked: approved,
+    approvedBy: approved ? (wk.approved_by || "") : "", approvedAt: approved ? (wk.approved_at || "") : "",
+    onSheet: !!(frow && (frow.worked || frow.leaveHours)), days: out, totals: tot, money };
+}
+
+// One person's APPROVED week, as the self-employed invoice needs it: the frozen
+// sheet row (the figures a director approved) plus a line per day. Not approved
+// → { approved:false }. Used by timesheets.js (dynamic import — no import cycle).
+export async function approvedWeekFor(env, tid, username, monday) {
+  await ensureTables(env);
+  const db = tenantDB(env, tid);
+  const wk = await db.prepare("SELECT status, data, approved_by, approved_at FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, monday).first();
+  if (!wk || wk.status === "open") return { approved: false };
+  const frozen = safeParse(wk.data) || {};
+  const row = (frozen.sheet || []).find(p => lc(p.username) === lc(username)) || null;
+  const out = { approved: true, status: wk.status, approvedBy: wk.approved_by || "", approvedAt: wk.approved_at || "", row, lines: [] };
+  if (!row) return out;
+  const days = weekDays(monday), ids = days.map(d => dayId(d, username));
+  const rows = (await db.prepare(`SELECT * FROM labour_days WHERE tenant_id=? AND id IN (${ids.map(() => "?").join(",")})`).bind(tid, ...ids).all()).results || [];
+  const stored = new Map(rows.map(r => [r.day, shapeDay(r)]));
+  for (const date of days) {
+    const pd = row.perDay && row.perDay[date]; if (!pd) continue;
+    if (PAID(pd.status)) {
+      const d = stored.get(date);
+      const names = d ? [...new Set((d.stops || []).filter(s => s.kind !== "supplier").map(s => s.name || s.code).filter(Boolean))] : [];
+      out.lines.push({ date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? (pd.miles || 0) : 0 });
+    } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
+  }
+  return out;
+}
 
 // ── Charging confirmed labour to jobs ───────────────────────────────────────
 // A confirmed day is split across the jobs on it:
@@ -1695,12 +1837,58 @@ export async function handle(request, env, ctx, url, sess) {
   const isDirector = perms.FullAccess === "Yes";
   const canCapture = isDirector || perms.LabourLog === "Yes";
   const canMoney = isDirector; // directors only — stricter than portal canSeeMoney
-  if (!canCapture) return error("Labour log access required", 403, env, request);
 
   // `note` becomes the activity-log line for this action (X-Audit-Note).
   const reply = (o, code = 200, note) => json(o, { status: code, headers: note ? { "X-Audit-Note": encodeURIComponent(note) } : undefined }, env, request);
   const db = tenantDB(env, tid);
   const readBody = () => request.json().catch(() => ({}));
+
+  // ── the person's OWN hours (anyone signed in — their own days only) ──
+  // What the office entered for them, read-only. The office and a timesheet
+  // admin may look at someone else's with ?user=.
+  if (sub === "/my" && method === "GET") {
+    const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid, cfg);
+    const want = str(q.get("user") || "", 80);
+    const who = (want && lc(want) !== lc(me) && (canCapture || perms.TimesheetAdmin === "Yes")) ? want : me;
+    const monday = mondayOf(DATE_RE.test(q.get("week") || "") ? q.get("week") : londonDay());
+    const out = await myWeek(env, tid, who, monday, cfg, P);
+    const mine = lc(out.username) === lc(me);
+    return reply(Object.assign({ ok: true, canQuery: mine && out.officeEntered && !out.locked, viewingUser: mine ? null : out.username }, out));
+  }
+  // "This day is wrong" — goes to whoever enters the hours, and to the directors.
+  if (sub === "/my/query" && method === "POST") {
+    const b = await readBody();
+    const dayStr = String(b.date || ""), text = str(b.text, 600).trim();
+    if (!DATE_RE.test(dayStr)) return error("date required", 400, env, request);
+    if (text.length < 3) return error("Say what is wrong with the day.", 400, env, request);
+    const cfg = await getCfg(env, tid);
+    if (!cfg.officeEntryFrom || mondayOf(dayStr) < cfg.officeEntryFrom) return error("Hours for that week are not entered by the office.", 400, env, request);
+    if (dayStr > londonDay()) return error("That day hasn't happened yet.", 400, env, request);
+    if ((await weekStatus(env, tid, dayStr)) !== "open") return error("That week has been approved and locked — speak to the office.", 409, env, request);
+    const P = await loadPeople(env, tid, cfg); const per = P.person(me);
+    const username = (per && per.username) || me, name = (per && per.name) || me;
+    const id = queryId(dayStr, username), now = new Date().toISOString();
+    await db.prepare(`INSERT INTO labour_queries (id,tenant_id,day,username,text,status,created_at,reply,resolved_by,resolved_at) VALUES (?,?,?,?,?,'open',?,NULL,NULL,NULL)
+      ON CONFLICT(id) DO UPDATE SET text=excluded.text, status='open', created_at=excluded.created_at, reply=NULL, resolved_by=NULL, resolved_at=NULL`)
+      .bind(id, tid, dayStr, username, text, now).run();
+    const tell = (async () => {
+      const names = await captureUsers(env, tid, P, me);
+      await pushTo(env, tid, names, { title: "❓ Hours queried", body: `${name} — ${niceDay(dayStr)}: ${text.slice(0, 140)}`, url: "/labour-log.html#day=" + dayStr, tag: queryTag(id), actionable: true });
+    })();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(tell); else await tell;
+    return reply({ ok: true, query: { id, day: dayStr, username, text, status: "open", at: now, reply: "" } }, 200, `Queried their hours for ${niceDay(dayStr)}`);
+  }
+  if (sub === "/my/query/withdraw" && method === "POST") {
+    const b = await readBody(); const dayStr = String(b.date || "");
+    if (!DATE_RE.test(dayStr)) return error("date required", 400, env, request);
+    const P = await loadPeople(env, tid); const per = P.person(me);
+    const id = queryId(dayStr, (per && per.username) || me);
+    const res = await db.prepare("DELETE FROM labour_queries WHERE tenant_id=? AND id=? AND status='open'").bind(tid, id).run();
+    if (res && res.meta && res.meta.changes > 0) { try { const { resolveNotificationsByTag } = await import("./push.js"); await resolveNotificationsByTag(env, tid, queryTag(id), { body: "Withdrawn — nothing to do." }); } catch {} }
+    return reply({ ok: true }, 200, `Withdrew their query for ${niceDay(dayStr)}`);
+  }
+
+  if (!canCapture) return error("Labour log access required", 403, env, request);
   // Once a week is approved its days are locked to everyone but a director.
   const lockedFor = async (dayStr) => { if (isDirector) return null; const st = await weekStatus(env, tid, dayStr); return st === "open" ? null : st; };
   const lockMsg = st => `That week has been ${st === "run" ? "run through payroll" : "approved"} — ask a director to change it.`;
@@ -1726,6 +1914,9 @@ export async function handle(request, env, ctx, url, sess) {
       if (b.alerts && typeof b.alerts === "object") next.alerts = { approved: b.alerts.approved !== false, exceptions: b.alerts.exceptions === true, weekly: b.alerts.weekly === true,
         exceptionsTime: hmOr(b.alerts.exceptionsTime) || next.alerts.exceptionsTime || "10:00" };
       if ("startDate" in b) next.startDate = DATE_RE.test(String(b.startDate || "")) ? b.startDate : "";
+      // The first week the office enters engineers' hours (always a Monday): from
+      // then their own timesheet is view-only and their hours are what is entered here.
+      if ("officeEntryFrom" in b) next.officeEntryFrom = DATE_RE.test(String(b.officeEntryFrom || "")) ? mondayOf(b.officeEntryFrom) : "";
       if ("emailDow" in b) next.emailDow = Math.round(numIn(b.emailDow, 0, 6));
       if (hmOr(b.emailTime)) next.emailTime = b.emailTime;
       await saveCfg(env, tid, next);
@@ -1955,10 +2146,28 @@ export async function handle(request, env, ctx, url, sess) {
     const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true }, payload);
     // Booked off that day? Carry it onto the card (never stored) so its warning survives the save.
     try { const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr); for (const un of Object.keys(lv || {})) if (lc(un) === lc(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr]; } catch {}
+    { const qx = (await queriesIn(env, tid, dayStr, dayStr, { username }))[0]; if (qx) outDay.query = qx; }   // their own query, if any (card-only)
     try { await annotateDays(env, tid, dayStr, P, linker, [outDay]); } catch {}   // card-only extras, worked out AFTER the save (never stored)
     const out = finishDay(outDay, cfg, P);
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? "Marked as not worked:" : mode === "reopen" ? "Reopened" : (demoted ? "Edited (no longer complete — back to draft):" : "Saved a draft for");
     return reply({ ok: true, id, status, demoted, day: canMoney ? out : stripMoney(out) }, 200, `${verb} ${per.name} — ${niceDay(dayStr)}`);
+  }
+
+  // ── answer a person's query on their day ──
+  if (sub === "/query/resolve" && method === "POST") {
+    const b = await readBody(); const id = str(b.id, 140);
+    const row = await db.prepare("SELECT * FROM labour_queries WHERE tenant_id=? AND id=?").bind(tid, id).first();
+    if (!row) return error("That query has gone — it may have been withdrawn.", 404, env, request);
+    const answer = str(b.reply, 600).trim(), now = new Date().toISOString();
+    await db.prepare("UPDATE labour_queries SET status='resolved', reply=?, resolved_by=?, resolved_at=? WHERE tenant_id=? AND id=?").bind(answer, me, now, tid, id).run();
+    const P = await loadPeople(env, tid); const per = P.person(row.username);
+    const tell = (async () => {
+      try { const { resolveNotificationsByTag } = await import("./push.js"); await resolveNotificationsByTag(env, tid, queryTag(id), { body: `${(per && per.name) || row.username} — ${niceDay(row.day)}: answered by ${me}.` }); } catch {}
+      if (per && !per.extra) await pushTo(env, tid, [per.username], { title: "✅ Your hours query was answered", body: `${niceDay(row.day)}: ${answer || "The office has looked at it — check your hours."}`.slice(0, 220),
+        url: "/engineer-timesheet.html?week=" + mondayOf(row.day), tag: ("lqa:" + id).slice(0, 60) });
+    })();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(tell); else await tell;
+    return reply({ ok: true, query: shapeQuery(Object.assign({}, row, { status: "resolved", reply: answer, resolved_by: me, resolved_at: now })) }, 200, `Answered ${(per && per.name) || row.username}'s query for ${niceDay(row.day)}`);
   }
 
   // ── remove a stored day (back to the automatic build; undoes "didn't work") ──
@@ -2096,10 +2305,13 @@ export async function handle(request, env, ctx, url, sess) {
     const wk = await db.prepare("SELECT * FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
     const status = wk ? wk.status : "open";
     const frozen = wk ? safeParse(wk.data) : null;
-    const drift = !!(frozen && frozen.sheet && fingerprint(frozen) !== fingerprint(live));
     let office = [];
-    try { const { officeWeekSummary } = await import("./office.js"); office = ((await officeWeekSummary(env, tid, weekStart)).users || []).map(u => ({ username: u.username, name: u.name, clocked: u.total || 0, leave: u.holidayTotal || 0, paid: u.paidTotal || 0, open: !!u.open })); } catch {}
-    return reply({ ok: true, weekStart, status, live: canMoney ? live : stripSheetMoney(live), frozen: status === "open" ? null : frozen, drift, office, canMoney,
+    try { office = await officeRows(env, tid, weekStart); } catch {}
+    // Office hours are part of what is approved (a sheet approved before they were is compared without them).
+    const drift = !!(frozen && frozen.sheet && fingerprint(frozen) !== fingerprint(Object.assign({}, live, { office: Array.isArray(frozen.office) ? office : undefined })));
+    const queries = (await queriesIn(env, tid, days[0], days[6], { openOnly: true })).map(x => Object.assign({ name: (P.person(x.username) || {}).name || x.username }, x));
+    return reply({ ok: true, weekStart, status, live: canMoney ? live : stripSheetMoney(live), frozen: status === "open" ? null : frozen, drift, office, queries, canMoney,
+      officeEntryFrom: cfg.officeEntryFrom || "",
       approvedBy: wk ? wk.approved_by : null, approvedAt: wk ? wk.approved_at : null, runBy: wk ? wk.run_by : null, runAt: wk ? wk.run_at : null });
   }
   if (sub === "/week/approve" && method === "POST") {
@@ -2110,8 +2322,17 @@ export async function handle(request, env, ctx, url, sess) {
     const days = weekDays(weekStart);
     // The sheet that gets frozen is rebuilt HERE from the confirmed days — never
     // whatever a (possibly stale) browser tab sends.
+    // A person's unanswered query is put in front of the director first; approving
+    // over it has to be a deliberate second press (`force`).
+    const openQ = await queriesIn(env, tid, days[0], days[6], { openOnly: true });
+    if (openQ.length && b.force !== true)
+      return reply({ ok: false, error: `${openQ.length} quer${openQ.length > 1 ? "ies from engineers have" : "y from an engineer has"} not been answered yet.`,
+        openQueries: openQ.map(x => ({ id: x.id, day: x.day, name: (P.person(x.username) || {}).name || x.username, text: x.text })) }, 409);
     const sheet = Object.assign({ days }, await buildSheet(env, tid, days[0], days[6], cfg, P));
+    // Office staff's hours (from the office clock) are approved and frozen with the sheet.
+    try { sheet.office = await officeRows(env, tid, weekStart); } catch { sheet.office = []; }
     const now = new Date().toISOString();
+    const before = await db.prepare("SELECT status FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
     await db.prepare(`INSERT INTO labour_week (id,tenant_id,week_start,status,data,approved_by,approved_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status='approved', data=excluded.data, approved_by=excluded.approved_by, approved_at=excluded.approved_at, run_by=NULL, run_at=NULL, updated_at=excluded.updated_at`)
@@ -2127,6 +2348,17 @@ export async function handle(request, env, ctx, url, sess) {
         } catch {}
       })();
       if (ctx && ctx.waitUntil) ctx.waitUntil(run); else await run;
+    }
+    // Self-employed people whose hours the office entered: their invoice can now
+    // be sent, so tell them (first approval only — never on a re-approve).
+    if (cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom && !(before && before.status && before.status !== "open")) {
+      const tellSE = (async () => {
+        try {
+          const names = (sheet.sheet || []).filter(p => p.employment === "Self-employed" && (p.worked || p.leaveHours) && (P.person(p.username) || {}).active).map(p => p.username);
+          await pushTo(env, tid, names, { title: "✓ Your hours are approved", body: `Week of ${niceDay(weekStart)} — check them and send your invoice.`, url: "/engineer-timesheet.html?week=" + weekStart, tag: ("lappr:" + weekStart).slice(0, 60) });
+        } catch {}
+      })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(tellSE); else await tellSE;
     }
     return reply({ ok: true, weekStart, status: "approved", notified }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
   }

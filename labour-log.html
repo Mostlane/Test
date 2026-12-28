@@ -231,6 +231,14 @@
   .flags{display:grid;gap:8px;margin-bottom:12px} .flags:empty{display:none}
   .flagbox.need{background:var(--accentbg);border:1px solid var(--chipln);color:var(--fg)}
   .flagbox.warnbox{background:var(--warnbg);border:1px solid var(--warnln);color:#92400e}
+  .flagbox.query{background:#fff7ed;border:1px solid #fed7aa;color:#7c2d12}
+  .qpanel{background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:12px;margin:0 0 12px;font-size:13px;line-height:1.45;color:#7c2d12}
+  .qpanel h4{margin:0 0 6px;font-size:13.5px;color:#7c2d12}
+  .qpanel .qi{padding:9px 0;border-top:1px dashed #f1c79b}
+  .qpanel .qi:first-of-type{border-top:none}
+  .qpanel .qi b{color:var(--fg)}
+  .qpanel .qrow{display:flex;gap:8px;margin-top:7px;flex-wrap:wrap}
+  .qpanel .qrow input{flex:1;min-width:0;width:auto;padding:8px 10px;border:1px solid #e5c9a8;border-radius:9px;font:inherit;font-size:13px;background:#fff}
   .flagbox ul{margin:4px 0 0;padding-left:18px}
   .src.amb{color:#92400e;background:var(--warnbg);border-color:var(--warnln)}
   .mini{font-size:10.5px;font-weight:600;color:var(--soft)}
@@ -302,6 +310,7 @@
     <div class="rule">⚖️ <b>How this works:</b> the list fills itself from what the portal already holds, and every time is labelled with where it came from — <b>SiteLog</b> scans, the <b>job app</b>, the <b>day clock</b> (Start/End my day) or the engineer's <b>own timesheet</b>. A SiteLog sign-in with no real sign-out <b>holds the day</b> until you enter the finish. Nothing is confirmed until you press Confirm, and a day can only be confirmed once it has the times its pay needs. Everything you type saves by itself.</div>
     <div id="dayState" class="savestate" style="margin-bottom:8px"></div>
     <div id="dayTools"></div>
+    <div id="queryBox"></div>
     <div id="dayList"></div>
     <div id="offLine"></div>
     <div id="noneLine"></div>
@@ -468,7 +477,8 @@
     return '<span class="pill warn">• To do</span>';
   }
   // A day needs a human (auto-expanded) unless it's done or the server says it's ready.
-  function needsAttention(d){ return isHeld(d) || (!isDone(d) && !d.ready); }
+  function hasQuery(d){ return !!(d && d.query && d.query.status==="open"); }
+  function needsAttention(d){ return isHeld(d) || hasQuery(d) || (!isDone(d) && !d.ready); }
   function sumHrs(d){ var c=d.computed||{}; return isHeld(d)?"HELD":(c.paid!=null?hm(c.paid):"—"); }
   function sumPay(d){ var c=d.computed||{}; if(d.noCost) return CANMONEY?"on a PO":""; return (CANMONEY && c.pay!=null && !isHeld(d))?money(c.pay):""; }
   function metaHtml(d){
@@ -478,7 +488,7 @@
       (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
       (d.noCost?'<span class="pill rate" title="Not paid by us — their cost is on a subcontractor\'s PO">🧾 On a PO</span>':"")+
       '<span class="pill rate" title="Which hours count">'+esc(RULELAB[d.payRule]||"Door-to-door")+'</span>'+
-      statusPill(d);
+      statusPill(d)+(hasQuery(d)?' <span class="pill bad">❓ Queried</span>':'');
   }
 
   function renderDay(){
@@ -524,7 +534,27 @@
     var ca=$("#confAll"); if(ca) ca.onclick=confirmAllReady;
   }
 
+  // People who have said a day the office entered for them is wrong. Answering
+  // sends them the reply; the day itself is corrected on its card as usual.
+  function renderQueries(){
+    var box=$("#queryBox"); if(!box) return;
+    var qs=DAYS.filter(hasQuery);
+    if(!qs.length){ box.innerHTML=""; return; }
+    box.innerHTML='<div class="qpanel"><h4>❓ '+(qs.length===1?"1 person has":qs.length+" people have")+' queried this day</h4>'+qs.map(function(d){
+      return '<div class="qi"><b>'+esc(d.name||d.username)+'</b>: '+esc(d.query.text)+
+        '<div class="qrow"><input type="text" maxlength="600" placeholder="Reply to '+esc(String(d.name||"them").split(" ")[0])+' (optional)" data-qreply="'+esc(d.query.id)+'"><button class="btn sm" data-qdone="'+esc(d.query.id)+'">✓ Answered</button></div></div>';
+    }).join("")+'<div style="margin-top:8px;color:var(--soft)">Fix the day on their card first if it was wrong, then mark it answered — they get your reply on their phone.</div></div>';
+    box.querySelectorAll("[data-qdone]").forEach(function(b){ b.onclick=function(){
+      var id=b.dataset.qdone, inp=box.querySelector('[data-qreply="'+cssEsc(id)+'"]');
+      b.disabled=true;
+      flushAll().then(function(){ return post("/labour/query/resolve",{id:id,reply:inp?inp.value:""}); }).then(function(r){
+        if(r.ok&&r.j&&r.j.ok){ toast("Answered — they have been told."); loadDay(); }
+        else { b.disabled=false; toast(errText(r,"Couldn't save the answer — try again.")); }
+      });
+    }; });
+  }
   function renderExtras(){
+    renderQueries();
     var off=DAYS.filter(function(d){return d.status==="off";}), none=DAYS.filter(function(d){return d.status==="none";});
     var byName=function(a,b){return String(a.name||a.username).localeCompare(String(b.name||b.username));};
     var ol=$("#offLine"), parts=[];
@@ -718,6 +748,8 @@
     if((lt.pending||0)>0) html+='<div class="wkbanner warn">⚠ '+lt.pending+' day'+(lt.pending>1?'s':'')+' still to confirm this week — finish those on <b>Daily entry</b> before approving.</div>';
     if((lt.leaveMissing||0)>0) html+='<div class="wkbanner warn">🌴 '+lt.leaveMissing+' leave day'+(lt.leaveMissing>1?'s have':' has')+' no paid hours yet — enter them under <b>Leave this week</b> below (0 if unpaid).</div>';
     if((lt.noRate||0)>0) html+='<div class="wkbanner warn">💷 '+lt.noRate+' '+(lt.noRate>1?'people have':'person has')+' no pay rate set, so their pay shows as £0 — set it under <b>People</b> (or mark them as not paid by us).</div>';
+    var wq=WK.queries||[];
+    if(wq.length) html+='<div class="wkbanner warn">❓ <b>'+wq.length+' quer'+(wq.length>1?'ies':'y')+' not answered yet</b> — '+wq.map(function(x){ return '<a href="#" data-qday="'+esc(x.day)+'" style="color:inherit;font-weight:700">'+esc(x.name)+' ('+esc(fmtShort(x.day))+')</a>'; }).join(", ")+'. '+(status==="open"?'Answer them on <b>Daily entry</b> before approving.':'They were still open when this week was approved — answer them on <b>Daily entry</b>.')+'</div>';
     if(status!=="open" && WK.drift) html+='<div class="wkbanner warn">Days have changed since this was approved. '+(CANMONEY?'<b>Re-approve</b> to update the payroll sheet.':'A director needs to re-approve it.')+'</div>';
     html+=sheetTable(shown);
     // Leave this week — where paid hours for holiday / bank-holiday days are entered.
@@ -731,11 +763,16 @@
       html+='</tbody></table>';
     }
     // Office staff — straight from the office clock (hours only; shown for the full picture).
-    var off=WK.office||[];
+    // Office staff — straight from the office clock. Approved (and frozen) with the sheet.
+    var offFrozen=(status!=="open" && WK.frozen && Array.isArray(WK.frozen.office));
+    var off=offFrozen?WK.frozen.office:(WK.office||[]);
     if(off.length){
       html+='<div class="costh">Office staff — from the office clock</div><table class="wktab"><thead><tr><th>Name</th><th class="num">Clocked</th><th class="num">Leave</th><th class="num">Total</th></tr></thead><tbody>';
-      off.forEach(function(o){ html+='<tr><td>'+esc(o.name||o.username)+(o.open?' <span class="mini">timer still running</span>':'')+'</td><td class="num">'+hm(o.clocked/60)+'</td><td class="num">'+(o.leave?hm(o.leave/60):"–")+'</td><td class="num">'+hm(o.paid/60)+'</td></tr>'; });
-      html+='</tbody></table><div class="hint" style="text-align:left">Edit office hours on the Office Timesheet — they are not part of the approval above.</div>';
+      off.forEach(function(o){
+        var notes=[]; if(o.open) notes.push("timer still running"); if(o.awaiting) notes.push(o.awaiting+" finish"+(o.awaiting>1?"es":"")+" not confirmed");
+        html+='<tr'+(notes.length?' class="pend"':'')+'><td>'+esc(o.name||o.username)+(notes.length?' <span class="mini">'+esc(notes.join(" · "))+'</span>':'')+'</td><td class="num">'+hm(o.clocked/60)+'</td><td class="num">'+(o.leave?hm(o.leave/60):"–")+'</td><td class="num">'+hm(o.paid/60)+'</td></tr>';
+      });
+      html+='</tbody></table><div class="hint" style="text-align:left">'+(offFrozen?'These are the office hours that were approved.':'Office hours come from their clock and are approved with this sheet. Once approved they are locked.')+(CANMONEY?' To change one, use the Office Timesheet.':'')+'</div>';
     }
     html+='<div class="wkact">';
     if(CANMONEY){
@@ -746,6 +783,7 @@
     html+='</div>';
     $("#wkWrap").innerHTML=html;
     var ap=$("#wkApprove"); if(ap) ap.onclick=approveWeek;
+    $$("#wkWrap [data-qday]").forEach(function(a){ a.onclick=function(e){ e.preventDefault(); openDay(a.dataset.qday); }; });
     var rn=$("#wkRun"); if(rn) rn.onclick=runPayroll;
     $$("#wkWrap .lvh").forEach(function(inp){ inp.onchange=function(){
       $("#wkState").textContent="Saving…"; $("#wkState").className="savestate";
@@ -761,15 +799,22 @@
     if(t.pending) issues.push(t.pending+" day(s) still to confirm");
     if(t.leaveMissing) issues.push(t.leaveMissing+" leave day(s) with no paid hours");
     if(t.noRate) issues.push(t.noRate+" with no pay rate");
-    var msg=issues.length?("Still outstanding: "+issues.join(", ")+". Approve anyway?"):"Approve this week's labour for payroll? It locks the week for the office.";
-    confirmBox(msg,{title:"Approve week",okLabel:"Approve",danger:issues.length>0}).then(function(ok){
-      if(!ok) return;
+    var nq=(WK.queries||[]).length; if(nq) issues.push(nq+" quer"+(nq>1?"ies":"y")+" from engineers not answered");
+    var oo=(WK.office||[]).filter(function(o){return o.open||o.awaiting;}).length; if(oo) issues.push(oo+" office "+(oo>1?"people":"person")+" with a timer running or a finish not confirmed");
+    var msg=issues.length?("Still outstanding: "+issues.join(", ")+". Approve anyway?"):"Approve this week's hours for payroll? It locks the week — engineers' and office staff's hours.";
+    var send=function(force){
       $("#wkState").textContent="Approving…"; $("#wkState").className="savestate";
-      post("/labour/week/approve",{week:iso(WKMON)}).then(function(r){
+      post("/labour/week/approve",{week:iso(WKMON),force:!!force}).then(function(r){
         if(r.ok&&r.j&&r.j.ok){ $("#wkState").textContent="Approved ✓"; $("#wkState").className="savestate ok"; loadWeek(); }
+        else if(r.status===409&&r.j&&r.j.openQueries&&!force){
+          // A query came in since this page was loaded — put it in front of the director first.
+          $("#wkState").textContent="";
+          confirmBox(r.j.openQueries.map(function(x){return x.name+" ("+fmtShort(x.day)+"): "+x.text;}).join("\n\n")+"\n\nApprove without answering?",{title:"Queries not answered",okLabel:"Approve anyway",danger:true}).then(function(ok2){ if(ok2) send(true); else loadWeek(); });
+        }
         else { $("#wkState").textContent=errText(r,"Couldn't approve — try again."); $("#wkState").className="savestate bad"; }
       });
-    });
+    };
+    confirmBox(msg,{title:"Approve week",okLabel:"Approve",danger:issues.length>0}).then(function(ok){ if(ok) send(nq>0); });
   }
   function runPayroll(){
     confirmBox("Mark this week's payroll as run?",{title:"Payroll run",okLabel:"Mark run"}).then(function(ok){
@@ -859,7 +904,8 @@
   // ── the day card ──
   function flagsHtml(d){
     var out="";
-    if(d.status==="off") return '<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log.</div>';
+    if(hasQuery(d)) out+='<div class="flagbox query">❓ <b>'+esc(String(d.name||"They").split(" ")[0])+' has queried this day:</b> '+esc(d.query.text)+'<div style="margin-top:4px">Correct the day if it is wrong, then mark it answered at the top of the page.</div></div>';
+    if(d.status==="off") return out+'<div class="flagbox off">🌴 <b>On approved leave</b> — nothing to log.</div>';
     if(isHeld(d)) out+='<div class="flagbox held">⛔ <b>No sign-out on SiteLog — this day is not counted yet.</b> They signed in but never signed out. Type in the time they left, then confirm.</div>';
     if(d.basis==="site") out+='<div class="flagbox need">📍 <b>Site time only.</b> This day came from their SiteLog scans, so travel and fuel are not counted.'+(LOCKED?'':' <button class="addstop" data-act="addtravel" style="margin-top:8px">＋ Add travel from the tracker</button>')+'</div>';
     if(d.status==="matched") out+='<div class="flagbox match">👥 <b>Matched to '+esc(d.matchTo||"—")+'\'s day.</b> Same sites and times, paid on this person\'s own rate, no second fuel.'+(LOCKED?'':' <button class="addstop" data-act="unmatch" style="margin-top:8px;border-color:#d9c7f5;color:#5b21b6">✕ Unmatch</button>')+'</div>';
@@ -871,7 +917,7 @@
       out+='<div class="flagbox need">'+(done?'⚠ <b>Confirmed, but incomplete</b> — it still needs ':'<b>Before this can be confirmed</b> it needs ')+esc(d.missing.join(", "))+'.'+((done&&!onlyRate)?' Reopen it to fix.':'')+
         ((d.needRate&&!LOCKED)?' <button class="addstop" data-act="setrate" style="margin-top:8px">💷 '+(CANMONEY?'Set the pay rate':'Pay rate needed')+'</button>':'')+'</div>';
     }
-    var w=(d.warn||[]).filter(function(x){ return !done && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
+    var w=(d.warn||[]).filter(function(x){ return !done && x.k!=="query" && !(x.k==="nosign" && isHeld(d)); });   // the red box above already says it
     if(w.length) out+='<div class="flagbox warnbox"><b>Check before confirming:</b><ul>'+w.map(function(x){return "<li>"+esc(x.msg)+"</li>";}).join("")+'</ul></div>';
     return out;
   }
@@ -1436,6 +1482,9 @@
       '<div class="sectlabel" style="margin:8px 0 0">Start date <span class="mini">— days before this are not chased</span></div>'+
       '<div class="srow"><label>Daily Labour starts from</label><input type="date" id="startDate" value="'+esc(cfg.startDate||"")+'"></div>'+
       '<div class="hint" style="text-align:left;margin:0">Earlier days are never shown as "to do" and their missing SiteLog sign-outs are not flagged. Days already confirmed still count. Leave blank to chase everything.</div>'+
+      '<div class="sectlabel" style="margin:8px 0 0">Engineers\' timesheets <span class="mini">— when the office takes over entering the hours</span></div>'+
+      '<div class="srow"><label>The office enters the hours from the week of</label><input type="date" id="entryFrom" value="'+esc(cfg.officeEntryFrom||"")+'"></div>'+
+      '<div class="hint" style="text-align:left;margin:0">From that week (it starts on its Monday) engineers no longer fill in a timesheet. They see the hours entered here, can query a day, and self-employed people send their invoice once you have approved the week. Leave blank and they carry on filling in their own.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Alerts</div>'+
       '<div class="srow"><label><input type="checkbox" id="alApproved"'+(a.approved!==false?" checked":"")+'> Tell the office when I approve a week</label></div>'+
       '<div class="srow"><label><input type="checkbox" id="alExc"'+(a.exceptions?" checked":"")+'> Email the directors each weekday: who is still to confirm</label> at <input type="time" step="300" id="alExcTime" value="'+esc(a.exceptionsTime||"10:00")+'"></div>'+
@@ -1444,8 +1493,8 @@
     var num=function(id,dflt){ var v=parseFloat($(id).value); return isFinite(v)&&v>=0?v:dflt; };
     var send=function(){ saveCfg({ fuelCompanyPerMile:num("#fuelCo",0.5), fuelAllowancePerMile:num("#fuelAl",0.45),
       alerts:{ approved:$("#alApproved").checked, exceptions:$("#alExc").checked, exceptionsTime:$("#alExcTime").value||"10:00", weekly:$("#alWeekly").checked },
-      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"" }); };
-    ["#fuelCo","#fuelAl","#startDate","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime"].forEach(function(id){ $(id).onchange=send; });
+      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"", officeEntryFrom:$("#entryFrom").value||"" }).then(function(){ var ef=$("#entryFrom"); if(ef&&CFG) ef.value=CFG.officeEntryFrom||""; }); };
+    ["#fuelCo","#fuelAl","#startDate","#entryFrom","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime"].forEach(function(id){ $(id).onchange=send; });
   }
 
   // ── boot ──

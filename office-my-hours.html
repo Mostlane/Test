@@ -61,6 +61,7 @@
       <button class="btn" id="thisWeek">This week</button>
     </div>
 
+    <div id="apprNote"></div>
     <div class="totalcard"><span><span class="lbl">Week total</span><div class="sub" id="weekTotalSub"></div></span><span class="val" id="weekTotal">—</span></div>
     <div id="days"><div class="empty-note">Loading…</div></div>
   </div>
@@ -118,6 +119,11 @@
 
     function render(data) {
       g("weekLabel").textContent = `${fmtDay(data.days[0])} – ${fmtDay(data.days[6])}`;
+      // Office hours are approved by a director with the weekly sheet, then locked.
+      const ap = data.approval, an = g("apprNote");
+      if (an) an.innerHTML = ap
+        ? `<div style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14px">✓ <b>Approved${ap.by ? " by " + esc(ap.by) : ""}</b>${ap.at ? " on " + fmtDay(String(ap.at).slice(0,10)) : ""}. This week is locked — speak to a director if something is wrong.</div>`
+        : `<div style="background:#eef4fb;border:1px solid #cfdff4;color:#0e3a6d;border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14px">Your hours come straight from your clock. A director approves each week, then it locks.</div>`;
       // Headline = clocked + approved leave. Show the split when both exist so
       // the number is never a mystery.
       const holTotal = data.holidayTotal || 0;

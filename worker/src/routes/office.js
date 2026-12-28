@@ -202,6 +202,20 @@ const leaveSeconds = (h) => {
   return (h.half === "AM" || h.half === "PM") ? LEAVE_HALF_SECONDS : LEAVE_DAY_SECONDS;
 };
 
+// Has a director approved that week? Office hours are approved with the weekly
+// labour sheet (Daily Labour → Weekly sheet) and are locked from then on.
+// Returns { status, by, at } or null. (labour_week is Daily Labour's table — read
+// directly; if it isn't there yet, nothing has been approved.)
+async function weekApproval(env, tenantId, dateStr) {
+  try {
+    const db = tenantDB(env, tenantId);
+    const wk = await db.prepare("SELECT status, approved_by, approved_at FROM labour_week WHERE tenant_id=? AND id=?").bind(db.tenantId, mondayOf(dateStr)).first();
+    if (!wk || !wk.status || wk.status === "open") return null;
+    return { status: wk.status, by: wk.approved_by || "", at: wk.approved_at || "" };
+  } catch { return null; }
+}
+const LOCKED_MSG = "That week's hours have been approved by a director and are locked — ask a director if something needs changing.";
+
 // One user's week: per-day segments (with original + effective + edit flags).
 async function weekDetail(env, tenantId, username, week) {
   const db = tenantDB(env, tenantId);
@@ -233,7 +247,7 @@ async function weekDetail(env, tenantId, username, week) {
     byDay[d].holiday = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
     holidayTotal += secs;
   }
-  return { monday, sunday, days, byDay, weekTotal, holidayTotal, paidTotal: weekTotal + holidayTotal };
+  return { monday, sunday, days, byDay, weekTotal, holidayTotal, paidTotal: weekTotal + holidayTotal, approval: await weekApproval(env, tenantId, monday) };
 }
 
 // The weekly office master sheet (clocked + approved leave per office-clock
@@ -256,12 +270,13 @@ export async function officeWeekSummary(env, tenantId, monday) {
   const map = {};
   const excluded = u => TIMESHEET_EXCLUDE.has(String(u || "").trim().toLowerCase())
     || TIMESHEET_EXCLUDE.has(String(nameOf[u] || "").trim().toLowerCase());
-  const ensure = u => (map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false }));
+  const ensure = u => (map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false, awaiting: 0 }));
   for (const u of permUsers || []) { if (!excluded(u.username)) ensure(u.username); }
   for (const r of results || []) {
     if (excluded(r.username)) continue;
     const e = ensure(r.username);
     if (isOpenRow(r)) { e.open = true; e.openDays[r.date] = true; continue; }   // running — flagged per day, not counted
+    if (!isVoided(r) && r.edited_by === AUTO_BY && !r.edited_out) e.awaiting++;   // auto-stopped; the finish is a suggestion until they confirm it
     const sec = segSeconds(r);
     e.days[r.date] = (e.days[r.date] || 0) + sec;
     e.total += sec;
@@ -311,7 +326,9 @@ export async function handle(request, env, ctx, url, sess) {
     if (enabled) await autoCloseOverdue(env, tenantId, me);
     const today = londonDate();
     const open = await openSegmentRow(env, tenantId, me);
-    const pending = enabled ? await pendingAutoStop(env, tenantId, me) : null;
+    let pending = enabled ? await pendingAutoStop(env, tenantId, me) : null;
+    // A week a director has already approved is locked — don't ask for a finish it can no longer take.
+    if (pending && await weekApproval(env, tenantId, pending.date)) pending = null;
     const { results } = await db.prepare(
       "SELECT * FROM office_shifts WHERE tenant_id=? AND username=? AND date=?"
     ).bind(db.tenantId, me, today).all();
@@ -335,6 +352,7 @@ export async function handle(request, env, ctx, url, sess) {
     const row = await db.prepare("SELECT * FROM office_shifts WHERE id=? AND tenant_id=?").bind(id, db.tenantId).first();
     if (!row || row.username !== me) return error("Segment not found", 404, env, request);
     if (row.edited_by !== AUTO_BY || row.edited_out) return error("This segment isn't awaiting confirmation.", 409, env, request);
+    if (await weekApproval(env, tenantId, row.date)) return error(LOCKED_MSG, 409, env, request);
     const finish = londonToISO(row.date, hm);
     if (Date.parse(finish) <= Date.parse(effIn(row)))
       return error("Finish time must be after your clock-in (" + londonHM(effIn(row)) + ").", 400, env, request);

@@ -2727,6 +2727,7 @@ cross-checked against what the portal already holds. The confirmed day
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
+(28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week — see the last block of this section.)
 Test: **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
@@ -3118,6 +3119,64 @@ pays a confirmed day as worked, not as leave (`workedOn`). Test cases "booked of
 - Known gap, not built: Daily Labour reads SiteLog **`visits`** only. A scan that was OFFERED and never
   confirmed (`scan_log` kind `scan`, outcome `confirm_check_in`) makes no visit, so it shows on the SiteLog
   timesheet ("scanned but not confirmed") but not in Daily Labour.
+
+**DAILY LABOUR REPLACES TIMESHEETS — the office enters the hours, engineers VIEW + QUERY, directors approve and it
+locks (28 Dec 2026, seventh build — Jamie: "this will replace timesheets… auto done by [the office] entering the worked
+hours. The guys will be able to view it, but the data will be put in for them. The same applies for the office
+girls… All hours will come to the directors for approval and then they are locked in"). His card answers: home times =
+the office types them daily from the tracker; self-employed PRESS Submit invoice themselves; engineers get a Query
+button; switch-over = Monday 4 January 2027.** Where an older bullet disagrees with this block, THIS BLOCK WINS.
+Test: **`node --no-warnings worker/tools/test-labour-switch.mjs`** (72 cases — the real labour, timesheets and office
+handlers on one in-memory SQLite; dates follow the real clock; made-up people).
+- **The switch = `labour:cfg:<tid>.officeEntryFrom`** (a date, always normalised to its Monday; Daily Labour → People →
+  settings "The office enters the hours from the week of", director only; POST /labour/config `officeEntryFrom`).
+  **Live value: 2027-01-04.** Blank = the old timesheets everywhere. A week whose Monday is ≥ that date is
+  "office-entered". timesheets.js reads the row by SQL (`officeEntryFrom(env,tid)` → `officeWeek(monday)`); it only
+  imports labour.js DYNAMICALLY (invoice path) because labour.js already imports timesheets.js.
+- **In an office-entered week the old engineer timesheet is switched off, server-side:** GET /ts/my returns
+  `{officeEntered:true, locked:true, days:{}}`; POST /ts/my + /ts/confirm-day → 409 `officeEntered`; GET /ts/day says
+  there is nothing to ask (`lockReason:"office"`); **/ts/admin/save, /admin/approve, /admin/reopen → 409** (one sign-off,
+  in Daily Labour — an admin save would also write job_time_segments via materialiseTimesheet and feed Daily Labour's
+  own prefill); GET /ts/admin/overview carries `officeEntered`/`officeEntryFrom` (timesheets-admin.html shows a note and
+  its row button becomes ↗ Daily Labour). `day-timesheet.js?v=5` (`MLDaySheet.officeDay(date)`, remembered 24 h in
+  localStorage `mlOfficeEntry`) skips the end-of-day sheet; the three field pages' day-ended button reads "👁 My hours".
+  Weeks before the date are untouched and still editable.
+- **What the engineer sees — GET /labour/my?week=[&user=]** (ANY session, placed before the capture gate; `user` only
+  for LabourLog/FullAccess/TimesheetAdmin) → `myWeek()`: per day `state` entered | none (didn't work) | leave | notyet |
+  future, home times, stops, paid/overtime minutes, deductions, miles (own-vehicle days), the day's `query`; totals; and
+  `money` ONLY when the week is approved AND the person is self-employed AND on the frozen sheet (employed people never
+  see pay here — same as the old page). An approved week shows the FROZEN per-day figures. engineer-timesheet.html
+  renders it (`renderOffice`): view-only cards, "Entered by the office — view only", a weekend with nothing = "Nothing
+  entered".
+- **Queries — table `labour_queries`** (one per person-day, id `<day>:<lower username>`; open | resolved). POST
+  **/labour/my/query {date,text}** (own days, office-entered weeks, not future, week still OPEN → else 409; re-sending
+  edits/re-opens it) pushes LabourLog + FullAccess holders (actionable, tag `lq:<id>`, → labour-log.html#day=); POST
+  **/labour/my/query/withdraw**. The day card carries `d.query`; an open query adds warning **`query`** (keeps the day out
+  of "Confirm N ready days") and gives a person with no card a blank one. POST **/labour/query/resolve {id,reply}**
+  (capture) resolves the notifications and pushes the engineer. labour-log.html: a "❓ N people have queried this day"
+  panel with reply + ✓ Answered, a ❓ Queried pill, the text at the top of the card; Weekly payroll lists open queries.
+  **POST /week/approve refuses with 409 `openQueries`** unless `force:true` (the page asks "Approve anyway?").
+- **Office staff are approved and locked with the same sheet.** `officeRows()` (office.js `officeWeekSummary`) → GET /week
+  `office`; at approval it is frozen as `sheet.office` and the drift fingerprint includes each person's paid seconds (a
+  director's later office-clock edit → "Re-approve"). office.js `weekApproval()`: POST /office/confirm-finish → 409 in an
+  approved week, `/office/config` drops `pendingAutoStop` for one, `weekDetail` returns `approval`
+  (office-my-hours.html shows "✓ Approved by … — locked"). Users carry `awaiting` (auto-stopped finishes not yet
+  confirmed) — listed as outstanding before approval. Office hours still come from the clock presses; nothing is typed.
+- **Self-employed invoice from APPROVED hours.** POST /ts/invoice in an office-entered week → `labour.approvedWeekFor`
+  (exported): 409 until approved; 400 with no row/hours, "not paid by us" or no rate; figures are the frozen sheet row
+  (`total`/`pay` + `fuel`), PDF by `buildSheetInvoicePdf` (day lines, Labour / Overtime / Mileage / TOTAL, footer "Hours
+  entered by the office and approved by X on date"), stored + inserted exactly like an old invoice (so the weekly
+  accounts email, the invoice list and delete-to-redo all work unchanged). The first approval of an office-entered week
+  pushes each self-employed person on the sheet "✓ Your hours are approved — send your invoice". Sheet rows now carry
+  `rate`/`otMult` (stripped for capture).
+- **Reminders (`reminderStateFor(…, from)`):** in an office-entered week `timesheet` mode is never due; `invoice` mode is
+  due only once the week is approved and the person is on the sheet, with `dueAt` = the later of the normal deadline and
+  approval + 24 h. The full-screen timesheet gate and the home note follow /ts/outstanding as before.
+- **Launch dependency:** only people with the **Labour Log** tick (or Full Access) can enter hours. If nobody in the
+  office has it when the switch date arrives, engineers just see "Not entered yet".
+- **Not built / still true:** the tracker's journey file is not imported (home times and miles are typed); Daily Labour's
+  header still says IN BUILD; a query can't be raised once a week is approved (speak to the office); pre-existing and
+  unrelated — `test-two-factor.mjs` fails since the 8 Nov background-send change (the test never awaits `waitUntil`).
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

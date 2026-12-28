@@ -98,15 +98,31 @@
       if (!raw) return;
       var payload; try { payload = JSON.parse(raw); } catch (e) { clearPending(date); return; }
       af("/ts/confirm-day", { method: "POST", body: JSON.stringify(payload) })
-        .then(function (r) { if (r.ok) clearPending(date); })
+        // 409 / 423 = that week can't take it any more (invoiced, approved, or
+        // now entered by the office) — it will never go through, so drop it.
+        .then(function (r) { if (r.ok || r.status === 409 || r.status === 423) clearPending(date); })
         .catch(function () {});
     });
+  }
+
+  // ── office-entered weeks ───────────────────────────────────────────────────
+  // From the switch-over week the OFFICE enters the hours, so there is nothing
+  // to finish at the end of the day. The server says so on /ts/day; the date is
+  // remembered for a day so the sheet doesn't even flash up.
+  function mondayStr(date) { var d = new Date(date + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
+  function rememberOffice(from) { try { if (from) localStorage.setItem("mlOfficeEntry", JSON.stringify({ from: from, at: Date.now() })); } catch (e) {} }
+  function officeEntered(date) {
+    try {
+      var v = JSON.parse(localStorage.getItem("mlOfficeEntry") || "null");
+      return !!(v && v.from && Date.now() - v.at < 24 * 3600e3 && mondayStr(date) >= v.from);
+    } catch (e) { return false; }
   }
 
   // ── the sheet ───────────────────────────────────────────────────────────────
   function open(o) {
     o = o || {};
     var date = o.date || todayLocal();
+    if (officeEntered(date)) return Promise.resolve({ officeEntered: true });
     css();
     return new Promise(function (resolve) {
       var done = false;
@@ -135,7 +151,11 @@
 
       af("/ts/day?date=" + encodeURIComponent(date) + "&t=" + Date.now(), { cache: "no-store" })
         .then(function (r) { return r.json(); })
-        .then(function (d) { if (!d || !d.ok) throw new Error("bad"); render(d); })
+        .then(function (d) {
+          if (!d || !d.ok) throw new Error("bad");
+          if (d.officeEntered) { rememberOffice(d.officeEntryFrom); finish({ officeEntered: true }); return; }
+          render(d);
+        })
         .catch(function () {
           // Couldn't load — don't block the engineer's evening.
           sheet.innerHTML = '<div class="mlds-hd"><div class="mlds-grab"></div><div class="mlds-t">Finish your day</div></div>' +
@@ -301,9 +321,10 @@
   // Is a given day already confirmed? Resolves true/false (false on any error).
   function isConfirmed(date) {
     date = date || todayLocal();
+    if (officeEntered(date)) return Promise.resolve(true);
     return af("/ts/day?date=" + encodeURIComponent(date) + "&t=" + Date.now(), { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(function (d) { return !!(d && d.ok && d.confirmed); })
+      .then(function (d) { if (d && d.ok && d.officeEntered) rememberOffice(d.officeEntryFrom); return !!(d && d.ok && d.confirmed); })
       .catch(function () { return false; });
   }
 
@@ -364,7 +385,7 @@
     if (any) any.onclick = function () { any.disabled = true; any.textContent = "Ending your day…"; back2.remove(); opts.onOverride(); };
   }
 
-  window.MLDaySheet = { open: open, reopen: reopen, isConfirmed: isConfirmed, flushPending: flushPending, blocked: blocked, hasPending: function () { return pendingDates().length > 0; } };
+  window.MLDaySheet = { open: open, reopen: reopen, isConfirmed: isConfirmed, flushPending: flushPending, blocked: blocked, officeDay: officeEntered, hasPending: function () { return pendingDates().length > 0; } };
 
   // Sync any queued confirmations when the app regains connectivity / reopens.
   try {
