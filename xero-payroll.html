@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">
+<title>Xero payroll — Mostlane</title>
+<script src="/portal-config.js?v=61"></script>
+<link rel="stylesheet" href="/portal.css?v=1">
+<script src="auth.js"></script>
+<style>
+  /* Xero payroll feed — approved hours → Xero Payroll timesheets (directors only).
+     Built switched OFF: this page shows exactly what WOULD go before anything does. */
+  :root{
+    --brand:#003366; --bg:#eef1f5; --card:#fff; --line:#e2e8f0; --line2:#d7dee6;
+    --fg:#16202e; --muted:#64748b; --soft:#8795a6;
+    --ok:#15803d; --okbg:#dcfce7; --okln:#bbf7d0; --warn:#b45309; --warnbg:#fef3c7; --warnln:#fde68a; --bad:#b91c1c; --badbg:#fee2e2; --badln:#fecaca;
+    --chip:#eef4ff; --chipln:#cfe0f5; --off:#475569; --offbg:#e2e8f0;
+    --font:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif; --shadow:0 2px 10px rgba(6,24,54,.07);
+  }
+  html{background:var(--bg)} body{margin:0;background:transparent;color:var(--fg);font-family:var(--font);font-size:14px;line-height:1.45}
+  header.page{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--brand);color:#fff;display:flex;align-items:center;gap:12px;box-shadow:var(--shadow);padding:13px 60px 13px 16px}
+  header.page h1{font-size:18px;font-weight:700;flex:1;margin:0}
+  .wrap{max-width:900px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left,0px)) 72px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px;margin-bottom:14px}
+  .card>*{min-width:0}
+  h2{font-size:16px;margin:0 0 4px;color:var(--brand)} h3{font-size:14px;margin:14px 0 6px;color:var(--brand)}
+  p{margin:6px 0} .muted{color:var(--muted)} .small{font-size:12.5px}
+  .pill{display:inline-block;font:700 12px var(--font);padding:4px 10px;border-radius:999px;border:1px solid var(--line2);background:var(--bg);color:var(--muted);white-space:nowrap}
+  .pill.off{background:var(--offbg);color:var(--off);border-color:#cbd5e1} .pill.on{background:var(--okbg);color:var(--ok);border-color:var(--okln)}
+  .pill.warn{background:var(--warnbg);color:var(--warn);border-color:var(--warnln)} .pill.bad{background:var(--badbg);color:var(--bad);border-color:var(--badln)}
+  .pill.info{background:var(--chip);color:#1d4ed8;border-color:var(--chipln)}
+  .big{font-size:20px;font-weight:800;color:var(--brand);margin:2px 0 8px}
+  .rowline{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--line)} .rowline:first-of-type{border-top:0}
+  .rowline .k{flex:0 0 132px;color:var(--muted);font-weight:600} .rowline .v{flex:1;min-width:0;overflow-wrap:anywhere}
+  .btn{border:1px solid var(--brand);background:var(--brand);color:#fff;font:700 14px var(--font);padding:10px 16px;border-radius:10px;cursor:pointer}
+  .btn.ghost{background:#fff;color:var(--brand);border-color:var(--line2)} .btn.danger{background:#fff;color:var(--bad);border-color:var(--badln)}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btns{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+  .note{border-radius:10px;padding:9px 12px;margin:8px 0;border:1px solid var(--line2);background:var(--bg)}
+  .note.warn{background:var(--warnbg);border-color:var(--warnln);color:#7c2d12} .note.bad{background:var(--badbg);border-color:var(--badln);color:#7f1d1d}
+  .note.ok{background:var(--okbg);border-color:var(--okln);color:#14532d} .note ul{margin:4px 0 0 18px;padding:0}
+  .weeknav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+  .weeknav button{border:1px solid var(--line2);background:#fff;color:var(--brand);font:700 16px var(--font);width:38px;height:38px;border-radius:10px;cursor:pointer}
+  .weeknav .wk{font-weight:700;font-size:15px;flex:1;min-width:150px}
+  .person{border:1px solid var(--line);border-radius:12px;margin:10px 0;overflow:hidden}
+  .person>summary{list-style:none;cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:11px 12px;background:#f8fafc}
+  .person>summary::-webkit-details-marker{display:none}
+  .person .nm{font-weight:700;flex:1;min-width:120px} .person .hrs{font-weight:700;color:var(--brand)}
+  .pbody{padding:4px 12px 12px}
+  table.lines{width:100%;border-collapse:collapse;margin:6px 0} table.lines th{font:700 11.5px var(--font);color:var(--muted);text-align:left;padding:5px 6px;border-bottom:1px solid var(--line2);text-transform:uppercase;letter-spacing:.03em}
+  table.lines td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top} table.lines td.h{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right} table.lines th.h{text-align:right}
+  table.lines td.d{white-space:nowrap} table.lines td.pi{white-space:nowrap}
+  table.lines tr.nosend td{color:var(--muted)} table.lines tr.nosend td.what .lb{font-style:italic}
+  .tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .period{margin-top:8px} .period .ph{font-weight:700;margin:8px 0 2px}
+  details.sec{border-top:1px solid var(--line);padding:10px 0} details.sec>summary{cursor:pointer;font-weight:700;color:var(--brand);font-size:15px}
+  details.sec[open]>summary{margin-bottom:8px}
+  ol.steps{margin:6px 0 6px 20px;padding:0} ol.steps li{margin:6px 0}
+  code{background:#eef2f7;border:1px solid var(--line2);border-radius:6px;padding:1px 5px;font-size:12.5px;overflow-wrap:anywhere}
+  .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:8px 10px;align-items:center}
+  .grid .lab{font-weight:600} .grid .lab small{display:block;font-weight:400;color:var(--muted)}
+  select,input[type=text]{font:14px var(--font);padding:9px 10px;border:1px solid var(--line2);border-radius:10px;background:#fff;color:var(--fg);width:100%;box-sizing:border-box;min-width:0}
+  label.tick{display:flex;gap:9px;align-items:flex-start;padding:7px 0;cursor:pointer} label.tick input{width:19px;height:19px;margin-top:1px;flex:0 0 auto}
+  .saved{color:var(--ok);font-weight:700;font-size:13px}
+  #gate{padding:26px 16px;text-align:center}
+  @media(max-width:620px){ .grid{grid-template-columns:minmax(0,1fr)} .grid .lab{margin-top:6px} .rowline{flex-direction:column;gap:2px} .rowline .k{flex:0 0 auto} }
+</style>
+</head>
+<body>
+<header class="page"><a class="ml-back" href="/labour-log.html" title="Back">‹ Back</a><h1>Xero payroll</h1></header>
+<div class="wrap">
+  <div id="gate" class="card" hidden></div>
+  <div id="main" hidden>
+    <div class="card" id="statusCard"><p class="muted">Loading…</p></div>
+
+    <div class="card">
+      <h2>What would go to Xero</h2>
+      <p class="muted small">Taken from the hours a director approved. Nothing here is sent until the feed is switched on and Send is pressed (or automatic sending is chosen).</p>
+      <div class="weeknav"><button id="wkPrev" aria-label="Earlier week">‹</button><div class="wk" id="wkLabel"></div><button id="wkNext" aria-label="Later week">›</button></div>
+      <div id="preview"><p class="muted">Loading…</p></div>
+    </div>
+
+    <div class="card">
+      <h2>Set-up</h2>
+      <p class="muted small">Done once. Each step saves by itself and none of them sends anything.</p>
+      <details class="sec" id="secConnect"><summary>1. Connect the portal to Xero</summary><div id="connectBody"></div></details>
+      <details class="sec" id="secPeople"><summary>2. Link each person to their Xero employee record</summary><div id="peopleBody"></div></details>
+      <details class="sec" id="secRates"><summary>3. Choose the Xero pay item for each kind of hours</summary><div id="ratesBody"></div></details>
+      <details class="sec" id="secHow"><summary>4. How it sends</summary><div id="howBody"></div></details>
+    </div>
+
+    <div class="card">
+      <details class="sec" style="border-top:0;padding-top:0"><summary>How this works, in plain words</summary>
+        <p>Every week the office enters the hours in Daily Labour and a director approves them. That approved sheet is what this uses: it never sends live or unapproved figures.</p>
+        <p><b>Who is sent.</b> Only people on the payroll who you have linked to their Xero employee record in step 2. Self-employed people are never sent from here: their invoice already reaches Xero as a bill. People marked "not paid by us" and additional people are never sent.</p>
+        <p><b>What is sent.</b> Hours only. One timesheet per person per Xero pay week, with a line for each day: normal hours, overtime, and any paid leave you have given a Xero pay item in step 3. Xero holds the pay rate and works out the pay.</p>
+        <p><b>What is not sent.</b> Pay rates, mileage, unpaid leave, and anything with no pay item chosen. Those are listed against the person as "add in Xero".</p>
+        <p><b>What happens in Xero.</b> Approved timesheets are picked up by the next pay run. Whoever runs payroll still checks and posts the pay run and files with HMRC. The portal never does either.</p>
+        <p><b>If hours change after sending.</b> Approve the week again and send again: the timesheet in Xero is replaced. Once Xero has paid a week, the portal will not touch it and says so.</p>
+        <p><b>Switched off</b> means nothing reaches Xero by any route. This preview still works so you can see what would go.</p>
+      </details>
+    </div>
+
+    <div class="card"><h2>What has been sent</h2><div id="log"><p class="muted">Loading…</p></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var API = (window.MOSTLANE_API || "https://mostlane-api.jamie-def.workers.dev");
+  function tok(){ try{ return localStorage.getItem("mostlaneToken")||""; }catch(e){ return ""; } }
+  function api(p, body){
+    var o={headers:{Authorization:"Bearer "+tok()}};
+    if(body!==undefined){ o.method="POST"; o.headers["Content-Type"]="application/json"; o.body=JSON.stringify(body); }
+    return fetch(API+p,o).then(function(r){ return r.json().catch(function(){return null;}).then(function(j){ return {ok:r.ok,status:r.status,j:j}; }); }).catch(function(){ return {ok:false,status:0,j:null}; });
+  }
+  function errText(r,f){ if(r.status===401) return "You've been signed out — log in again."; if(r.status===403) return "This page is for directors (Full Access)."; if(r.status===0) return "No connection — try again."; return (r.j&&r.j.error)||f||"Something went wrong."; }
+  var $=function(s){return document.querySelector(s);};
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
+  var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"], DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  function iso(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
+  function nice(s){ if(!s) return ""; var d=new Date(s+"T12:00:00"); return DOW[d.getDay()]+" "+d.getDate()+" "+MON[d.getMonth()]; }
+  function niceY(s){ var d=new Date(s+"T12:00:00"); return nice(s)+" "+d.getFullYear(); }
+  function when(s){ if(!s) return ""; var d=new Date(s); if(isNaN(d)) return ""; return d.toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}); }
+  function hm(h){ var m=Math.round((Number(h)||0)*60); return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"m"; }
+  function addDays(s,n){ var d=new Date(s+"T12:00:00"); d.setDate(d.getDate()+n); return iso(d); }
+  function mondayOf(s){ var d=new Date(s+"T12:00:00"); d.setDate(d.getDate()-((d.getDay()+6)%7)); return iso(d); }
+  function ask(msg,o){ return (window.MLUI&&MLUI.confirm) ? MLUI.confirm(msg,o||{}) : Promise.resolve(window.confirm(msg)); }
+  function say(msg){ window.alert(msg); }
+
+  // ── directors only ──
+  var P0={}; try{ P0=JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}")||{}; }catch(e){}
+  if(String(P0.FullAccess||"").toLowerCase()!=="yes"){
+    var g=$("#gate"); g.hidden=false; g.innerHTML='<b style="color:var(--brand);font-size:16px">Xero payroll</b><p>This page sends pay information to Xero, so it is for directors (Full Access) only.</p>';
+    return;
+  }
+  $("#main").hidden=false;
+
+  var SETUP=null, PV=null, WEEK=(function(){ var m=/[#&]week=(\d{4}-\d{2}-\d{2})/.exec(location.hash||""); return mondayOf(m?m[1]:addDays(iso(new Date()),-7)); })();
+  var BUSY=false;
+
+  // ── status ──
+  function drawStatus(){
+    var s=SETUP, c=s.config, el=$("#statusCard");
+    var linked=Object.keys(c.people||{}).filter(function(k){ return c.people[k]&&c.people[k].employeeId&&c.people[k].include!==false; }).length;
+    var state = !c.enabled ? '<span class="pill off">SWITCHED OFF</span>' : c.autoSend ? '<span class="pill on">ON — sends when a week is approved</span>' : '<span class="pill on">ON — sends when you press Send</span>';
+    var conn = !s.configured ? '<span class="pill off">Not connected</span> <span class="muted">Step 1 below.</span>'
+      : s.connected ? '<span class="pill on">Connected</span> '+esc(s.org||"")
+      : '<span class="pill bad">Not working</span> '+esc(s.connectionError||"");
+    var h='<div class="big">'+(c.enabled?"The Xero payroll feed is on":"The Xero payroll feed is switched off")+'</div>'
+      +'<div class="rowline"><div class="k">State</div><div class="v">'+state+(c.enabled?"":' <span class="muted">Nothing can reach Xero.</span>')+'</div></div>'
+      +'<div class="rowline"><div class="k">Xero connection</div><div class="v">'+conn+'</div></div>'
+      +'<div class="rowline"><div class="k">People linked</div><div class="v">'+linked+(linked?"":' <span class="muted">— step 2 below.</span>')+'</div></div>'
+      +'<div class="rowline"><div class="k">Normal-hours pay item</div><div class="v">'+(c.rates&&c.rates.ordinary?'<span class="pill on">Chosen</span>':'<span class="pill off">Not chosen</span> <span class="muted">Step 3 below.</span>')+'</div></div>';
+    if(!c.enabled && s.missing && s.missing.length) h+='<div class="note"><b>Before it can be switched on:</b><ul>'+s.missing.map(function(m){ return "<li>"+esc(m)+"</li>"; }).join("")+'</ul></div>';
+    h+='<div class="btns">'+(c.enabled
+        ? '<button class="btn danger" id="swOff">Switch it off</button>'
+        : '<button class="btn" id="swOn"'+((s.missing&&s.missing.length)?" disabled":"")+'>Switch it on</button>')
+      +'<span class="muted small">'+(c.enabled?"Switching off stops everything, including automatic sending.":"Switching on sends nothing by itself unless you also choose automatic sending in step 4.")+'</span></div>';
+    el.innerHTML=h;
+    var on=$("#swOn"), off=$("#swOff");
+    if(on) on.onclick=function(){ ask("Switch the Xero payroll feed on?\n\nNothing is sent until you press Send for a week (or choose automatic sending in step 4).",{title:"Switch on",okLabel:"Switch on"}).then(function(y){ if(y) saveCfg({enabled:true}); }); };
+    if(off) off.onclick=function(){ ask("Switch the Xero payroll feed off? Nothing will reach Xero until it is switched on again.",{title:"Switch off",okLabel:"Switch off",danger:true}).then(function(y){ if(y) saveCfg({enabled:false}); }); };
+  }
+  function saveCfg(body, quiet){
+    return api("/xero-payroll/config", body).then(function(r){
+      if(!r.ok||!r.j||!r.j.ok){ var m=(r.j&&r.j.missing&&r.j.missing.length)?"\n\n• "+r.j.missing.join("\n• "):""; say(errText(r,"That couldn't be saved.")+m); return false; }
+      return loadSetup(true).then(function(){ if(!quiet) loadPreview(); return true; });
+    });
+  }
+
+  // ── set-up ──
+  function loadSetup(keepOpen){
+    return api("/xero-payroll/setup").then(function(r){
+      if(!r.ok||!r.j){ $("#statusCard").innerHTML='<div class="note bad">'+esc(errText(r,"The set-up couldn't be loaded."))+'</div>'; return; }
+      SETUP=r.j; drawStatus(); drawConnect(); drawPeople(); drawRates(); drawHow();
+      if(!keepOpen && !SETUP.configured) $("#secConnect").open=true;
+    });
+  }
+  function drawConnect(){
+    var s=SETUP, h="";
+    if(s.connected) h+='<div class="note ok"><b>Connected to '+esc(s.org||"Xero")+'.</b> The portal can read the payroll employees, pay items and pay calendars, and write timesheets. It cannot run payroll.</div>';
+    else if(s.configured) h+='<div class="note bad"><b>The connection isn\'t working.</b> '+esc(s.connectionError||"")+'</div>';
+    else h+='<div class="note">Not connected yet. This is the only step that needs Xero and Cloudflare.</div>';
+    h+='<ol class="steps">'
+      +'<li>The <b>owner of the Xero organisation</b> signs in at <code>developer.xero.com</code> → My Apps → new app → <b>Just my organisation</b>.</li>'
+      +'<li>Choose the sign-in that lets the app work by itself with nobody logged in (<b>Client Credentials</b>). Xero charges for this: their <b>Maker</b> plan, AUD 25 a month when this was built (December 2026).</li>'
+      +'<li>Authorise it for Mostlane and give it these three permissions only: '+(s.scopes||[]).map(function(x){ return "<code>"+esc(x)+"</code>"; }).join(" ")+'.</li>'
+      +'<li>Copy the app\'s <b>Client ID</b> and make a <b>Client secret</b>.</li>'
+      +'<li>In Cloudflare → <code>mostlane-api</code> → Settings → Variables and Secrets, add both as <b>Secrets</b> (not plain variables): <code>XERO_CLIENT_ID</code> and <code>XERO_CLIENT_SECRET</code>. Then Deploy.</li>'
+      +'<li>Come back here and press Check the connection.</li></ol>'
+      +'<p class="muted small">The ID and secret are never stored in the portal\'s database or its code, and never shown on any page.</p>'
+      +'<div class="btns"><button class="btn ghost" id="chk">Check the connection</button><span id="chkMsg" class="small"></span></div>';
+    $("#connectBody").innerHTML=h;
+    $("#chk").onclick=function(){ $("#chkMsg").textContent="Checking…"; api("/xero-payroll/setup?fresh=1").then(function(r){ if(r.ok&&r.j){ SETUP=r.j; drawStatus(); drawConnect(); drawPeople(); drawRates(); $("#secConnect").open=true; loadPreview(); } else $("#chkMsg").textContent=errText(r); }); };
+  }
+  function drawPeople(){
+    var s=SETUP, el=$("#peopleBody");
+    if(!s.xero){ el.innerHTML='<p class="muted">Connect to Xero first (step 1) — the list of Xero employees comes from there.</p>'+peopleList(); return; }
+    var emps=s.xero.employees;
+    var h='<p class="muted small">Only the people you link and tick are ever sent. A salaried director is simply left unlinked. Self-employed people are not listed: they are paid on their invoice.</p><div class="grid">';
+    s.people.forEach(function(p,i){
+      var cur=p.employeeId||"", pick=cur||p.suggest||"";
+      h+='<div class="lab">'+esc(p.name)+' <small>'+esc(p.group)+(p.suggest&&!cur?" · suggested by name — check it":"")+'</small></div><div style="display:flex;gap:8px;align-items:center">'
+        +'<select data-pi="'+i+'" aria-label="Xero employee for '+esc(p.name)+'"><option value="">— Not on the Xero payroll / don\'t send —</option>'
+        +emps.filter(function(e){ return !e.left || e.id===cur; }).map(function(e){ return '<option value="'+esc(e.id)+'"'+(e.id===pick?" selected":"")+'>'+esc(e.name||"(no name)")+(e.left?" (left)":"")+'</option>'; }).join("")
+        +'</select></div>';
+    });
+    h+='</div><div class="btns"><button class="btn" id="savePeople">Save the links</button><span id="peopleMsg" class="small"></span></div>';
+    el.innerHTML=h;
+    $("#savePeople").onclick=function(){
+      var map={}; el.querySelectorAll("select[data-pi]").forEach(function(sel){ var p=s.people[Number(sel.getAttribute("data-pi"))]; if(sel.value){ var e=emps.filter(function(x){ return x.id===sel.value; })[0]; map[p.username]={employeeId:sel.value,name:e?e.name:""}; } });
+      $("#peopleMsg").textContent="Saving…";
+      saveCfg({people:map}).then(function(ok){ if(ok){ $("#secPeople").open=true; $("#peopleMsg").innerHTML='<span class="saved">Saved ✓</span>'; } else $("#peopleMsg").textContent=""; });
+    };
+  }
+  function peopleList(){
+    var s=SETUP; if(!s.people||!s.people.length) return "";
+    return '<p class="small"><b>People on the payroll in the portal</b> (employed, active): '+s.people.map(function(p){ return esc(p.name)+' <span class="muted">('+esc(p.group)+')</span>'; }).join(", ")+'.</p>';
+  }
+  function drawRates(){
+    var s=SETUP, el=$("#ratesBody");
+    if(!s.xero){ el.innerHTML='<p class="muted">Connect to Xero first (step 1) — the pay items come from there.</p><p class="small"><b>The kinds of hours the portal has:</b> '+s.kinds.map(function(k){ return esc(k.label); }).join(", ")+'.</p>'; return; }
+    var rates=s.xero.rates, c=s.config.rates||{};
+    var cur=function(key){ return key.indexOf("abs:")===0 ? ((c.abs||{})[key.slice(4)]||"") : (c[key]||""); };
+    var h='<p class="muted small">Anything left on "Don\'t send" is listed against the person as something to add in Xero by hand. Leave holiday on "Don\'t send" if you book holiday in Xero itself.</p><div class="grid">';
+    s.kinds.forEach(function(k,i){
+      h+='<div class="lab">'+esc(k.label)+(k.required?' <span class="pill warn">needed</span>':"")+'<small>'+esc(k.hint||"")+'</small></div>'
+        +'<select data-ki="'+i+'" aria-label="Xero pay item for '+esc(k.label)+'"><option value="">— Don\'t send; add in Xero by hand —</option>'
+        +rates.map(function(r){ return '<option value="'+esc(r.id)+'"'+(r.id===cur(k.key)?" selected":"")+'>'+esc(r.name)+(r.multiple!=null?" (×"+r.multiple+")":"")+'</option>'; }).join("")+'</select>';
+    });
+    h+='</div><div class="btns"><button class="btn" id="saveRates">Save the pay items</button><span id="ratesMsg" class="small"></span></div>';
+    el.innerHTML=h;
+    $("#saveRates").onclick=function(){
+      var out={ordinary:"",overtime:"",holiday:"",bank:"",leave:"",abs:{}};
+      el.querySelectorAll("select[data-ki]").forEach(function(sel){ var k=s.kinds[Number(sel.getAttribute("data-ki"))].key; if(k.indexOf("abs:")===0){ if(sel.value) out.abs[k.slice(4)]=sel.value; } else out[k]=sel.value; });
+      $("#ratesMsg").textContent="Saving…";
+      saveCfg({rates:out}).then(function(ok){ if(ok){ $("#secRates").open=true; $("#ratesMsg").innerHTML='<span class="saved">Saved ✓</span>'; } else $("#ratesMsg").textContent=""; });
+    };
+  }
+  function drawHow(){
+    var c=SETUP.config, el=$("#howBody");
+    el.innerHTML='<label class="tick"><input type="checkbox" id="hAuto"'+(c.autoSend?" checked":"")+'><span><b>Send by itself when a director approves a week.</b><br><span class="muted small">Left unticked, a director presses Send on this page each week. Either way the directors get a notification if anything couldn\'t be sent.</span></span></label>'
+      +'<label class="tick"><input type="checkbox" id="hApprove"'+(c.approve?" checked":"")+'><span><b>Approve the timesheets in Xero.</b><br><span class="muted small">Ticked: they go straight into the next pay run. Unticked: they arrive in Xero as drafts and someone approves each one there. The hours have already been approved by a director here.</span></span></label>'
+      +'<span id="howMsg" class="small"></span>';
+    var save=function(body){ $("#howMsg").textContent="Saving…"; saveCfg(body,true).then(function(ok){ $("#secHow").open=true; $("#howMsg").innerHTML=ok?'<span class="saved">Saved ✓</span>':""; }); };
+    $("#hAuto").onchange=function(){ save({autoSend:this.checked}); };
+    $("#hApprove").onchange=function(){ save({approve:this.checked}); };
+  }
+
+  // ── the week's preview ──
+  var STATE={ "new":["info","Ready to send"], change:["warn","Changed — will be replaced"], remove:["warn","Will be removed"], approve:["info","Draft — will be approved"], unchecked:["info","Ready (not checked against Xero)"],
+    same:["on","In Xero"], paid:["on","Paid in Xero"], waiting:["warn","Waiting"], blocked:["bad","Can't be sent"], foreign:["warn","Already in Xero — check"], none:["off","Nothing to send"], unlinked:["off","Not linked"] };
+  function setWeek(w){ WEEK=mondayOf(w); try{ history.replaceState(null,"","#week="+WEEK); }catch(e){} loadPreview(); }
+  $("#wkPrev").onclick=function(){ setWeek(addDays(WEEK,-7)); }; $("#wkNext").onclick=function(){ setWeek(addDays(WEEK,7)); };
+  function loadPreview(fresh){
+    $("#wkLabel").textContent="Week of "+niceY(WEEK)+" – "+nice(addDays(WEEK,6));
+    $("#preview").innerHTML='<p class="muted">Working out what would go…</p>';
+    var w=WEEK;
+    return api("/xero-payroll/preview?week="+w+(fresh?"&fresh=1":"")).then(function(r){
+      if(w!==WEEK) return;
+      if(!r.ok||!r.j){ $("#preview").innerHTML='<div class="note bad">'+esc(errText(r,"The preview couldn't be loaded."))+'</div>'; return; }
+      PV=r.j; drawPreview();
+    });
+  }
+  function linesTable(P, unlinked){
+    if(!P.lines.length) return '<p class="muted small">No hours on the approved sheet for these days.</p>';
+    return '<div class="tscroll"><table class="lines"><thead><tr><th>Day</th><th>'+(unlinked?"What":"What, and the Xero pay item")+'</th><th class="h">Hours</th></tr></thead><tbody>'
+      +P.lines.map(function(l){ var no=!unlinked&&!l.send;
+        return '<tr'+(no?' class="nosend"':"")+'><td class="d">'+esc(nice(l.date))+'</td><td class="what"><span class="lb">'+esc(l.label)+'</span>'
+          +(unlinked?"":(l.send?'<div class="small muted">→ '+esc(l.item||"pay item chosen")+'</div>':'<div class="small"><span class="pill off">Not sent</span> '+esc(l.why||"")+'</div>'))
+          +'</td><td class="h">'+esc(hm(l.hours))+'</td></tr>'; }).join("")
+      +'</tbody></table></div>';
+  }
+  function drawPreview(){
+    var pv=PV, el=$("#preview"), h="";
+    if(pv.reason){ el.innerHTML='<div class="note">'+esc(pv.reason)+'</div>'+(pv.weekStatus==="open"&&pv.officeEntered?'<p><a href="/labour-log.html#week='+esc(pv.week)+'">Open this week in Daily Labour →</a></p>':""); return; }
+    var s=pv.summary||{};
+    h+='<p>Approved by <b>'+esc(pv.approvedBy||"a director")+'</b>'+(pv.approvedAt?" on "+esc(when(pv.approvedAt)):"")+'. '
+      +'<span class="pill info">'+(s.send||0)+' to send</span> <span class="pill on">'+(s.same||0)+' already in Xero</span>'
+      +(s.waiting?' <span class="pill warn">'+s.waiting+' waiting</span>':"")+(s.problems?' <span class="pill bad">'+s.problems+' can\'t be sent</span>':"")
+      +(s.unlinked?' <span class="pill off">'+s.unlinked+' not linked</span>':"")+(s.byHand?' <span class="pill warn">'+s.byHand+' line'+(s.byHand>1?"s":"")+' to add in Xero by hand</span>':"")+'</p>';
+    if(!pv.connected) h+='<div class="note">'+(pv.configured?"Xero can't be reached right now ("+esc(pv.connectionError||"")+"), so":"Xero isn't connected yet, so")+' this shows the hours from the approved sheet without checking them against Xero.</div>';
+    if(!pv.people.length) h+='<p class="muted">Nobody on the payroll has hours on this week\'s approved sheet.</p>';
+    pv.people.forEach(function(p){
+      var tot=p.periods.reduce(function(t,x){ return t+(Number(x.hours)||0); },0), worst=p.periods.map(function(x){ return x.state; });
+      var st = worst.indexOf("blocked")>=0?"blocked":worst.indexOf("foreign")>=0?"foreign":worst.indexOf("waiting")>=0?"waiting":worst.indexOf("change")>=0?"change":worst.indexOf("remove")>=0?"remove":worst.indexOf("new")>=0?"new":worst.indexOf("approve")>=0?"approve":worst.indexOf("unchecked")>=0?"unchecked":worst[0];
+      var pill=STATE[st]||STATE.none, unl=st==="unlinked";
+      h+='<details class="person"'+((st==="blocked"||st==="foreign")?" open":"")+'><summary><span class="nm">'+esc(p.name)+' <span class="muted small">'+esc(p.group)+'</span></span><span class="pill '+pill[0]+'">'+esc(pill[1])+'</span><span class="hrs">'+esc(hm(tot))+'</span></summary><div class="pbody">';
+      if(p.employee&&p.employee.name) h+='<p class="small muted">Xero employee: '+esc(p.employee.name)+'</p>';
+      (p.warnings||[]).forEach(function(w){ h+='<div class="note warn small">'+esc(w)+'</div>'; });
+      p.periods.forEach(function(P){
+        var ps=STATE[P.state]||STATE.none;
+        h+='<div class="period">'+(p.periods.length>1||P.start!==pv.week?'<div class="ph">Xero pay week '+esc(nice(P.start))+' – '+esc(nice(P.end))+'</div>':"")
+          +'<div class="small"><span class="pill '+ps[0]+'">'+esc(ps[1])+'</span> '+esc(P.stateText||"")+'</div>'
+          +(P.sent&&P.sent.at?'<div class="small muted">Last sent '+esc(when(P.sent.at))+' by '+esc(P.sent.by||"")+(P.sent.status==="failed"?" — it failed: "+esc(P.sent.error||""):P.sent.status==="draft"?" (as a draft)":"")+'</div>':"")
+          +linesTable(P,unl);
+        (P.notes||[]).forEach(function(n){ h+='<div class="small muted">• '+esc(n)+'</div>'; });
+        h+='</div>';
+      });
+      h+='</div></details>';
+    });
+    // Send
+    var can = pv.enabled && pv.connected && (s.send||0)+(s.problems||0)>0;
+    h+='<div class="btns"><button class="btn" id="send"'+(pv.enabled&&pv.connected?"":" disabled")+'>Send this week to Xero</button>'
+      +'<label class="tick" style="padding:0"><input type="checkbox" id="asDraft"><span class="small">as drafts (don\'t approve in Xero)</span></label>'
+      +'<button class="btn ghost" id="again">Check again</button></div>'
+      +'<p class="small muted" id="sendWhy">'+(!pv.enabled?"The feed is switched off, so this is only a preview.":!pv.connected?"Xero isn't connected, so nothing can be sent.":((s.send||0)===0?"Nothing new to send for this week.":""))+'</p><div id="sendOut"></div>';
+    el.innerHTML=h;
+    $("#again").onclick=function(){ loadPreview(true); };
+    $("#send").onclick=function(){ doSend(false); };
+    void can;
+  }
+  function doSend(replace){
+    if(BUSY) return; var pv=PV, s=pv.summary||{};
+    var draft=$("#asDraft")&&$("#asDraft").checked;
+    var msg = replace ? "Replace the timesheet(s) already in Xero with the approved hours?" : "Send the approved hours for the week of "+nice(pv.week)+" to Xero?\n\n"+(s.send||0)+" timesheet"+((s.send||0)===1?"":"s")+" to send"+(draft?", as drafts.":".");
+    ask(msg,{title:"Send to Xero",okLabel:replace?"Replace":"Send"}).then(function(y){
+      if(!y) return; BUSY=true; $("#send").disabled=true; $("#sendOut").innerHTML='<p class="muted">Sending…</p>';
+      api("/xero-payroll/send",{week:pv.week,draft:!!draft,replace:!!replace}).then(function(r){
+        BUSY=false;
+        if(!r.ok||!r.j||!r.j.ok){ $("#sendOut").innerHTML='<div class="note bad">'+esc(errText(r,"It couldn't be sent."))+'</div>'; $("#send").disabled=false; return; }
+        var j=r.j, rows=j.results.filter(function(x){ return x.outcome!=="nothing"; });
+        var out='<div class="note '+(j.problems?"bad":"ok")+'"><b>'+j.sent+' sent'+(j.removed?", "+j.removed+" removed":"")+(j.problems?", "+j.problems+" couldn't be sent":"")+(j.waiting?", "+j.waiting+" waiting":"")+(j.ask?", "+j.ask+" need your say-so":"")+'.</b>'
+          +(rows.length?"<ul>"+rows.map(function(x){ return "<li><b>"+esc(x.name)+"</b> ("+esc(nice(x.start))+"): "+esc(x.text)+"</li>"; }).join("")+"</ul>":"")+'</div>';
+        loadPreview(true).then(function(){ $("#sendOut").innerHTML=out+(j.ask?'<div class="btns"><button class="btn danger" id="repl">Replace what is in Xero with the approved hours</button></div>':""); var b=$("#repl"); if(b) b.onclick=function(){ doSend(true); }; loadLog(); });
+      });
+    });
+  }
+
+  // ── history ──
+  function loadLog(){
+    return api("/xero-payroll/log").then(function(r){
+      var el=$("#log"); if(!r.ok||!r.j){ el.innerHTML='<p class="muted">'+esc(errText(r))+'</p>'; return; }
+      var rows=r.j.rows||[]; if(!rows.length){ el.innerHTML='<p class="muted">Nothing has been sent to Xero yet.</p>'; return; }
+      var T={sent:["on","Sent"],draft:["info","Sent as draft"],removed:["warn","Removed"],failed:["bad","Failed"]};
+      el.innerHTML='<div class="tscroll"><table class="lines"><thead><tr><th>Person and pay week</th><th class="h">Hours</th><th>Result</th></tr></thead><tbody>'
+        +rows.map(function(x){ var t=T[x.status]||["off",x.status||""]; return '<tr><td><b>'+esc(x.username||"")+'</b><div class="small">'+esc(nice(x.period_start))+' – '+esc(nice(x.period_end))+'</div><div class="small muted">'+esc(when(x.sent_at))+(x.sent_by?" · "+esc(x.sent_by):"")+'</div></td><td class="h">'+esc(hm(x.hours))+'</td><td><span class="pill '+t[0]+'">'+esc(t[1])+'</span>'+(x.error?'<div class="small">'+esc(x.error)+'</div>':"")+'</td></tr>'; }).join("")
+        +'</tbody></table></div>';
+    });
+  }
+
+  loadSetup().then(function(){ loadPreview(); loadLog(); });
+})();
+</script>
+</body>
+</html>

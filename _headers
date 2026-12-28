@@ -261,6 +261,8 @@
   Cache-Control: no-cache
 /job-costs.html
   Cache-Control: no-cache
+/xero-payroll.html
+  Cache-Control: no-cache
 /fleet-map.html
   Cache-Control: no-cache
 /fleet-nearest.js

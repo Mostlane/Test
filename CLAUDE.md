@@ -3242,9 +3242,63 @@ real labour + timesheets handlers on in-memory SQLite, the clock set by the test
 - **Also fixed:** engineer-timesheet.html `refreshTotals()` no longer runs in an office-entered week (any `change` event —
   e.g. typing invoice details — redrew the OLD totals as zeros); the Weekly payroll tables scroll sideways on a phone
   (`.wkscroll`). portal-config `?v=61`, SW `mostlane-v168`.
-- **Not built (Jamie's stated next steps):** feeding the approved figures into Xero payroll; the week's spend as an
-  automated email. **Launch dependency unchanged:** someone in the office needs the Labour Log tick — until then the
+- **Not built (Jamie's stated next steps):** the week's spend as an automated email. (Feeding Xero payroll is now BUILT
+  but switched OFF — see the next section.) **Launch dependency unchanged:** someone in the office needs the Labour Log tick — until then the
   "enter the hours" reminder goes to the directors and says so.
+
+## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
+Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."
+Approved hours from Daily Labour → **Xero Payroll (UK) timesheets**. **Nothing reaches Xero unless app_config
+`xero:payroll:<tid>` has `enabled:true`** — there is no such row live, and no Xero credentials exist. Do NOT switch
+it on, create a Xero connection, or send anything without Jamie's say-so. Test:
+**`node --no-warnings worker/tools/test-xero-payroll.mjs`** (93 cases — real handlers on in-memory SQLite with a
+stand-in Xero via `env.__xeroFetch`; made-up people and ids). **It has never run against real Xero.**
+- **Two routes into Xero, only one built.** *Payroll* (employed, hourly, paid weekly — field AND office): this feed.
+  *Subcontractors* (self-employed): NO feed — their portal invoice already reaches Xero as a bill through the
+  accounts mailbox and the bookkeeping tool. Salaried directors are simply never linked. People marked "not paid by
+  us" and Additional people are never sent.
+- **Source = the FROZEN approved sheet only** (`labour_week.data` — `sheet` rows + `office` rows), never live figures;
+  only office-entered weeks (`labour.feedInfo` → `officeEntryFrom`). labour.js changes for it: `perDay` carries
+  `absenceId` and `bank`; `officeRows` returns `days` + `holidays`; `/week/approve` calls
+  `xeropayroll.onApproved` (dynamic import, `ctx.waitUntil`) — a no-op unless `enabled && autoSend`.
+- **What is sent: HOURS ONLY.** One timesheet per person per Xero pay week (`periodsFor(cal, weekStart)` reads the
+  person's Xero pay calendar — Weekly / Fortnightly / FourWeekly; a pay week that isn't Mon–Sun is handled by reading
+  the neighbouring approved weeks, and waits if one isn't approved; Monthly → "can't be sent"). One line per day per
+  kind: `ordinary`, `overtime`, `holiday`, `bank`, `leave`, `abs:<reasonId>` (`dayItems`). A kind with no Xero pay
+  item chosen is NOT sent and is shown "add in Xero by hand". Never sent: pay rates (Xero holds them), mileage,
+  unpaid leave, office bank holidays (not in the approved office hours). Units rounded to `decimals` (2).
+- **Config** `xero:payroll:<tid>` = `{enabled:false, autoSend:false, approve:true, decimals:2,
+  people:{<lower username>:{employeeId,name,include}}, rates:{ordinary,overtime,holiday,bank,leave,abs:{id:rateId}},
+  scope}`. Three switches: `enabled` (master), `autoSend` (send when a week is approved), `approve` (approve in Xero,
+  else leave as Draft). Enabling is refused (400 `{missing:[…]}`) unless connected + a normal-hours pay item + ≥1
+  linked person. Switching off also clears `autoSend`.
+- **Sending** (`sendWeek`): per person-period compare with what Xero holds (always re-read `GET /Timesheets/{id}`) —
+  states `new | change | remove | approve | same | paid | foreign | waiting | blocked | unchecked | none | unlinked`.
+  A change = RevertToDraft → DELETE → POST (with `Idempotency-Key`) → Approve. **A `Completed` (paid) timesheet is never
+  touched.** A timesheet the portal didn't make (`foreign`) is only replaced with `replace:true` (the page asks).
+  Every send is a row in **`xero_timesheets`** (id `<tid>:<employeeId>:<periodStart>`, status sent|draft|removed|
+  failed, `hash` of the lines → an identical re-send does nothing). Auto-send pushes the directors "✅ Hours sent to
+  Xero" / "⚠️ Xero payroll needs a look".
+- **Rate check:** the preview reads each linked person's Xero `SalaryAndWages` and WARNS when the portal's rate
+  differs (Xero's is what they're paid; the portal's is what job costs use). Never blocks.
+- **Connection (lib/xero.js):** Xero **Single Organisation App** + **Client Credentials** (Xero stopped selling
+  "Custom Connections" on 1 Dec 2026; client credentials need their paid **Maker** plan — AUD 25/month ex tax when
+  built; only the Xero org OWNER can create the app). Scopes `payroll.employees.read payroll.settings.read
+  payroll.timesheets`. **Worker SECRETS `XERO_CLIENT_ID` + `XERO_CLIENT_SECRET`** (dashboard only — a plain variable is
+  wiped by the next git deploy; never in git, D1 or the browser). Token `POST identity.xero.com/connect/token`
+  (30 min, no refresh token; in-memory VALUE memo, re-minted once on 401; 429/503 retried once). `xeroFetch` never
+  throws for a Xero refusal — `{ok,status,data,error}` with Xero's own words. From Xero's employee record ONLY id,
+  name, pay calendar and "has left" are kept — never date of birth, address or NI number.
+- **Endpoints** (`/xero-payroll/*`, **Full Access only**): GET `/week?week=` (strip state, no Xero call), `/status`,
+  `/setup[?fresh=1]`, `/preview?week=[&fresh=1]` (works with NO connection — shows the hours unchecked), `/log`;
+  POST `/config`, `/send {week, usernames?, draft?, replace?}` (409 while off).
+- **Page xero-payroll.html** (directors; no tile or sidebar entry — reached from the line under the sheet on Daily
+  Labour → Weekly payroll, `#wkXero` / `loadXeroStrip`; deep link `#week=`): status card + Switch on/off, "What would
+  go to Xero" per person, Send (+ "as drafts"), four set-up steps (connect · link people [name-suggested] · pay items
+  · how it sends), "How this works, in plain words", and "What has been sent". Help guide + activity-log entries added.
+- **Not built:** Xero leave requests (holiday booked through Xero's own leave balances — holiday only goes as hours
+  on a pay item, if one is chosen); project tracking on timesheet lines; per-project lines on the subcontractor
+  invoice (suggested, not approved); any monthly pay calendar.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

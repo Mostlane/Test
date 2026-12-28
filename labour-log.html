@@ -844,10 +844,13 @@
     }
     if(status==="approved") html+='<button class="btn" id="wkRun">💷 Mark payroll run</button>';
     html+='</div>';
+    // Directors: the Xero payroll feed for this week (switched off until a director turns it on).
+    if(CANMONEY && WK.officeEntered) html+='<div class="hint" id="wkXero" style="text-align:left;margin-top:10px"></div>';
     $("#wkWrap").innerHTML=html;
     $$("#wkWrap table.wktab").forEach(function(t){ var w=document.createElement("div"); w.className="wkscroll"; t.parentNode.insertBefore(w,t); w.appendChild(t); });
     var ap=$("#wkApprove"); if(ap) ap.onclick=approveWeek;
     if(CANMONEY) loadSpend();
+    if(CANMONEY && WK.officeEntered) loadXeroStrip();
     $$("#wkWrap [data-qday]").forEach(function(a){ a.onclick=function(e){ e.preventDefault(); openDay(a.dataset.qday); }; });
     var rn=$("#wkRun"); if(rn) rn.onclick=runPayroll;
     $$("#wkWrap .lvh").forEach(function(inp){ inp.onchange=function(){
@@ -888,6 +891,21 @@
       });
     };
     confirmBox(msg,{title:"Approve week",okLabel:"Approve",danger:issues.length>0}).then(function(ok){ if(ok) send(nq>0); });
+  }
+  // Xero payroll feed — one line under the sheet saying where this week stands,
+  // linking to the page that shows exactly what would go (xero-payroll.html).
+  function loadXeroStrip(){
+    var wk=iso(WKMON);
+    api("/xero-payroll/week?week="+wk).then(function(r){
+      if(iso(WKMON)!==wk) return;
+      var box=$("#wkXero"); if(!box||!(r.ok&&r.j&&r.j.ok)) return;
+      var j=r.j, link=' <a href="/xero-payroll.html#week='+wk+'">', txt;
+      if(!j.enabled) txt='Xero payroll: <b>switched off</b> — nothing goes to Xero.'+link+'See what would be sent →</a>';
+      else if(j.failed) txt='Xero payroll: <b style="color:var(--bad)">'+j.failed+' couldn\'t be sent</b>'+(j.sent?", "+j.sent+" sent":"")+'.'+link+'Open →</a>';
+      else if(j.sent) txt='Xero payroll: <b>'+j.sent+' timesheet'+(j.sent>1?"s":"")+' sent</b>'+(j.drafts?" ("+j.drafts+" as drafts)":"")+'.'+link+'Open →</a>';
+      else txt='Xero payroll: on, <b>nothing sent yet</b> for this week'+(j.autoSend?" (it sends when the week is approved)":"")+'.'+link+(WK.status==="open"?"See what would be sent":"Check and send")+' →</a>';
+      box.innerHTML=txt;
+    });
   }
   // Where the week's labour went: confirmed days charged to their project / job
   // (time on site, driving, fuel), biggest first; tap one for who was on it.

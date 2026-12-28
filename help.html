@@ -336,6 +336,18 @@
           ["If something has to change afterwards, a director can still edit the day; the sheet then shows it has changed and asks you to <b>Re-approve</b>."],
           ["Under <b>People → settings</b>: the switch-over date (“The office enters the hours from the week of”), the <b>every working day accounted for</b> rule and the list of reasons someone wasn't in (add your own; tick <b>paid</b> where the day is paid), and the three reminders — office, directors, and telling people their hours are locked in."],
         ]},
+        { icon: "📤", title: "Send approved hours to Xero payroll (directors)", perms: ["__fullOnly"], intro: "Built and switched off. Nothing reaches Xero until a director sets it up and switches it on.", steps: [
+          ["Open <b>Daily Labour → Weekly payroll</b>. Under the sheet a line says where Xero stands for that week; its link opens the <b>Xero payroll</b> page for the same week."],
+          ["The page shows <b>what would go to Xero</b> from the approved sheet — one block per person, a line for each day with the hours and the Xero pay item it would use. It works while the feed is off, and before Xero is connected, so you can see it first."],
+          ["<b>Who is sent:</b> only people on the payroll who you have linked to their Xero employee record. Self-employed people are never sent from here (their invoice reaches Xero as a bill), nor is anyone marked “not paid by us”. A salaried director is simply left unlinked."],
+          ["<b>What is sent:</b> hours only — normal hours, overtime, and any paid leave you have given a Xero pay item. Xero holds each person's pay rate and works out the pay. Mileage, unpaid leave and anything with no pay item chosen are <b>not sent</b> and are listed against the person as something to add in Xero."],
+          ["<b>Set-up</b> has four steps, done once: connect the portal to Xero, link each person, choose the pay item for each kind of hours, and choose how it sends (when you press Send, or by itself when a week is approved; approved in Xero, or left there as drafts). Step 1 lists exactly what to do in Xero and Cloudflare."],
+          ["<b>Switch it on</b> only works once the connection, the normal-hours pay item and at least one linked person are in place — the page lists what is still missing. Switching on sends nothing by itself."],
+          ["Press <b>Send this week to Xero</b>. Each person's timesheet is made in Xero for their pay week and approved, so the next pay run picks it up. Whoever runs payroll still checks and posts the pay run in Xero."],
+          ["If a week is approved again after it was sent, send it again: the timesheet in Xero is <b>replaced</b>. A week Xero has already paid is never touched — the page says so and the change is made in Xero. A timesheet somebody typed into Xero by hand is not overwritten unless you say so."],
+          ["If the portal's pay rate for someone differs from Xero's, the page warns you. Xero's rate is what they are paid; the portal's is what job costs use."],
+          ["<b>What has been sent</b> at the bottom lists every timesheet the portal has sent, when and by whom."],
+        ]},
       ]},
 
       { title: "Jobs & sites", arts: [
