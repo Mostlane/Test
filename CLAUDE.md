@@ -3246,6 +3246,23 @@ real labour + timesheets handlers on in-memory SQLite, the clock set by the test
   but switched OFF — see the next section.) **Launch dependency unchanged:** someone in the office needs the Labour Log tick — until then the
   "enter the hours" reminder goes to the directors and says so.
 
+**DAILY ENTRY ON A DESKTOP — cards fold, marks clear as you type (28 Dec 2026, found taking desktop screenshots for Jamie).**
+- **`[hidden]{display:none!important}` in labour-log.html's CSS.** `.cbody{display:grid}` and `.addnew{display:flex}` beat the
+  `hidden` attribute, so since the page's first version a "folded" card still showed its whole body (every card always open —
+  six people = ~4,500px) and the "＋ Add new" box was always showing. Cards now open only when they need attention
+  (`needsAttention`: held, queried, or not ready); ready and confirmed days are folded to one line. **Any new class that sets
+  `display` on an element toggled with `hidden` is covered by that one rule — don't remove it.**
+- **`refreshMarks(card,d)`** (called from the input handler and from `patchCard`) clears the red "needed" box + chip on a home
+  time as soon as it is typed, refreshes a stop's source badge (`data-srcb`, e.g. "no sign-out" → "✓ SiteLog") and un-dims
+  ✓ Confirm day once nothing is missing. Before, they stayed red/dim until the card was re-drawn. Home chips live in
+  `[data-homechip]`; never re-render the inputs themselves (typing must not be disturbed).
+- Wording: the "Anyone else?" SiteLog chip says "scanned in on SiteLog 08:00–16:00" (was "on SiteLog today" on any day); the
+  hint under the list says "Wasn't in" (the button's name).
+- **Open point put to Jamie:** a company-van day with no miles typed is still "ready" and, now that ready cards are folded,
+  gets confirmed by "Confirm N ready days" with £0 fuel on its jobs. No warning exists for it (miles are optional by design).
+- Desktop screenshot harness (scratch only, made-up people, never the repo): a stand-in API with a pretend SiteLog DB, Chromium
+  launched with `--lang=en-GB` (else time boxes render 12-hour), viewport 1440 wide.
+
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."
 Approved hours from Daily Labour → **Xero Payroll (UK) timesheets**. **Nothing reaches Xero unless app_config

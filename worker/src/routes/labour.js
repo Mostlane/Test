@@ -1249,9 +1249,9 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     if (inDay.has(k) || offLeave[k] || !wk.has(k)) continue;
     suggestions.push({ username: u.username, name: u.name, role: u.role, reason: wk.get(k) === "worked" ? "worked earlier this week" : "booked earlier this week" });
   }
-  // …and anyone who scanned in on SiteLog today that Daily Labour doesn't know yet.
+  // …and anyone who scanned in on SiteLog that day that Daily Labour doesn't know yet.
   for (const x of ((sl && sl.unknown) || [])) suggestions.push({ sitelogId: x.sitelogId, name: x.name, company: x.company, role: "SiteLog",
-    reason: "on SiteLog today" + (x.first ? " " + x.first + (x.last ? "–" + x.last : "") : "") });
+    reason: "scanned in on SiteLog" + (x.first ? " " + x.first + (x.last ? "–" + x.last : "") : "") });
   return { days, suggestions };
 }
 
