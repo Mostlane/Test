@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1, viewport-fit=cover">
 <title>My Timesheet — Mostlane</title>
-<script src="/portal-config.js?v=60"></script>
+<script src="/portal-config.js?v=61"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
 <script src="auth.js"></script>
 <style>
@@ -144,6 +144,9 @@
   /* invoice */
   .inv h3{margin-bottom:8px;font-size:16px}
   .invrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+  .autoinv{display:flex;gap:10px;align-items:flex-start;margin:12px 0 4px;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc;font-size:14px;line-height:1.4;cursor:pointer}
+  .autoinv input{width:20px;height:20px;margin:1px 0 0;flex:0 0 auto}
+  .autoinv .muted{display:block;font-size:12.5px;margin-top:3px}
   .invlist{margin-top:8px;border-top:1px solid var(--line)}
   .invlist a{color:var(--brand);font-weight:600;text-decoration:none}
   .invlist .li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #f1f5f9;font-size:14px;align-items:center}
@@ -373,6 +376,7 @@ function collect(){
 }
 
 function refreshTotals(){
+  if(OFFICE) return;   // an office-entered week draws its own totals (renderOffice) — nothing here to add up
   const days=collect();
   const auto=!!(AUTOMI&&AUTOMI.applies);
   // Overtime: hours over the daily threshold, for hourly staff with a multiplier.
@@ -1069,11 +1073,11 @@ function renderOffice(){
       if(d.leave&&d.leave.half) body=`<div class="holbanner" style="margin-top:12px">🌴 ${esc(holName(d.leave.type))} — ${esc(d.leave.half)} half day</div>`+body;
     }else if(d.state==="leave"){
       cls+=" hol";
-      sum=`<span class="holtag">${esc(d.bank?d.leave.type:holName(d.leave.type))}${d.leave.half?" ("+esc(d.leave.half)+")":""}</span>`;
+sum=`<span class="holtag">${esc((d.bank||d.leave.absence)?d.leave.type:holName(d.leave.type))}${d.leave.half?" ("+esc(d.leave.half)+")":""}</span>`;
       body=oLine("Paid hours",d.leave.hours==null?"not set yet":(d.leave.hours+" h"));
     }else if(d.state==="none"){
-      sum=`<span class="off">Not worked</span>`;
-      body=`<p class="muted" style="font-size:14px;padding-top:12px">The office has this down as a day you didn't work.</p>`;
+      sum=`<span class="off">${d.absence?esc(d.absence):"Not worked"}</span>`;
+      body=`<p class="muted" style="font-size:14px;padding-top:12px">${d.absence?"The office has this day down as <b>"+esc(d.absence)+"</b>.":"The office has this down as a day you didn't work."}</p>`;
     }else if(d.state==="future"){
       sum=`<span class="empty">—</span>`;
     }else{
@@ -1116,37 +1120,47 @@ function renderOfficeInvoice(){
   if(!ME||!ME.selfEmployed){ card.style.display="none"; return; }
   card.style.display="";
   const allBtn=`<div class="invrow" style="margin-top:6px"><button class="btn" id="viewAllInv" style="display:none">📋 View all invoices</button></div><div class="invlist" id="invList" hidden></div>`;
+  // AUTO-INVOICE — their own switch: the invoice is made and sent by itself the
+  // moment a director approves the week (from the approved hours).
+  const auto=!!ME.autoInvoice;
+  const autoBox=`<label class="autoinv"><input type="checkbox" id="autoInv"${auto?" checked":""}${VIEWONLY?" disabled":""}>
+      <span><b>Auto-invoice</b> — send my invoice by itself as soon as a director approves my hours.<span class="muted" id="autoMsg">${auto?"On. You don't need to press Submit — you'll get a notification with the invoice number.":"Off. You press Submit invoice yourself once the week is approved."}</span></span></label>`;
+  // What goes on the invoice: the From box and the next number (also needed up front for auto-invoice).
+  const setup=`<div class="invrow" style="flex-direction:column;align-items:stretch">
+        <label class="muted" style="font-size:12.5px">Your invoice details — the “From” box: name, address, UTR, bank details. Saves as you type.</label>
+        <textarea id="fromDetails" rows="6" style="font:inherit;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px"${VIEWONLY?" disabled":""}>${esc((ME.details&&ME.details.length?ME.details:[ME.name||""]).join("\n"))}</textarea>
+      </div>
+      <div class="invrow"><label>Next invoice number <input type="number" id="nextNo" min="1" step="1" value="${esc(ME.nextInvoice)}" style="width:110px" ${(ME.canSetNumber&&!VIEWONLY)?"":"disabled"}></label>
+        <span class="muted" style="font-size:12.5px" id="noMsg">${ME.canSetNumber?"Set your starting number once — it counts up from there.":""}</span></div>`;
+  let ready=false;
   if(INVOICE){
     card.innerHTML=`<h3>🧾 Invoice</h3>
       <div class="muted" style="font-size:12.5px;margin-bottom:4px">This week — sent</div>
       <div class="li"><b>#${esc(INVOICE.number)}</b><span>${money(INVOICE.total||0)}</span>
         <a href="${esc(INVOICE.url)}" target="_blank" style="margin-left:auto">Open / print</a>
-        <button class="btn del" id="thisWkDel" title="Delete this invoice" style="padding:6px 10px">🗑</button></div>`+allBtn;
+        <button class="btn del" id="thisWkDel" title="Delete this invoice" style="padding:6px 10px">🗑</button></div>`+autoBox+allBtn;
     if(INVOICE.id!=null)g("thisWkDel").onclick=()=>deleteInvoice(INVOICE.id,INVOICE.number,INVOICE.url);
   }else if(!L.locked){
-    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">You can send your invoice once a director has approved this week's hours. You'll get a notification when they have.</p>`+allBtn;
+    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">${auto?"Your invoice will be sent by itself once a director has approved this week's hours.":"You can send your invoice once a director has approved this week's hours. You'll get a notification when they have."}</p>`+autoBox+(auto?setup:"")+allBtn;
   }else if(!L.onSheet||!L.money){
-    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">There are no approved hours for you this week, so there is nothing to invoice.</p>`+allBtn;
+    card.innerHTML=`<h3>🧾 Invoice this week</h3><p class="muted" style="font-size:14px">There are no approved hours for you this week, so there is nothing to invoice.</p>`+autoBox+(auto?setup:"")+allBtn;
   }else{
-    card.innerHTML=`<h3>🧾 Invoice this week</h3>
-      <div class="invrow" style="flex-direction:column;align-items:stretch">
-        <label class="muted" style="font-size:12.5px">Your invoice details — the “From” box: name, address, UTR, bank details. Saves as you type.</label>
-        <textarea id="fromDetails" rows="6" style="font:inherit;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px">${esc((ME.details&&ME.details.length?ME.details:[ME.name||""]).join("\n"))}</textarea>
-      </div>
+    ready=true;
+    card.innerHTML=`<h3>🧾 Invoice this week</h3>`+setup+`
       <div class="invrow muted">Approved total: <b style="color:var(--ink)">${money(L.money.total||0)}</b></div>
-      <div class="invrow"><label>Next invoice number <input type="number" id="nextNo" min="1" step="1" value="${esc(ME.nextInvoice)}" style="width:110px" ${ME.canSetNumber?"":"disabled"}></label>
-        <span class="muted" style="font-size:12.5px" id="noMsg">${ME.canSetNumber?"Set your starting number once — it counts up from there.":""}</span></div>
-      <div class="invrow"><button class="btn primary" id="genBtn">Submit invoice</button></div>`+allBtn;
-    if(ME.canSetNumber){
-      let noTimer=null;
-      g("nextNo").oninput=()=>{clearTimeout(noTimer);noTimer=setTimeout(async()=>{
-        const n=parseInt(g("nextNo").value,10); if(!n)return;
-        const r=await authFetchTO("/ts/invoice/next",{method:"POST",body:JSON.stringify({next:n})}).then(r=>r.json()).catch(()=>null);
-        if(r&&r.ok){ME.nextInvoice=n;g("noMsg").textContent="Saved ✓ — your next invoice will be number "+n+".";}
-        else g("noMsg").textContent=(r&&r.error)||"⚠️ Couldn't save that number — check your signal.";
-      },900);};
-    }
+      <div class="invrow"><button class="btn primary" id="genBtn">Submit invoice</button></div>`+autoBox+allBtn;
     g("genBtn").onclick=submitOfficeInvoice;
+  }
+  if(g("nextNo")&&ME.canSetNumber&&!VIEWONLY){
+    let noTimer=null;
+    g("nextNo").oninput=()=>{clearTimeout(noTimer);noTimer=setTimeout(async()=>{
+      const n=parseInt(g("nextNo").value,10); if(!n)return;
+      const r=await authFetchTO("/ts/invoice/next",{method:"POST",body:JSON.stringify({next:n})}).then(r=>r.json()).catch(()=>null);
+      if(r&&r.ok){ME.nextInvoice=n;g("noMsg").textContent="Saved ✓ — your next invoice will be number "+n+".";}
+      else g("noMsg").textContent=(r&&r.error)||"⚠️ Couldn't save that number — check your signal.";
+    },900);};
+  }
+  if(g("fromDetails")&&!VIEWONLY){
     let fdTimer=null;
     g("fromDetails").oninput=()=>{clearTimeout(fdTimer);fdTimer=setTimeout(async()=>{
       const details=g("fromDetails").value.split("\n").map(s=>s.trim()).filter(Boolean);
@@ -1154,6 +1168,17 @@ function renderOfficeInvoice(){
       if(r&&r.ok)ME.details=details;
     },900);};
   }
+  const ai=g("autoInv");
+  if(ai&&!VIEWONLY) ai.onchange=async()=>{
+    const on=ai.checked; ai.disabled=true;
+    const r=await authFetchTO("/ts/auto-invoice",{method:"POST",body:JSON.stringify({on})}).then(x=>x.json()).catch(()=>null);
+    ai.disabled=false;
+    if(!r||!r.ok){ ai.checked=!on; alert((r&&r.error)||"Couldn't save that — check your signal and try again."); return; }
+    ME.autoInvoice=!!r.autoInvoice;
+    renderOfficeInvoice();
+    // Switched on with this week already approved and not yet invoiced: it won't send by itself now — say so.
+    if(ME.autoInvoice&&ready) alert("Auto-invoice is on from the next week that is approved. This week is already approved — press Submit invoice to send it.");
+  };
   loadInvoiceList();
 }
 async function submitOfficeInvoice(){

@@ -2114,6 +2114,115 @@
     } catch (e) {}
   })();
 
+  // ── Daily Labour reminders ──────────────────────────────────────────────────
+  // The server (GET /labour/attention) decides what this person needs to see:
+  //   enter   — the office: hours still to enter for a working day already gone
+  //   approve — directors: a finished week waiting to be approved
+  //   locked  — anyone: their hours for a week have been approved and locked in
+  // enter / approve are a blocking pop-up with "Remind me in an hour" (the phone
+  // notification repeats on the same hourly rhythm); locked shows once.
+  (function labourGate() {
+    try {
+      if (window.top !== window.self) return;
+      var page = (location.pathname.split("/").pop() || "").toLowerCase();
+      var SKIP = ["login.html", "onboard.html", "confirmation.html", "forgot-password.html", "reset-password.html", "change-password.html",
+        "hash.html", "memo-sign.html", "hs-sign.html", "document-sign.html", "programme-view.html", "install.html", "offline.html"];
+      if (SKIP.indexOf(page) !== -1) return;
+      if (mlIsClientUser()) return;
+      var token = localStorage.getItem(TOKEN_KEY);
+      if (!token) return;
+      var CK = "mlLabNotes", SK = "mlLabSnooze", HOUR = 3600000;
+      // On the pages where the work is done there is nothing to nag about — and the answer is about to change.
+      if (page === "labour-log.html" || page === "engineer-timesheet.html") { try { sessionStorage.removeItem(CK); } catch (e) {} return; }
+      var viewAs = false; try { viewAs = !!localStorage.getItem("mostlaneViewAsReal"); } catch (e) {}
+      var esc = function (x) { return String(x == null ? "" : x).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+      var DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var fmtDay = function (iso) { var p = String(iso || "").split("-"); if (p.length < 3) return String(iso || ""); var d = new Date(+p[0], +p[1] - 1, +p[2]); return DOW[d.getDay()] + " " + d.getDate() + " " + MON[d.getMonth()]; };
+      var hm = function (m) { m = Math.round(Number(m) || 0); return Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m"; };
+      var money = function (n) { return "£" + (Number(n) || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+      var snoozes = function () { try { return JSON.parse(localStorage.getItem(SK) || "{}") || {}; } catch (e) { return {}; } };
+      var snooze = function (id, ms) { var o = snoozes(), now = Date.now(); Object.keys(o).forEach(function (k) { if (!(o[k] > now)) delete o[k]; }); o[id] = now + ms; try { localStorage.setItem(SK, JSON.stringify(o)); } catch (e) {} };
+      function closeGate() { var o = document.getElementById("mlLabGate"); if (o) o.remove(); try { document.documentElement.style.overflow = ""; } catch (e) {} }
+      function seen(id) {
+        if (viewAs) return;                       // looking at someone else's portal: never use up their note
+        nativeFetch(API + "/prefs", { method: "POST", keepalive: true, headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ labourLockSeen: id }) }).catch(function () {});
+      }
+      function card(n) {
+        var head, body, go, goLabel, later = "Remind me in an hour", tone = "#003366";
+        if (n.kind === "enter") {
+          var more = (n.older || []).length, names = (n.names || []).join(", ") + ((n.count || 0) > (n.names || []).length ? " and " + (n.count - n.names.length) + " more" : "");
+          head = "&#9201; Hours to enter &mdash; " + esc(fmtDay(n.day));
+          body = "<b>" + (n.count || 0) + " " + (n.count === 1 ? "person still needs" : "people still need") + "</b> their day for " + esc(fmtDay(n.day)) + ": " + esc(names) + "."
+            + (more ? "<br>" + more + " earlier day" + (more > 1 ? "s are" : " is") + " not finished either." : "")
+            + (n.nobody ? "<br><br><b>Nobody in the office has the Labour Log tick</b>, so this has come to you. Tick it for them in Users Admin &rarr; Time &amp; hours, or enter the hours yourself." : "");
+          go = "/labour-log.html#day=" + encodeURIComponent(n.day); goLabel = "Enter them now"; tone = "#b45309";
+        } else if (n.kind === "approve") {
+          head = "&#9989; Hours to approve &mdash; week of " + esc(fmtDay(n.week));
+          body = n.ready ? "Every day is in. Check the week, see where the labour went, then approve it &mdash; that locks the hours and tells everyone."
+            : "The week has ended but it is not ready yet: " + [n.pending ? n.pending + " day" + (n.pending > 1 ? "s" : "") + " still to finish" : "", n.queries ? n.queries + " quer" + (n.queries > 1 ? "ies" : "y") + " to answer" : ""].filter(Boolean).join(" and ") + ".";
+          if (n.older) body += "<br>" + n.older + " earlier week" + (n.older > 1 ? "s are" : " is") + " not approved either.";
+          go = "/labour-log.html#week=" + encodeURIComponent(n.week); goLabel = "Open the week";
+        } else if (n.kind === "locked") {
+          head = "&#128274; Your hours " + (n.updated ? "were updated" : "are locked in") + " &mdash; week of " + esc(fmtDay(n.week));
+          body = "<b>" + (n.days || 0) + " day" + (n.days === 1 ? "" : "s") + " &middot; " + hm(n.paidMins) + "</b>" + (n.otMins ? " (" + hm(n.otMins) + " overtime)" : "") + (n.leaveHours ? " &middot; " + n.leaveHours + "h leave" : "")
+            + (n.approvedBy ? "<br>Approved by " + esc(n.approvedBy) + "." : "");
+          go = "/engineer-timesheet.html?week=" + encodeURIComponent(n.week); goLabel = "View my hours"; later = "OK"; tone = "#0a7d33";
+          if (n.selfEmployed) {
+            if (n.invoice) body += "<br><br>Invoice <b>" + esc(n.invoice.number) + "</b> for " + money(n.invoice.total) + " has been sent for you.";
+            else if (n.canInvoice) { body += "<br><br>Your invoice comes to <b>" + money(n.total) + "</b>. Check the hours and send it."; goLabel = "Check and send my invoice"; }
+          }
+        } else return "";
+        return '<div class="mllab-item" data-id="' + esc(n.id) + '" data-kind="' + esc(n.kind) + '" style="border:1px solid #d7dee6;border-left:5px solid ' + tone + ';background:#fff;border-radius:12px;padding:13px 14px;margin-top:10px;">'
+          + '<div style="font-weight:700;color:#0f2438;font-size:15.5px;line-height:1.3;">' + head + '</div>'
+          + '<div style="font-size:13.5px;color:#334155;margin-top:6px;line-height:1.5;">' + body + '</div>'
+          + '<div style="display:flex;gap:8px;margin-top:11px;flex-wrap:wrap;">'
+          + '<a data-act="go" href="' + esc(go) + '" style="flex:2;min-width:150px;display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;background:#003366;color:#fff;border-radius:9px;padding:12px;font-weight:700;font-size:14.5px;">' + goLabel + '</a>'
+          + '<button data-act="later" style="flex:1;min-width:110px;background:#fff;color:#334155;border:1px solid #cbd5e1;border-radius:9px;padding:12px;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;">' + later + '</button>'
+          + '</div></div>';
+      }
+      function render(notes) {
+        var sn = snoozes(), now = Date.now();
+        var list = (notes || []).filter(function (n) { return n && n.id && !(sn[n.id] > now); });
+        if (!list.length) { closeGate(); return; }
+        var cur = document.getElementById("mlLabGate"), sig = list.map(function (n) { return n.id; }).join("~");
+        if (cur && cur.getAttribute("data-sig") === sig) return;       // already showing exactly this
+        closeGate();
+        var ov = document.createElement("div");
+        ov.id = "mlLabGate"; ov.setAttribute("data-sig", sig); ov.setAttribute("role", "dialog"); ov.setAttribute("aria-modal", "true"); ov.setAttribute("aria-label", "Daily Labour reminders");
+        ov.style.cssText = "position:fixed;inset:0;z-index:100050;background:rgba(3,12,28,.82);display:flex;align-items:center;justify-content:center;padding:18px;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;overflow:auto;";
+        ov.innerHTML = '<div style="background:#f4f7fb;border-radius:18px;max-width:460px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);overflow:hidden;">'
+          + '<div style="background:#003366;color:#fff;padding:14px 18px;font-weight:700;font-size:16px;">Daily Labour' + (viewAs ? ' <span style="font-weight:600;font-size:12px;opacity:.8">(preview &mdash; what they see)</span>' : '') + '</div>'
+          + '<div style="padding:4px 14px 16px;max-height:76vh;overflow:auto;">' + list.map(card).join("") + '</div></div>';
+        ov.addEventListener("click", function (e) {
+          var b = e.target && e.target.closest ? e.target.closest("[data-act]") : null; if (!b) return;
+          var item = b.closest(".mllab-item"), id = item.getAttribute("data-id"), kind = item.getAttribute("data-kind"), act = b.getAttribute("data-act");
+          if (kind === "locked") { seen(id); snooze(id, 30 * 24 * HOUR); }          // shown once, either button
+          else if (act === "later") snooze(id, HOUR);
+          else snooze(id, 10 * 60 * 1000);                                          // going to do it: quiet while they do
+          if (act === "go") { try { sessionStorage.removeItem(CK); } catch (err) {} return; }   // let the link navigate
+          item.remove(); if (!ov.querySelector(".mllab-item")) closeGate();
+        });
+        (document.body || document.documentElement).appendChild(ov);
+        try { document.documentElement.style.overflow = "hidden"; } catch (e) {}
+      }
+      function check(force) {
+        var cached = null; try { cached = JSON.parse(sessionStorage.getItem(CK) || "null"); } catch (e) {}
+        if (!force && cached && cached.tok === token && Date.now() - cached.at < 5 * 60 * 1000) { render(cached.notes); return; }
+        nativeFetch(API + "/labour/attention", { headers: { Authorization: "Bearer " + token } })
+          .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+            if (!d || !d.ok) return;
+            try { sessionStorage.setItem(CK, JSON.stringify({ at: Date.now(), tok: token, notes: d.notes || [] })); } catch (e) {}
+            render(d.notes || []);
+          }).catch(function () {});
+      }
+      window.mlLabourCheck = function () { check(true); };
+      var start = function () { check(false); };
+      if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+      setInterval(function () { if (document.visibilityState === "visible") check(false); }, 5 * 60 * 1000);
+      document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") check(false); });
+    } catch (e) {}
+  })();
+
   // ── Risk-assessment sign gate ───────────────────────────────────────────────
   // A risk assessment sent to this user MUST be read and signed. Push alone
   // isn't reliable (needs the PWA + permission), so — exactly like the memo gate

@@ -2727,7 +2727,7 @@ cross-checked against what the portal already holds. The confirmed day
 payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
-(28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week — see the last block of this section.)
+(28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week, with reminders, the every-day rule and auto-invoice — see the last two blocks of this section.)
 Test: **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
@@ -3177,6 +3177,74 @@ handlers on one in-memory SQLite; dates follow the real clock; made-up people).
 - **Not built / still true:** the tracker's journey file is not imported (home times and miles are typed); Daily Labour's
   header still says IN BUILD; a query can't be raised once a week is approved (speak to the office); pre-existing and
   unrelated — `test-two-factor.mjs` fails since the 8 Nov background-send change (the test never awaits `waitUntil`).
+
+**REMINDERS · EVERY WORKING DAY ACCOUNTED FOR · AUTO-INVOICE · THE WEEK'S SPEND (28 Dec 2026, eighth build — Jamie: "handle
+approval and invoices via notifications. Almost hard notifications like the van check ones… enter hours for the previous
+day (to the office, snoozed every hour)… directors to approve from Monday morning… blokes told their hours are locked in…
+self employed to send their invoice… allow self employed guys to turn on Auto-Invoice… no day can have no information for
+some blokes: their day, Holiday (locked and linked to my holiday system), Unpaid, Paternity Leave etc… on the directors'
+approval I want to see the week's spend, labour costs on what projects, with breakdowns").** Where an older bullet
+disagrees with this block, THIS BLOCK WINS. Test: **`node --no-warnings worker/tools/test-labour-notify.mjs`** (71 cases —
+real labour + timesheets handlers on in-memory SQLite, the clock set by the test via `env.__labourNow`; made-up people).
+- **Config (`labour:cfg:<tid>`, all director-only on People → settings, POST /labour/config):** `mustAccount` (default
+  true), `absenceTypes` `[{id,label,paid}]` (defaults: Unpaid leave, Sick, Paternity leave, Compassionate leave, College /
+  training [paid], Not needed that day — **never "Holiday"**; `cleanAbsences` slugs the id, ≤20, at least one must stay),
+  `alerts.enter` / `alerts.approve` / `alerts.locked` (default true). All of it applies only to **office-entered weeks**.
+- **Every working day accounted for.** `accountScope(cfg, day)` = rule on + office-entered week + Mon–Fri + on/after
+  `startDate`; callers also drop bank holidays / shutdown days (`isBankDay` → holidays.js `bankHolidaysInRange`). For a
+  person on the **Everyday list** each such day must be: a CONFIRMED day, a booking in the **Holidays system** (the only
+  way a day reads "Holiday" — it cannot be typed), or a **reason**. A reason = `labour_days` status `none` +
+  `data.absence {type,label,paid,note}` (+ `leaveHours` when the reason is paid). POST /labour/day `mode:"none"` takes
+  `absence:{type,note,hours}` and returns **400 `{needReason:true}`** for an everyday person in scope with none; an
+  old reason-less `none` row reads `needReason` on the card. **`rangeTally(env,tid,first,last,cfg,P)`** is the ONE tally
+  (calendar /month, reminders, week accounting): everyday people are "expected" on every past working day in scope.
+  `weekAccount` → GET /labour/week `account {on, missing:[{day,username,name,why}]}`; **POST /week/approve → 409
+  `{unaccounted:[…]}` — NOT overridable by `force`** (open queries still are). Sheet rows carry `absDays` + `absences
+  {label:count}`; `perDay[day] = {status:"none", absence, paid, hours}`; a paid reason is paid like leave (and counts in
+  `leaveMissing` until hours are typed). `myWeek` shows the reason to the engineer (a paid one as a leave day).
+- **Reminders.** `labourState(env,tid,cfg,P,now)` → `enter {day,count,names,older[]}` (newest unfinished day in the last
+  28 days, approved weeks skipped) and `approve {week,pending,queries,ready,older}` (a week that has ENDED and isn't
+  approved — last week falls due Monday 07:00). **GET /labour/attention** (any session, before the capture gate) →
+  `notes[]` for the caller: `enter` to LabourLog holders who are NOT Full Access (to the directors with `nobody:true` if
+  no such person exists), weekdays from 08:00; `approve` to Full Access; `locked` to anyone on a newly approved sheet
+  (`lockedNote`: newest approved office-entered week ≤14 days old, id `week|paidMins|leaveHours|totalPence`, cleared by
+  the client POSTing `/prefs {labourLockSeen:id}`; money only for a self-employed person). **portal-config
+  `labourGate()`** shows them as a blocking pop-up on every page except auth/sign pages, labour-log.html and
+  engineer-timesheet.html: enter → "Enter them now" (`labour-log.html#day=`) / "Remind me in an hour"; approve → "Open the
+  week" (`#week=`) / "Remind me in an hour"; locked → "View my hours" / "OK" (shown once). Snoozes in localStorage
+  `mlLabSnooze`; the answer is cached 5 min per tab (`sessionStorage mlLabNotes`, cleared on the two work pages); skipped
+  for clients and iframes; in View As it shows as a preview and never marks the note seen. **Cron
+  `sweepLabourReminders`** (every tick, self-gates London time, working days only, state `labour:reminded:<tid>`): office
+  hourly 08:00–17:00 (tag `labour-enter:<day>`), directors every two hours 07:00–17:00 (tag `labour-approve:<week>`); the
+  FIRST send is a normal actionable notification, repeats go to the phone only (`remindUser`), and both are resolved when
+  the day is done / the week approved. Hooks for tests: `env.__labourPush(u,payload,opts)`, `__labourResolve`, `__labourNow`,
+  `__labourNoMemo`.
+- **Approval now tells everyone.** First approval of an office-entered week pushes every portal user on the sheet "🔒 Your
+  hours are locked in" (days · hours · leave — never pay); a re-approve pushes "were updated" only to people whose
+  figures changed. Self-employed tail: "Check them and send your invoice." or "Invoice N has been sent for you."
+- **Auto-invoice (the person's own switch).** `engts:cfg.byUser[user].autoInvoice` — **POST /ts/auto-invoice {on}**
+  (self-employed only, 403 otherwise; GET /ts/me carries `autoInvoice`); the tick is on the invoice card of
+  engineer-timesheet.html in office-entered weeks. At approval `timesheets.createApprovedInvoice(env,tid,user,monday,
+  {auto:true})` (exported; the manual Submit calls the same function) makes the PDF from the frozen sheet row, numbers and
+  stores it exactly like a submitted one — so the weekly accounts email picks it up. It never replaces an existing
+  invoice: the approve reply lists `autoInvoices [{name,number|error}]` and `staleInvoices` (an invoice whose total no
+  longer matches after a re-approve — delete it on Engineer Timesheets to redo). GET /week `invoices [{username,auto,
+  number,emailed,stale}]` → shown against the name on the sheet.
+- **The hard invoice chase is unchanged**: daily push + lock-out after the deadline still follow the per-user
+  **Reminder = Invoice** setting on Engineer Timesheets (`reminderStateFor`); in an office-entered week it now runs all
+  week once the week is approved. Everyone self-employed on the sheet gets the approval push + the one-off pop-up
+  whatever that setting is.
+- **Where the week's labour went** (directors, Weekly payroll tab under the sheet): GET
+  `/labour/jobcosts?from=<Mon>&to=<Sun>&detail=1` (`detail=1` keeps each row's `people` on the list view) → headline labour
+  cost (wages on jobs + paid leave + fuel), then each project / job / site, biggest first, with on-site wages, driving
+  wages and fuel as a thin segmented bar in the fixed job-costs colours; tap for who was on it and a link to
+  job-costs.html. Notes say when pay on the sheet isn't on a job, POs raised that week, and unconfirmed days.
+- **Also fixed:** engineer-timesheet.html `refreshTotals()` no longer runs in an office-entered week (any `change` event —
+  e.g. typing invoice details — redrew the OLD totals as zeros); the Weekly payroll tables scroll sideways on a phone
+  (`.wkscroll`). portal-config `?v=61`, SW `mostlane-v168`.
+- **Not built (Jamie's stated next steps):** feeding the approved figures into Xero payroll; the week's spend as an
+  automated email. **Launch dependency unchanged:** someone in the office needs the Labour Log tick — until then the
+  "enter the hours" reminder goes to the directors and says so.
 
 ## Job programmes (routes/programmes.js + programmes.html / programme-edit.html / programme-view.html — Aug 2026)
 **Notes & items to discuss (Aug 2026):** below the Gantt the builder has a

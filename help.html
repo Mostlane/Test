@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=60"></script>
+  <script src="/portal-config.js?v=61"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <meta charset="UTF-8">
@@ -292,15 +292,16 @@
         ]},
         { icon: "⏱️", title: "Your weekly hours (engineers)", perms: ["EngTimesheet"], intro: "From Monday 4 January 2027 the office enters your hours for you — there is nothing to fill in.", steps: [
           ["Open <b>Timesheets</b> from the menu. It opens on your own week: one card per day, filled in by the office from the van tracker, your job statuses and SiteLog. Tap a day to see when you <b>left home</b> and <b>got home</b>, each <b>site</b> with its times, anything taken off (unpaid travel, lunch) and your <b>paid hours</b> in green."],
-          ["A day reads <b>Not entered yet</b> until the office has done it — usually the next working morning. <b>Not worked</b> and <b>Holiday</b> days are shown too."],
+          ["A day reads <b>Not entered yet</b> until the office has done it — usually the next working morning. A day you weren't in shows why (<b>Holiday</b>, <b>Sick</b>, <b>Unpaid leave</b> and so on)."],
           ["If a day is wrong, tap <b>❓ Query this day</b>, type what's wrong and send it. The office gets it straight away, corrects the day if needed and replies — you'll get a notification, and the reply shows on the day. You can change or withdraw a query until it's answered."],
-          ["A director then <b>approves</b> the week. It shows <b>✓ Approved</b> at the top and is <b>locked</b> — after that, speak to the office if something is wrong."],
+          ["A director then <b>approves</b> the week. You get a notification and a <b>🔒 Your hours are locked in</b> message in the portal with your days and hours. The week shows <b>✓ Approved</b> at the top and is <b>locked</b> — after that, speak to the office if something is wrong."],
           ["Keep using your <b>job statuses</b> (Travelling → In Progress → Complete) and <b>Start / End my day</b> as normal — they are part of what the office checks your hours against. Weeks before 4 January stay as you filled them in."],
         ]},
         { icon: "🧾", title: "Invoice your week (self-employed)", perms: ["EngTimesheet"], steps: [
           ["You can send your invoice once a director has <b>approved</b> the week — you'll get a notification. Open <b>Timesheets</b>, go to that week, and the <b>Invoice this week</b> card shows the approved total (labour, overtime and mileage)."],
           ["Fill in <b>your invoice details</b> box once (name, address, UTR, bank details — it prints as the “From” on every invoice and saves as you type) and set <b>your starting invoice number</b> — every invoice after that counts up automatically."],
           ["Tap <b>Submit invoice</b>. The PDF is made from the approved hours, numbered and saved in the portal, where the office can see it straight away. The figures can't be changed — if they're wrong, query the day <i>before</i> the week is approved, or speak to the office."],
+          ["<b>Auto-invoice</b> — tick this on the invoice card and you never need to press Submit: the moment a director approves your week, the portal makes your invoice from the approved hours, gives it your next number and sends it in. You get a notification with the invoice number. Fill in your invoice details and starting number first. Untick it at any time to go back to sending them yourself."],
           ["All your past invoices are listed under the card — tap <b>Open</b> to view or re-download any of them."],
         ]},
         { icon: "🧾", title: "Engineer timesheets & invoices (admin)", perms: ["TimesheetAdmin"], steps: [
@@ -319,16 +320,21 @@
         { icon: "🧮", title: "Enter the engineers' hours (Daily Labour)", perms: ["LabourLog"], intro: "Each morning, confirm the previous working day for every engineer. This is now their timesheet.", steps: [
           ["Open <b>Daily Labour</b>. It opens on the last working day with a card per engineer, already filled with what the portal holds — SiteLog scans, job-app times and the Start/End my day presses. Every time is labelled with where it came from."],
           ["From the <b>van tracker</b>, type the time they <b>left home</b> and <b>got home</b>, check each site's in and out times, and add the miles for each journey. Pick the <b>job</b> for each stop so the cost goes to the right job."],
-          ["Press <b>✓ Confirm day</b> when the card is right (or <b>🚫 Didn't work</b>). Everything you type saves by itself as a draft; only a confirmed day counts. A card tells you what it still needs before it can be confirmed."],
+          ["Press <b>✓ Confirm day</b> when the card is right. Everything you type saves by itself as a draft; only a confirmed day counts. A card tells you what it still needs before it can be confirmed."],
+          ["If they weren't in, press <b>🚫 Wasn't in</b> and pick the reason — Unpaid leave, Sick, Paternity leave and so on. Someone who works every day <b>must</b> have a reason; a paid reason (such as College / training) asks for the hours. <b>Holiday is never picked here</b>: once their holiday is approved in the Holidays system, the day shows it by itself."],
+          ["<b>Reminders</b> — while a working day that has gone still has hours to enter, the portal shows a pop-up and sends a notification to your phone every hour from 8am to 5pm. <b>Enter them now</b> takes you straight to that day; <b>Remind me in an hour</b> hides it for an hour. It stops as soon as everyone has their day or a reason."],
           ["<b>❓ Queried</b> — if an engineer has queried a day it shows at the top of that day and on their card. Correct the day if they're right, type a reply and press <b>✓ Answered</b>; they get a notification."],
           ["On <b>Weekly payroll</b> you can see the whole week. Once a director approves it the week is locked — you can no longer change a day, and the sheet then shows the pay so payroll can be run from it."],
         ]},
         { icon: "✅", title: "Approve the week (directors)", perms: ["__fullOnly"], steps: [
           ["Open <b>Daily Labour → Weekly payroll</b>. The sheet lists every engineer (employed, then self-employed) with days, hours, overtime, leave, fuel and pay, and the <b>office staff</b> hours from their clock underneath."],
+          ["From <b>Monday 7am</b> you get a pop-up and a phone notification (repeated every two hours until 5pm) while last week is not approved. <b>Open the week</b> takes you straight to it."],
           ["Anything still outstanding is listed before you approve: days not confirmed, queries not answered, office timers still running or finish times not confirmed."],
-          ["Press <b>✓ Approve this week</b>. That freezes the sheet and locks it for everyone: the office can't change a day, office staff can't change their finish times, and engineers can no longer query. Self-employed engineers are told they can now send their invoice."],
+          ["<b>Every working day accounted for</b> — anyone on the <b>✓ Everyday</b> list must have each working day confirmed, a holiday from the Holidays system, or a reason (Sick, Unpaid leave…). Blank days are listed in red, each one a link to that day, and the week <b>can't be approved</b> until they are cleared."],
+          ["<b>Where this week's labour went</b> sits under the sheet: the week's labour cost, then each project, job and site with what was spent on it — time on site, driving and fuel — biggest first. Tap one to see who was on it; the link opens everything that job has cost."],
+          ["Press <b>✓ Approve this week</b>. That freezes the sheet and locks it for everyone: the office can't change a day, office staff can't change their finish times, and engineers can no longer query. Everyone on the sheet is told their hours are locked in. Self-employed engineers are told to send their invoice — or, if they have <b>auto-invoice</b> on, their invoice is made and sent in there and then (the sheet shows the invoice number against their name)."],
           ["If something has to change afterwards, a director can still edit the day; the sheet then shows it has changed and asks you to <b>Re-approve</b>."],
-          ["The switch-over date is under <b>People → settings</b> (“The office enters the hours from the week of”)."],
+          ["Under <b>People → settings</b>: the switch-over date (“The office enters the hours from the week of”), the <b>every working day accounted for</b> rule and the list of reasons someone wasn't in (add your own; tick <b>paid</b> where the day is paid), and the three reminders — office, directors, and telling people their hours are locked in."],
         ]},
       ]},
 
