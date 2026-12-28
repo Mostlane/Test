@@ -12172,7 +12172,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     name: x.name,
     company: x.company,
     role: "SiteLog",
-    reason: "on SiteLog today" + (x.first ? " " + x.first + (x.last ? "\u2013" + x.last : "") : "")
+    reason: "scanned in on SiteLog" + (x.first ? " " + x.first + (x.last ? "\u2013" + x.last : "") : "")
   });
   return { days, suggestions };
 }

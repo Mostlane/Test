@@ -360,7 +360,7 @@
     <div id="offLine"></div>
     <div id="noneLine"></div>
     <div id="suggestBox"></div>
-    <div class="hint">Pin someone (📌) to keep them on the list every day. Use “Add someone” for a day the portal didn’t spot, and “Didn’t work” for a booking that didn’t happen.</div>
+    <div class="hint">Pin someone (📌) to keep them on the list every day. Use “Add someone” for a day the portal didn’t spot, and “Wasn’t in” for a booking that didn’t happen.</div>
   </section>
 
   <!-- CALENDAR -->
@@ -1123,11 +1123,15 @@
     return out+side;
   }
   function evLine(tag,val,good){ return '<div class="evline"><span class="tag">'+tag+'</span><span class="val '+(val?(good?"match":""):"miss")+'">'+(val?esc(val):"—")+'</span></div>'; }
-  function homeNode(title,field,val,d){
-    var needs=(d.missing||[]).some(function(m){return /home/.test(m);});
-    var chip = !val ? (needs?' <span class="src miss">needed</span>':'')
+  function homeChip(val,d,needs){
+    return !val ? (needs?' <span class="src miss">needed</span>':'')
       : d.homeSrc==="dayclock" ? ' <span class="src">▶ day clock</span>'
       : d.homeSrc==="timesheet" ? ' <span class="src amb">🧾 their timesheet</span>' : '';
+  }
+  function homeNeeded(d){ return (d.missing||[]).some(function(m){return /home/.test(m);}); }
+  function homeNode(title,field,val,d){
+    var needs=homeNeeded(d);
+    var chip='<span data-homechip="'+field+'">'+homeChip(val,d,needs)+'</span>';
     return '<div class="node home"><span class="ic">🏠</span><div class="body"><div class="title">'+title+chip+'</div></div>'+
       '<div class="times"><span class="tlab">time</span><input type="time" step="60" value="'+esc(val||"")+'" data-k="'+field+'" class="'+((!val&&needs)?"miss":"")+'"'+(LOCKED?" disabled":"")+'></div></div>';
   }
@@ -1297,7 +1301,7 @@
       } else {
         head='<button type="button" class="sitepick empty" data-pick="'+i+'">🔎 Pick project / incident / site</button>';
       }
-      head+=" "+catSelect(s.cat,i)+srcBadge(s);
+      head+=" "+catSelect(s.cat,i)+'<span data-srcb="'+i+'">'+srcBadge(s)+'</span>';
     } else {
       head='<input type="text" value="'+esc(s.name||"")+'" placeholder="Supplier (e.g. the merchant)…" data-k="name" data-si="'+i+'" style="max-width:220px"'+(LOCKED?" disabled":"")+'>';
     }
@@ -1323,6 +1327,20 @@
       (d.fuel==="none"?"":'<span class="mibox"><input type="number" inputmode="decimal" min="0" max="2000" step="0.1" value="'+esc(mi)+'" placeholder="0" data-mi="'+i+'" aria-label="Miles for this journey"'+(LOCKED?" disabled":"")+'> mi</span>')+'</div>';
   }
   function refreshLegs(card,d){ card.querySelectorAll("[data-leg]").forEach(function(b){ var i=b.dataset.leg, m=legMins(d,i==="home"?"home":+i); b.textContent=(m==null?"—":hm(m)); }); }
+  // The "needed" marks, refreshed in place as you type and after each save — never the values in the boxes.
+  function refreshMarks(card,d){
+    var needs=homeNeeded(d);
+    ["leftHome","gotHome"].forEach(function(k){
+      var inp=card.querySelector('.cbody input[data-k="'+k+'"]'); if(!inp) return;
+      inp.classList.toggle("miss",!inp.value&&needs);
+      var ch=card.querySelector('[data-homechip="'+k+'"]'); if(ch) ch.innerHTML=homeChip(inp.value,d,needs);
+    });
+    (d.stops||[]).forEach(function(s,i){
+      var out=card.querySelector('.cbody input[data-k="leave"][data-si="'+i+'"]'); if(out) out.classList.toggle("miss",!(s.leave||s.mins>0));
+      var sb=card.querySelector('[data-srcb="'+i+'"]'); if(sb) sb.innerHTML=srcBadge(s);
+    });
+    var cf=card.querySelector('[data-act="confirm"]'); if(cf) cf.classList.toggle("dim",!!(d.missing&&d.missing.length));
+  }
   function row(k,v){ return '<div class="r"><span class="k">'+k+'</span><span class="v tnum">'+v+'</span></div>'; }
 
   function wireCard(card,d){
@@ -1330,7 +1348,7 @@
       var k=inp.dataset.k, si=inp.dataset.si;
       if(si!=null){ var s=d.stops[+si]; if(!s) return; s[k]=inp.value; if(k==="leave"&&inp.value) inp.classList.remove("miss"); var du=card.querySelector('[data-dur="'+si+'"]'); if(du) du.textContent=durText(s); }
       else { d[k]=inp.value; d.homeSrc=""; }
-      refreshLegs(card,d);
+      refreshLegs(card,d); refreshMarks(card,d);
       markDirty(d);
     }; });
     card.querySelectorAll(".cbody input[data-mi]").forEach(function(inp){ inp.oninput=function(){
@@ -1523,7 +1541,7 @@
     if(q(".csum .pay")) q(".csum .pay").textContent=sumPay(d);
     if(q(".flags")) q(".flags").innerHTML=flagsHtml(d);
     var tot=q(".tot"); if(tot){ tot.innerHTML=totHtml(d); var nl=tot.querySelector("[data-nolunch]"); if(nl) nl.onchange=function(){ d.noLunch=nl.checked; markDirty(d); }; }
-    refreshLegs(card,d);
+    refreshLegs(card,d); refreshMarks(card,d);
     card.querySelectorAll("[data-hint]").forEach(function(el){ var i=+el.dataset.hint, s=(d.stops||[])[i]; if(s) el.innerHTML=hintHtml(s,i); });
     wireHints(card,d);
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
