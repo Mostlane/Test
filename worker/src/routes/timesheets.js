@@ -1333,12 +1333,53 @@ async function timesheetDoneFor(env, tid, username, monday, cfg) {
   if (gaps.count > 0) return false;
   return weekHasContent(days);
 }
+// ── Office-entered weeks (Daily Labour replaces the engineer's own timesheet) ─
+// From the Monday set in Daily Labour → People → settings, an engineer's hours
+// are ENTERED BY THE OFFICE (Daily Labour) and approved by a director. Their own
+// timesheet is view-only for those weeks: nothing here saves, the day-end sheet
+// doesn't ask, and a self-employed invoice is made from the APPROVED hours.
+// (Read straight from Daily Labour's config row — no import of labour.js, which
+// already imports this module.)
+async function officeEntryFrom(env, tid) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE key=?").bind(`labour:cfg:${tid}`).first();
+    const d = row && row.value ? (JSON.parse(row.value) || {}).officeEntryFrom : "";
+    return isDateStr(d) ? mondayOf(d) : "";
+  } catch { return ""; }
+}
+const OFFICE_ENTERED_MSG = "Your hours for this week are entered by the office — there is nothing to fill in. Use Query on a day if something looks wrong.";
+// …and the office no longer edits or approves an engineer timesheet for those weeks: one sign-off, in Daily Labour.
+const OFFICE_ADMIN_MSG = "From this week engineers' hours are entered and approved in Daily Labour — open Daily Labour → Weekly payroll.";
+// Has a director approved that week in Daily Labour — and is this person on it?
+async function approvedLabourWeek(env, tid, monday, username) {
+  try {
+    const wk = await env.DB.prepare("SELECT status, data, approved_at FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, monday).first();
+    if (!wk || !wk.status || wk.status === "open") return null;
+    let row = null;
+    try { row = ((JSON.parse(wk.data || "{}") || {}).sheet || []).find(p => String(p.username || "").toLowerCase() === String(username).toLowerCase()) || null; } catch {}
+    return { status: wk.status, approvedAt: wk.approved_at, onSheet: !!(row && (row.worked || row.leaveHours)) };
+  } catch { return null; }   // no Daily Labour tables yet = nothing approved
+}
 // The caller's reminder state for a week — the ONE source for /ts/outstanding,
-// the push sweep and the blocking gate.
-async function reminderStateFor(env, tid, cfg, username, monday) {
+// the push sweep and the blocking gate. `from` = officeEntryFrom, when the
+// caller already has it (the sweep asks once for everyone).
+async function reminderStateFor(env, tid, cfg, username, monday, from) {
   const mode = await reminderModeFor(env, tid, cfg, username);
   const dl = tsDeadlineFor(monday, cfg);
   const base = { mode, week: monday, dueAt: dl.iso, dueLabel: dl.label, overdue: Date.now() > dl.ms };
+  if (from === undefined) from = await officeEntryFrom(env, tid);
+  if (from && monday >= from) {
+    // The office enters the hours — there is nothing for the engineer to
+    // complete. A self-employed person owes their invoice only once a director
+    // has approved the week, and has a clear day from the approval to send it.
+    const none = { ...base, due: false, overdue: false, officeEntered: true };
+    if (mode !== "invoice" || !remindersEnabled(cfg)) return none;
+    if (await invoiceFor(env, tid, username, monday)) return none;
+    const ap = await approvedLabourWeek(env, tid, monday, username);
+    if (!ap || !ap.onSheet) return none;
+    const dueMs = Math.max(dl.ms, (Date.parse(ap.approvedAt) || Date.now()) + 24 * 3600e3);
+    return { ...base, dueAt: new Date(dueMs).toISOString(), due: true, overdue: Date.now() > dueMs, officeEntered: true };
+  }
   if (mode === "off" || !remindersEnabled(cfg)) return { ...base, due: false };
   const done = mode === "invoice"
     ? !!(await invoiceFor(env, tid, username, monday))
@@ -1427,14 +1468,16 @@ export async function sweepTimesheetReminders(env, tid = 1) {
     const slot = prevMon + ":" + L.date;
     if (sent.includes(slot)) return;
     const { results: users } = await env.DB.prepare("SELECT username FROM users WHERE tenant_id=? AND status='Active'").bind(tid).all();
+    const entryFrom = await officeEntryFrom(env, tid);
     for (const u of users || []) {
-      const st = await reminderStateFor(env, tid, cfg, u.username, prevMon);
+      const st = await reminderStateFor(env, tid, cfg, u.username, prevMon, entryFrom);
       if (st.mode === "off" || !st.due) continue;
       const inv = st.mode === "invoice";
       await sendToUser(env, tid, u.username, {
         title: inv ? "Invoice due" : "Timesheet due",
         body: inv
-          ? "Last week's invoice hasn't been sent in — submit it on your timesheet by " + dl.label + "."
+          ? (st.officeEntered ? "Last week's hours are approved — check them and send your invoice from your timesheet."
+            : "Last week's invoice hasn't been sent in — submit it on your timesheet by " + dl.label + ".")
           : "Last week's timesheet still needs completing — enter your hours by " + dl.label + ".",
         url: "/engineer-timesheet.html?week=" + prevMon, tag: "ts-due:" + prevMon
       });
@@ -1708,6 +1751,92 @@ function buildInvoicePdf({ number, name, details, company, monday, days, eff, to
   return doc.bytes();
 }
 
+// The invoice for an OFFICE-ENTERED week. Every figure is the one a director
+// approved in Daily Labour (the frozen sheet row + its day lines) — nothing is
+// recalculated here, so the invoice can never differ from the approved sheet.
+function buildSheetInvoicePdf({ number, name, details, company, monday, row, lines, miles, labour, mileagePay, total, approvedBy, approvedAt }) {
+  const doc = new PdfDoc();
+  const L = 48, R = 547;
+  let y = 64;
+  doc.text(L, y, "INVOICE", { size: 22, bold: true });
+  doc.text(R, y - 8, "Invoice no. " + number, { size: 12, bold: true, alignRight: true });
+  doc.text(R, y + 8, "Date: " + fmtDate(new Date().toISOString().slice(0, 10)), { size: 10, alignRight: true, grey: true });
+  y += 34;
+  doc.text(L, y, "From", { size: 9, grey: true }); doc.text(R, y, "To", { size: 9, grey: true, alignRight: true });
+  y += 14;
+  const fromLines = (details && details.length ? details : [name]).slice(0, 6);
+  doc.text(L, y, String(fromLines[0]).slice(0, 60), { size: 11, bold: true });
+  const toLines = String(company || "Mostlane").split(/\n/).filter(Boolean);
+  let ty = y;
+  for (const ln of toLines) { doc.text(R, ty, ln.trim(), { size: ty === y ? 11 : 10, bold: ty === y, alignRight: true }); ty += 14; }
+  for (const ln of fromLines.slice(1)) { y += 14; doc.text(L, y, String(ln).slice(0, 60), { size: 10 }); }
+  y = Math.max(y, ty - 14) + 24;
+  doc.text(L, y, "Week: " + fmtDate(monday) + " – " + fmtDate(weekDays(monday)[6]), { size: 10, bold: true });
+  y += 16; doc.hr(L, y, R); y += 16;
+
+  const cDate = L, cDesc = L + 78, cHours = 425, cAmt = R;
+  doc.text(cDate, y, "Date", { size: 9, bold: true, grey: true });
+  doc.text(cDesc, y, "Details", { size: 9, bold: true, grey: true });
+  doc.text(cHours, y, "Hours", { size: 9, bold: true, grey: true, alignRight: true });
+  doc.text(cAmt, y, "Amount", { size: 9, bold: true, grey: true, alignRight: true });
+  y += 6; doc.hr(L, y, R, { grey: true }); y += 15;
+
+  const fitDesc = (s, max) => { let t = String(s || ""); while (t && textWidth(t, 10) > max) t = t.slice(0, -1); return t; };
+  const hourly = row.rateType !== "day";
+  for (const ln of lines || []) {
+    doc.text(cDate, y, new Date(ln.date + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }), { size: 10 });
+    if (ln.kind === "leave") {
+      doc.text(cDesc, y, fitDesc("Leave — " + ln.desc, cHours - cDesc - 40), { size: 10 });
+      doc.text(cHours, y, ln.hours + " h", { size: 10, alignRight: true });
+    } else {
+      doc.text(cDesc, y, fitDesc(ln.desc || "Site work", cHours - cDesc - 40), { size: 10 });
+      doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
+      if (hourly && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
+    }
+    y += 15;
+    if (ln.kind !== "leave" && ln.fuel > 0) {
+      doc.text(cDesc, y, fitDesc("Mileage — " + round1(ln.miles || 0) + " mi", cHours - cDesc - 40), { size: 10, grey: true });
+      doc.text(cAmt, y, money(ln.fuel), { size: 10, alignRight: true, grey: true });
+      y += 15;
+    }
+    if (y > 720) { doc.newPage(); y = 60; }
+  }
+  y += 4; doc.hr(L, y, R); y += 18;
+  const cTot = 280;
+  const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
+  const hours = p2((row.paidMins || 0) / 60), otH = p2((row.otMins || 0) / 60), normH = p2(hours - otH);
+  const pay = p2(row.pay), otPay = p2(row.otPay), rate = Number(row.rate) || 0, mult = Number(row.otMult) || 0;
+  if (!hourly) {
+    doc.text(cTot, y, "Labour: " + (row.worked || 0) + " day(s)" + (rate ? " @ " + money(rate) : ""), { size: 10 });
+    doc.text(cAmt, y, money(pay), { size: 10, alignRight: true }); y += 16;
+  } else if (otH > 0) {
+    doc.text(cTot, y, "Labour: " + normH + " h" + (rate ? " @ " + money(rate) + "/h" : ""), { size: 10 });
+    doc.text(cAmt, y, money(p2(pay - otPay)), { size: 10, alignRight: true }); y += 16;
+    doc.text(cTot, y, "Overtime: " + otH + " h" + (rate && mult ? " @ " + money(p2(rate * mult)) + "/h (" + mult + "×)" : ""), { size: 10 });
+    doc.text(cAmt, y, money(otPay), { size: 10, alignRight: true }); y += 16;
+  } else {
+    doc.text(cTot, y, "Labour: " + hours + " h" + (rate ? " @ " + money(rate) + "/h" : ""), { size: 10 });
+    doc.text(cAmt, y, money(pay), { size: 10, alignRight: true }); y += 16;
+  }
+  if (p2(row.leavePay) > 0) {
+    doc.text(cTot, y, "Holiday / leave: " + (row.leaveHours || 0) + " h", { size: 10 });
+    doc.text(cAmt, y, money(p2(row.leavePay)), { size: 10, alignRight: true }); y += 16;
+  }
+  if (mileagePay > 0) {
+    doc.text(cTot, y, "Mileage: " + miles + " mi", { size: 10 });
+    doc.text(cAmt, y, money(mileagePay), { size: 10, alignRight: true }); y += 16;
+  }
+  y += 6;
+  doc.text(cTot, y, "TOTAL", { size: 12, bold: true });
+  doc.text(cAmt, y, money(total || 0), { size: 12, bold: true, alignRight: true });
+  y += 30;
+  const when = approvedAt ? fmtDate(String(approvedAt).slice(0, 10)) : "";
+  doc.text(L, y, "Hours entered by the office and approved" + (approvedBy ? " by " + approvedBy : "") + (when ? " on " + when : "") + ".", { size: 8, grey: true });
+  y += 11;
+  doc.text(L, y, "Generated via the Mostlane Portal on " + new Date().toISOString().slice(0, 10) + ".", { size: 8, grey: true });
+  return doc.bytes();
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────────
 export async function handle(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
@@ -1739,6 +1868,9 @@ export async function handle(request, env, ctx, url, sess) {
   const me = sess.user.username;
   await ensureTables(env);
   const cfg = await getCfg(env, tid);
+  // From this Monday the office enters engineers' hours (see officeEntryFrom).
+  const entryFrom = await officeEntryFrom(env, tid);
+  const officeWeek = monday => !!entryFrom && monday >= entryFrom;
 
   // A TimesheetAdmin can VIEW another engineer's timesheet read-only via ?user=.
   // Only the GET reads below honour it; every write always acts as the caller.
@@ -1803,6 +1935,15 @@ export async function handle(request, env, ctx, url, sess) {
   if (sub === "/my" && method === "GET") {
     const who = await viewUser();
     const monday = mondayOf(isDateStr(q.get("week")) ? q.get("week") : new Date().toISOString().slice(0, 10));
+    if (officeWeek(monday)) {
+      // The office enters this week — the page shows it from GET /labour/my.
+      const inv0 = await invoiceFor(env, tid, who, monday);
+      return json({ ok: true, week: monday, officeEntered: true, officeEntryFrom: entryFrom, days: {}, auto: {}, holidays: {}, bank: {}, jobMeta: {},
+        approval: null, locked: true, viewingUser: who !== me ? who : null, remindersOn: remindersEnabled(cfg), due: null, missingHours: [],
+        totals: null, autoMileage: null, commuteByDate: {},
+        invoice: inv0 ? { id: inv0.id, number: inv0.number, total: inv0.total, at: inv0.at,
+          url: await signedFileUrl(env, url.origin, "/ts/invoice-file", inv0.r2_key) } : null }, {}, env, request);
+    }
     const u = await userRow(env, tid, who);
     const eff = effectiveCfg(cfg, u);
     const { days, savedAt, approval } = await loadWeek(env, tid, who, monday);
@@ -1814,6 +1955,7 @@ export async function handle(request, env, ctx, url, sess) {
     const am = await applyAutoMileage(env, tid, who, monday, days, eff, cfg.defaults.basePostcode);
     const gaps = await timesheetGaps(env, tid, who, monday, cfg);
     return json({ ok: true, week: monday, days, savedAt, auto, holidays, bank, jobMeta, approval, locked: !!approval,
+      officeEntered: false, officeEntryFrom: entryFrom,
       viewingUser: who !== me ? who : null, remindersOn: remindersEnabled(cfg),
       due: { at: gaps.dueAt, label: gaps.dueLabel, overdue: gaps.overdue }, missingHours: gaps.missing,
       totals: weekTotals(am.days, eff), autoMileage: am.auto, commuteByDate: commuteMap(am.days),
@@ -1830,6 +1972,7 @@ export async function handle(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     if (!isDateStr(b.week)) return error("week (Monday, YYYY-MM-DD) required", 400, env, request);
     const monday = mondayOf(b.week);
+    if (officeWeek(monday)) return json({ ok: false, error: OFFICE_ENTERED_MSG, officeEntered: true }, { status: 409 }, env, request);
     if (await invoiceFor(env, tid, me, monday))
       return error("This week has already been invoiced — ask the office to remove the invoice first.", 409, env, request);
     { const { approval } = await loadWeek(env, tid, me, monday);
@@ -1875,6 +2018,10 @@ export async function handle(request, env, ctx, url, sess) {
     const who = await viewUser();
     const date = isDateStr(q.get("date")) ? q.get("date") : new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
     const monday = mondayOf(date);
+    // The office enters this week: the day-end sheet has nothing to ask.
+    if (officeWeek(monday)) return json({ ok: true, date, week: monday, officeEntered: true, officeEntryFrom: entryFrom, start: "", finish: "", autoStart: "", autoFinish: "",
+      travelHome: false, note: "", jobs: [], notAttended: [], confirmed: { at: null, by: "office" }, locked: true, lockReason: "office",
+      viewingUser: who !== me ? who : null }, {}, env, request);
     const u = await userRow(env, tid, who);
     const eff = effectiveCfg(cfg, u);
     const { days, approval } = await loadWeek(env, tid, who, monday);
@@ -1912,6 +2059,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (!isDateStr(b.date)) return error("date (YYYY-MM-DD) required", 400, env, request);
     const date = b.date;
     const monday = mondayOf(date);
+    if (officeWeek(monday)) return json({ ok: false, error: OFFICE_ENTERED_MSG, officeEntered: true }, { status: 409 }, env, request);
     if (await invoiceFor(env, tid, me, monday))
       return error("This week has already been invoiced — ask the office to remove the invoice first.", 409, env, request);
     const { days, approval } = await loadWeek(env, tid, me, monday);
@@ -2322,6 +2470,31 @@ export async function handle(request, env, ctx, url, sess) {
     if (!isSelfEmployed(u)) return error("Invoices are only for self-employed engineers.", 403, env, request);
     const existing = await invoiceFor(env, tid, me, monday);
     if (existing) return error("Invoice " + existing.number + " already exists for this week.", 409, env, request);
+    if (officeWeek(monday)) {
+      // The office entered this week: the invoice is made from the hours a
+      // director APPROVED in Daily Labour — every figure is the approved one.
+      const { approvedWeekFor } = await import("./labour.js");
+      const ap = await approvedWeekFor(env, tid, me, monday);
+      if (!ap.approved) return error("Your hours for this week haven't been approved yet — you can send your invoice once a director has approved them.", 409, env, request);
+      const row = ap.row;
+      if (!row || !(row.worked || row.leaveHours)) return error("There are no approved hours for you this week.", 400, env, request);
+      if (row.noCost) return error("This week isn't paid by Mostlane directly — speak to the office.", 400, env, request);
+      if (row.noRate) return error("No pay rate is set for you — ask the office to add it, then the week needs approving again.", 400, env, request);
+      const p2 = n => Math.round((Number(n) || 0) * 100) / 100;
+      const labour = p2(row.total != null ? row.total : row.pay), mileagePay = p2(row.fuel), total = p2(labour + mileagePay);
+      const miles = round1(ap.lines.reduce((t, l) => t + (Number(l.miles) || 0), 0));
+      const effI = effectiveCfg(cfg, u);
+      const number = await nextInvoiceNumber(env, tid, me, effI);
+      const pdf = buildSheetInvoicePdf({ number, name: displayName(u), details: effI.details, company: cfg.defaults.company, monday,
+        row, lines: ap.lines, miles, labour, mileagePay, total, approvedBy: ap.approvedBy, approvedAt: ap.approvedAt });
+      const key = `${INV_PREFIX(tid)}${encodeURIComponent(me)}/INV-${number}-${monday}.pdf`;
+      await env.JOB_FILES.put(key, pdf, { httpMetadata: { contentType: "application/pdf" },
+        customMetadata: { by: me, number: String(number), week: monday, at: new Date().toISOString(), source: "daily-labour" } });
+      await env.DB.prepare(
+        "INSERT INTO eng_invoices (tenant_id, username, number, week, hours, miles, labour, mileage, total, r2_key, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+      ).bind(tid, me, number, monday, p2((row.paidMins || 0) / 60), miles, labour, mileagePay, total, key, new Date().toISOString()).run();
+      return json({ ok: true, number, total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", key) }, {}, env, request);
+    }
     // A rate sent with the request is remembered (first-time setup).
     if (b.rate != null) { const n = parseFloat(b.rate); if (isFinite(n) && n > 0) {
       const mine = cfg.byUser[me] || (cfg.byUser[me] = {}); mine.rate = n;
@@ -2555,13 +2728,14 @@ export async function handle(request, env, ctx, url, sess) {
             url: await signedFileUrl(env, url.origin, "/ts/invoice-file", inv.r2_key) } : null });
       }));
       const bank = await bankHolidaysInRange(env, tid, monday, weekDays(monday)[6]);
-      return json({ ok: true, week: monday, days: weekDays(monday), users: out, bank }, {}, env, request);
+      return json({ ok: true, week: monday, days: weekDays(monday), users: out, bank, officeEntered: officeWeek(monday), officeEntryFrom: entryFrom }, {}, env, request);
     }
 
     if (sub === "/admin/save" && method === "POST") {
       const b = await request.json().catch(() => ({}));
       if (!b.username || !isDateStr(b.week)) return error("username and week required", 400, env, request);
       const monday = mondayOf(b.week);
+      if (officeWeek(monday)) return json({ ok: false, error: OFFICE_ADMIN_MSG, officeEntered: true }, { status: 409 }, env, request);
       if (await invoiceFor(env, tid, b.username, monday))
         return error("That week is invoiced — delete the invoice first if it needs correcting.", 409, env, request);
       { const cur = await loadWeek(env, tid, b.username, monday);
@@ -2581,6 +2755,7 @@ export async function handle(request, env, ctx, url, sess) {
       const b = await request.json().catch(() => ({}));
       if (!b.username || !isDateStr(b.week)) return error("username and week required", 400, env, request);
       const monday = mondayOf(b.week);
+      if (officeWeek(monday)) return json({ ok: false, error: OFFICE_ADMIN_MSG, officeEntered: true }, { status: 409 }, env, request);
       const note = String(b.note || "").slice(0, 500);
       // Every leave / bank-holiday / shutdown day must carry an admin paid-hours
       // figure before the week can be approved (so every day is fully logged).
@@ -2607,6 +2782,7 @@ export async function handle(request, env, ctx, url, sess) {
       const b = await request.json().catch(() => ({}));
       if (!b.username || !isDateStr(b.week)) return error("username and week required", 400, env, request);
       const monday = mondayOf(b.week);
+      if (officeWeek(monday)) return json({ ok: false, error: OFFICE_ADMIN_MSG, officeEntered: true }, { status: 409 }, env, request);
       await env.DB.prepare("UPDATE eng_timesheets SET approved_at=NULL, approved_by=NULL WHERE tenant_id=? AND week=? AND username=?").bind(tid, monday, b.username).run();
       ctx?.waitUntil(sendToUser(env, tid, b.username, {
         title: "Timesheet re-opened", body: `Your week of ${fmtDate(monday)} has been re-opened by the office — you can edit it again.`,
