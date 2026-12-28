@@ -1364,7 +1364,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
           if (hours == null) p.leaveMissing++;
           else { const e = P.effOf(d.username); p.leaveHours += hours; if (e.rate && e.rateType !== "day") p.leavePay += hours * e.rate; }
         }
-        p.perDay[d.day] = { status: "none", absence: ab.label, paid: !!ab.paid, hours };
+        p.perDay[d.day] = { status: "none", absence: ab.label, absenceId: ab.type, paid: !!ab.paid, hours };
       } else p.perDay[d.day] = { status: "none" };
     }
     else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
@@ -1397,7 +1397,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.leaveDays += half ? 0.5 : 1;
       if (hours == null) p.leaveMissing++;
       else { p.leaveHours += hours; if (e.rate && e.rateType !== "day") p.leavePay += hours * e.rate; }
-      p.perDay[date] = { status: "off", leave: type, half, hours };
+      p.perDay[date] = { status: "off", leave: type, half, hours, bank: !!bh };
     }
   }
   const sheet = [...people.values()].filter(p => p.worked || p.pending || p.leaveDays || p.absDays).map(p => {
@@ -1417,8 +1417,18 @@ const fingerprint = sh => JSON.stringify([((sh && sh.sheet) || []).map(p => [lc(
 // = auto-stopped days whose finish the person has not confirmed yet.
 async function officeRows(env, tid, weekStart) {
   const { officeWeekSummary } = await import("./office.js");
+  // `days` (clocked seconds per date) and `holidays` (approved leave per date)
+  // are frozen with the sheet too — the Xero payroll feed sends a line per day.
   return ((await officeWeekSummary(env, tid, weekStart)).users || []).map(u => ({ username: u.username, name: u.name,
-    clocked: u.total || 0, leave: u.holidayTotal || 0, paid: u.paidTotal || 0, open: !!u.open, awaiting: u.awaiting || 0 }));
+    clocked: u.total || 0, leave: u.holidayTotal || 0, paid: u.paidTotal || 0, open: !!u.open, awaiting: u.awaiting || 0,
+    days: u.days || {}, holidays: u.holidays || {} }));
+}
+
+// What the Xero payroll feed (routes/xeropayroll.js) needs from this module's
+// settings: the reasons list (which ones are paid) and the switch-over week.
+export async function feedInfo(env, tid) {
+  const cfg = await getCfg(env, tid);
+  return { absenceTypes: cfg.absenceTypes, officeEntryFrom: cfg.officeEntryFrom || "" };
 }
 
 // ── Queries: an engineer says a day the office entered for them is wrong ────
@@ -2743,6 +2753,12 @@ export async function handle(request, env, ctx, url, sess) {
         })();
         if (ctx && ctx.waitUntil) ctx.waitUntil(tell); else await tell;
       }
+    }
+    // Xero payroll feed: does nothing unless a director has switched it on AND
+    // chosen "send automatically on approval" (routes/xeropayroll.js).
+    if (officeEntered) {
+      const feed = (async () => { try { const x = await import("./xeropayroll.js"); await x.onApproved(env, tid, weekStart, me); } catch (e) { console.error("xero payroll feed:", e); } })();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(feed); else await feed;
     }
     return reply({ ok: true, weekStart, status: "approved", notified, autoInvoices, staleInvoices }, 200, `Approved the payroll sheet for the week of ${niceDay(weekStart)}`);
   }

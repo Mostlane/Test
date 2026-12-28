@@ -944,6 +944,19 @@ CREATE TABLE IF NOT EXISTS labour_queries (
 );
 CREATE INDEX IF NOT EXISTS idx_labour_queries_day ON labour_queries (tenant_id, day);
 
+-- Xero payroll feed (routes/xeropayroll.js) — one row per timesheet the portal has
+-- sent to Xero Payroll: id = "<tid>:<xero employee id>:<pay week start>".
+-- status sent | draft | removed | failed. hash = the lines that were sent, so a
+-- re-send of the same hours does nothing. The feed is OFF unless app_config
+-- xero:payroll:<tid> has enabled:true.
+CREATE TABLE IF NOT EXISTS xero_timesheets (
+  id TEXT PRIMARY KEY, tenant_id INTEGER, username TEXT, employee_id TEXT,
+  period_start TEXT, period_end TEXT, timesheet_id TEXT, status TEXT,
+  hash TEXT, lines TEXT, hours REAL, week TEXT,
+  sent_at TEXT, sent_by TEXT, error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_xero_ts_period ON xero_timesheets (tenant_id, period_start);
+
 -- Daily Labour asks "what was booked / worked on this day" on every day load and
 -- every job-picker search — indexed so it reads that day's rows, not the table.
 CREATE INDEX IF NOT EXISTS idx_sla_jobs_sched ON sla_jobs (tenant_id, scheduled_at);
