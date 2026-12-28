@@ -456,5 +456,81 @@ r = await LF(OFF, "/receipt", { username: SOL, date: TODAY, amount: 7.2, kind: "
 ok("a receipt added before the switch-over week is paid with the first week the office enters", r.j.ok && r.j.paidWith === add(NOWWK, 7) && r.j.receipt.week === add(NOWWK, 7), r.j);
 await L(DIR, "POST", "/config", { officeEntryFrom: WK });
 
+// ═══ someone whose work is nearly all price work, at a usual price ══════════
+// A director sets their usual price for a job once, and that nearly all their
+// work is price work. Every job of theirs then STARTS as price work at that
+// price: the office just confirms the day, and nobody types the figure again.
+person("Remy", "Rates", "field", "Self Employed"); perm.run("Remy Rates", "EngTimesheet");
+const REMY = "Remy Rates", W2 = add(WK, -14), W2TUE = add(W2, 1), W2WED = add(W2, 2), W2THU = add(W2, 3);
+db.prepare("INSERT INTO sla_jobs (id,tenant_id,helpdesk_ref,description,status,assigned_to,site_code,scheduled_at,created_at,data) VALUES ('J9',1,'32001','Fixed wire test','Scheduled','Remy Rates','0217',?,?,?)")
+  .run(W2 + "T09:00:00.000Z", W2 + "T08:00:00.000Z", JSON.stringify({ siteName: "Bearwood Store", siteCode: "0217", postcode: "BH1 1AA", assignedEngineers: ["Remy Rates"] }));
+r = await L(OFF, "POST", "/person", { username: REMY, priceUsual: 350 });
+ok("the office can't set someone's usual price", r.status === 403);
+r = await L(DIR, "POST", "/person", { username: REMY, priceUsual: -5 });
+ok("a usual price has to be a real amount", r.status === 400);
+r = await L(DIR, "POST", "/person", { username: REMY, priceUsual: 350 });
+ok("a director sets a usual price for a job — which sets them up for price work", r.j.ok && r.j.person.priceUsual === 350 && r.j.person.priceWork === true && r.j.person.priceAlways === false, r.j.person);
+r = await L(DIR, "POST", "/person", { username: REMY, priceAlways: true });
+ok("…and that nearly all their work is price work", r.j.ok && r.j.person.priceAlways === true, r.j.person);
+r = await L(OFF, "GET", "/people");
+let rp = (r.j.people || []).find(x => x.username === REMY);
+ok("the office sees that they are on price work, never the figure", rp && rp.priceWork === true && rp.priceAlways === true && !("priceUsual" in rp), rp);
+
+d = await cardOf(OFF, W2, REMY);
+ok("their booked job arrives already ticked as price work, with the price in — and no figure for the office", d && d.stops.length === 1 && d.stops[0].price === true && d.stops[0].priceIn === true && !("priceAmt" in d.stops[0]) && d.priceAlways === true && !("priceUsual" in d) && d.missing.length === 0, d && { stops: d.stops, missing: d.missing, pu: d.priceUsual });
+d = await cardOf(DIR, W2, REMY);
+ok("a director sees the usual price on it", d && d.stops[0].priceAmt === 350 && d.priceUsual === 350 && d.computed.pricePay === 350 && d.computed.priceMissing === 0 && !d.needRate, d && { st: d.stops[0], c: d.computed });
+
+pushes.length = 0;
+r = await L(OFF, "POST", "/day", { date: W2, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001" }], fuel: "allowance" } });
+ok("the office confirms the day with nothing typed: no times, no home times, no price", r.j.ok && r.j.status === "ok" && stored(W2, REMY).stops[0].price === true && stored(W2, REMY).stops[0].priceAmt === 350, { r: r.j, st: stored(W2, REMY) });
+ok("…and no director is asked for a price", !pushes.some(p => /Price needed/.test(p.title)), pushes.map(p => p.title));
+ok("…the office still sees no figure in the reply", r.j.day.stops[0].priceIn === true && !("priceAmt" in r.j.day.stops[0]) && r.j.day.computed.pay === undefined);
+
+// the odd job paid by the hour: unticked, and it stays unticked
+r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "save", day: { stops: [{ kind: "site", name: "Harbour Fit-out", code: "P0900", price: false, arrive: "08:00", leave: "12:00" }], leftHome: "07:30", gotHome: "12:30", fuel: "allowance" } });
+ok("a job unticked by hand stays paid by the hour", r.j.ok && stored(W2TUE, REMY).stops[0].price === false && !("priceAmt" in stored(W2TUE, REMY).stops[0]) && !r.j.day.computed.priceN, { st: stored(W2TUE, REMY), c: r.j.day.computed });
+d = await cardOf(OFF, W2TUE, REMY);
+ok("…also when the day is opened again", d && d.stops[0].price === false && (d.missing || []).some(m => /pay rate/.test(m)), d && { st: d.stops[0], missing: d.missing });
+
+// the same job again the next day, added by hand with nothing ticked → price work, usual price
+r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001" }], fuel: "allowance" } });
+ok("a job the office adds by hand starts as price work too", r.j.ok && r.j.status === "ok" && stored(W2TUE, REMY).stops[0].price === true && stored(W2TUE, REMY).stops[0].priceAmt === 350, stored(W2TUE, REMY));
+r = await L(DIR, "GET", "/week?week=" + W2);
+let pl = (r.j.prices || []).filter(x => x.username === REMY);
+ok("the week lists both days at the usual price", pl.length === 2 && pl.every(x => x.amount === 350 && x.usual === true && x.set && x.confirmed), pl);
+ok("…and flags that the same job is priced on two days", !pl[0].again && pl[1].again === W2 && pl[1].day === W2TUE, pl);
+r = await L(OFF, "GET", "/week?week=" + W2);
+ok("…the office sees the flag but no figures", (r.j.prices || []).filter(x => x.username === REMY).every(x => !("amount" in x) && !("usual" in x)) && (r.j.prices || []).some(x => x.again === W2), r.j.prices);
+
+// a director can still price one job differently — and clearing it goes back to the usual
+r = await L(DIR, "POST", "/price", { date: W2TUE, username: REMY, i: 0, amount: 0 });
+ok("a director can make the second day £0 (one price for the job)", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 0 && r.j.day.computed.pricePay === 0 && r.j.day.computed.priceMissing === 0, r.j.day && r.j.day.computed);
+r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001", price: true }], fuel: "allowance" } });
+ok("…a later save by the office keeps the director's figure, not the usual one", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 0, stored(W2TUE, REMY).stops[0]);
+r = await L(DIR, "POST", "/price", { date: W2TUE, username: REMY, i: 0, amount: null });
+ok("clearing a price puts their usual price back", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 350, stored(W2TUE, REMY).stops[0]);
+
+// changing the usual price later never re-prices a day already signed off
+r = await L(DIR, "POST", "/person", { username: REMY, priceUsual: 370 });
+d = await cardOf(DIR, W2, REMY);
+ok("a new usual price leaves a confirmed day as it was signed off", r.j.ok && stored(W2, REMY).stops[0].priceAmt === 350 && d.stops[0].priceAmt === 350 && d.computed.pricePay === 350, d && d.stops[0]);
+r = await L(OFF, "POST", "/day", { date: W2WED, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Hilltop Store", code: "0300" }], fuel: "allowance" } });
+ok("…and the next day entered takes the new one", r.j.ok && stored(W2WED, REMY).stops[0].priceAmt === 370, stored(W2WED, REMY));
+
+// job costs: the price IS the labour cost — no "no pay rate" flag for someone with no hourly rate
+r = await L(DIR, "GET", "/jobcosts?job=J9");
+ok("the job's cost is the prices on it, with no 'no pay rate' flag", r.j.row && Math.abs(r.j.row.wagesSite - 700) < 0.01 && !r.j.row.noRate && (r.j.row.people || []).every(x => !x.noRate) && (r.j.row.byDay || []).every(x => !x.noRate), r.j.row && { w: r.j.row.wagesSite, nr: r.j.row.noRate, people: r.j.row.people, byDay: r.j.row.byDay });
+
+// a usual price WITHOUT "nearly all": only a job ticked as price work takes it
+await L(DIR, "POST", "/person", { username: NIA, priceUsual: 150 });
+r = await L(OFF, "POST", "/day", { date: W2, username: NIA, mode: "save", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", price: true }, { kind: "site", name: "Harbour Fit-out", code: "P0900", arrive: "13:00", leave: "15:00" }], fuel: "allowance" } });
+ok("with a usual price but not 'nearly all', only the ticked job is price work", r.j.ok && stored(W2, NIA).stops[0].priceAmt === 150 && !("price" in stored(W2, NIA).stops[1]), stored(W2, NIA));
+r = await L(DIR, "POST", "/person", { username: NIA, priceUsual: "" });
+ok("a blank usual price takes it off", r.j.ok && r.j.person.priceUsual === null && r.j.person.priceWork === true, r.j.person);
+r = await L(DIR, "POST", "/person", { username: REMY, priceWork: false });
+d = await cardOf(DIR, W2THU, REMY);
+ok("taking someone off price work stops both", r.j.ok && r.j.person.priceWork === false && r.j.person.priceAlways === false && r.j.person.priceUsual === 370 && (!d || !d.priceAlways), r.j.person);
+
 console.log(`\n${n - fail}/${n} passed`);
 process.exit(fail ? 1 : 0);

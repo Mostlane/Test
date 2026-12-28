@@ -224,6 +224,9 @@
   .cattile .cv{font-size:19px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums}
   .cattile .cs{font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
   .costh{font-size:13px;font-weight:800;color:var(--brand);margin:16px 0 8px}
+  /* Weekly payroll sits straight on the page background (the embossed logo): give its notes and headings a light backing so they can be read */
+  #wkWrap .hint{background:rgba(255,255,255,.88);border-radius:8px;padding:6px 10px;color:var(--muted,#55626f)}
+  #wkWrap .costh{display:table;background:rgba(255,255,255,.88);border-radius:8px;padding:3px 10px}
   .wkbanner.bad{background:var(--badbg);border:1px solid var(--badln);color:#7f1d1d}
   .wkbanner.bad b{color:#7f1d1d}
   .wkbanner a{color:inherit;font-weight:700}
@@ -877,8 +880,8 @@
     if(pw.length){
       html+='<div class="costh">Price work this week</div><table class="wktab"><thead><tr><th>Name</th><th>Day</th><th>Job</th><th class="num">Agreed price</th></tr></thead><tbody>';
       pw.forEach(function(x,k){
-        html+='<tr'+((x.confirmed&&!x.set)?' class="pend"':'')+'><td>'+esc(x.name)+'</td><td><a href="#" data-qday="'+esc(x.day)+'">'+esc(fmtShort(x.day))+'</a>'+(x.confirmed?'':' <span class="mini">not confirmed yet</span>')+'</td><td>'+esc((x.ref&&x.ref!==x.site?x.ref+" — ":"")+x.site)+'</td>'+
-          '<td class="num">'+(CANMONEY?'£ <input type="number" class="wkprice" min="0" step="0.01" inputmode="decimal" value="'+(x.amount!=null?x.amount:"")+'" placeholder="to add" data-pk="'+k+'" aria-label="Agreed price">':(x.set?'<span class="rcpill ok">added</span>':'<span class="rcpill pending">a director adds it</span>'))+'</td></tr>';
+        html+='<tr'+((x.confirmed&&!x.set)?' class="pend"':'')+'><td>'+esc(x.name)+'</td><td><a href="#" data-qday="'+esc(x.day)+'">'+esc(fmtShort(x.day))+'</a>'+(x.confirmed?'':' <span class="mini">not confirmed yet</span>')+'</td><td>'+esc((x.ref&&x.ref!==x.site?x.ref+" — ":"")+x.site)+(x.again?' <span class="mini" style="color:var(--warn)">⚠ also priced on '+esc(fmtShort(x.again))+' — one price or two?</span>':'')+'</td>'+
+          '<td class="num">'+(CANMONEY?'£ <input type="number" class="wkprice" min="0" step="0.01" inputmode="decimal" value="'+(x.amount!=null?x.amount:"")+'" placeholder="to add" data-pk="'+k+'" aria-label="Agreed price">'+(x.usual?' <span class="mini">usual</span>':''):(x.set?'<span class="rcpill ok">added</span>':'<span class="rcpill pending">a director adds it</span>'))+'</td></tr>';
       });
       html+='</tbody></table><div class="hint" style="text-align:left">An agreed price is all in — no hours, travel or mileage are paid for that job. '+(CANMONEY?'Type the price and it saves.':'The office marks the job; a director adds the price.')+'</div>';
     }
@@ -1549,7 +1552,7 @@
     var h="", nopc=(s.noPc&&d&&d.milesInfo&&d.fuel!=="none")?'<div class="nopcbar">📮 No postcode for '+esc(s.name||"this stop")+' — the miles to and from it can\'t be worked out.'+(LOCKED?'':' <button type="button" class="pcbtn" data-findpc="'+i+'">🔎 Find the postcode</button>')+'</div>':"";
     if(s.kind==="supplier") return nopc;
     if(s.price) h+='<div class="pricebar"><span>💷 <b>Price work</b> — an agreed price for this job, all in: no hours, travel or mileage are paid for it.</span>'+
-      (CANMONEY?'<span style="margin-left:auto;white-space:nowrap;font-weight:700">Agreed price £ <input type="number" min="0" step="0.01" inputmode="decimal" data-price="'+i+'" value="'+(s.priceAmt!=null&&s.priceAmt!==""?esc(s.priceAmt):"")+'" placeholder="to add" aria-label="Agreed price"></span>'
+      (CANMONEY?'<span style="margin-left:auto;white-space:nowrap;font-weight:700">Agreed price £ <input type="number" min="0" step="0.01" inputmode="decimal" data-price="'+i+'" value="'+(s.priceAmt!=null&&s.priceAmt!==""?esc(s.priceAmt):"")+'" placeholder="to add" aria-label="Agreed price">'+((d&&d.priceUsual&&Number(s.priceAmt)===Number(d.priceUsual))?' <span class="mini" style="font-weight:400">their usual price</span>':'')+'</span>'
         :(s.priceIn?'<span class="rcpill ok" style="margin-left:auto">price added</span>':'<span class="rcpill pending" style="margin-left:auto">a director adds the price</span>'))+'</div>';
     if(s.jobId&&s.jobDesc) h+='<div class="jdesc" title="'+esc(s.jobDesc)+'">'+esc(s.jobDesc)+'</div>';
     if(!s.jobId&&s.sugg&&s.sugg.length&&!LOCKED){
@@ -1623,7 +1626,7 @@
       var ch=card.querySelector('[data-homechip="'+k+'"]'); if(ch) ch.innerHTML=homeChip(inp.value,d,needs);
     });
     (d.stops||[]).forEach(function(s,i){
-      var out=card.querySelector('.cbody input[data-k="leave"][data-si="'+i+'"]'); if(out) out.classList.toggle("miss",!(s.leave||s.mins>0||s.price));
+      var out=card.querySelector('.cbody input[data-k="leave"][data-si="'+i+'"]'); if(out){ var mixedP=s.price&&(d.missing||[]).some(function(m){ return /price-work job/.test(m); }); out.classList.toggle("miss",!(s.leave||s.mins>0||(s.price&&!mixedP))); }
       var sb=card.querySelector('[data-srcb="'+i+'"]'); if(sb) sb.innerHTML=srcBadge(s);
     });
     var cf=card.querySelector('[data-act="confirm"]'); if(cf) cf.classList.toggle("dim",!!(d.missing&&d.missing.length));
@@ -1662,13 +1665,17 @@
       askText((k==="start"?"Start":"Finish")+" postcode for this day","The "+(k==="start"?"first journey starts":"last journey ends")+" here instead of the usual place — for this day only.",function(v){ d.miles=Object.assign({},d.miles||{}); d.miles[k]=v.toUpperCase(); renderDay(); markDirty(d); },
         {placeholder:"e.g. PO15 5RQ",ok:"Use it",max:9,check:function(v){ return PCRE.test(v)?"":"Enter a full postcode, like PO15 5RQ."; }}); }; });
     card.querySelectorAll("[data-mclr]").forEach(function(b){ b.onclick=function(){ d.miles=Object.assign({},d.miles||{}); delete d.miles[b.dataset.mclr]; renderDay(); markDirty(d); }; });
-    card.querySelectorAll("[data-ptog]").forEach(function(cb){ cb.onchange=function(){ var s=d.stops[+cb.dataset.ptog]; if(!s) return; if(cb.checked) s.price=true; else { delete s.price; delete s.priceAmt; delete s.priceIn; } renderDay(); markDirty(d); }; });
+    card.querySelectorAll("[data-ptog]").forEach(function(cb){ cb.onchange=function(){ var s=d.stops[+cb.dataset.ptog]; if(!s) return; if(cb.checked){ s.price=true; if(CANMONEY&&d.priceUsual&&(s.priceAmt==null||s.priceAmt==="")) s.priceAmt=d.priceUsual; }
+      else { if(d.priceAlways) s.price=false; else delete s.price; delete s.priceAmt; delete s.priceIn; }   // someone whose jobs start as price work: remember it was unticked
+      renderDay(); markDirty(d); }; });
     wireRecs(card,d);
     card.querySelectorAll(".cbody select.stopcat").forEach(function(sel){ sel.onchange=function(){ var si=sel.dataset.si; if(si!=null&&d.stops[+si]){ d.stops[+si].cat=sel.value||null; markDirty(d); } }; });
     var fuel=card.querySelector("[data-fuel]"); if(fuel) fuel.querySelectorAll("button").forEach(function(b){ b.disabled=LOCKED; b.onclick=function(){ d.fuel=b.dataset.f; renderDay(); markDirty(d); }; });
     card.querySelectorAll("[data-act]").forEach(function(b){ if(b.dataset.act==="pin") return; b.onclick=function(){
       var act=b.dataset.act;
-      if(act==="addstop"){ d.stops=d.stops||[]; d.stops.push({kind:"site",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); renderDay(); markDirty(d); }
+      if(act==="addstop"){ d.stops=d.stops||[]; var ns={kind:"site",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0};
+        if(d.priceAlways){ ns.price=true; if(CANMONEY&&d.priceUsual) ns.priceAmt=d.priceUsual; }
+        d.stops.push(ns); renderDay(); markDirty(d); }
       else if(act==="addsupp"){ d.stops=d.stops||[]; d.stops.push({kind:"supplier",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); renderDay(); markDirty(d); }
       else if(act==="matchbtn"){ d._matchOpen=!d._matchOpen; renderDay(); }
       else if(act==="matchadd"){ var v=(card.querySelector("[data-matesearch]").value||"").trim().toLowerCase(); var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || lcU(x)===v; })[0]; if(u) matchMate(d.username,u.username); else toast("Pick a name from the list."); }
@@ -1832,7 +1839,8 @@
   // Take the server's view of the day (maths, what's missing, warnings, site links)
   // WITHOUT touching anything the person may still be typing.
   function applySaved(d,sd){
-    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost","priceOk"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost","priceOk","priceAlways"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    if(sd.priceUsual!=null) d.priceUsual=sd.priceUsual; else delete d.priceUsual;
     d.milesInfo=sd.milesInfo||null;
     // Miles the server worked out — never over a figure typed here.
     var takeLeg=function(mine,theirs){ if(!mine||!theirs) return; if(mine.legSrc!=="typed"&&theirs.legSrc!=="typed"&&!(Number(mine.legMi)>0&&!mine.legSrc)){ mine.legMi=theirs.legMi||0; mine.legSrc=theirs.legSrc||""; } };
@@ -1843,6 +1851,8 @@
     if(ss.length===(d.stops||[]).length) ss.forEach(function(x,i){ var s=d.stops[i]; ["code","cat","jobId","ref","projectId","siteType"].forEach(function(k){ if(!s[k]&&x[k]) s[k]=x[k]; });
       takeLeg(s,x); if(x.noPc) s.noPc=true; else delete s.noPc;
       if(x.priceIn!==undefined) s.priceIn=x.priceIn; else delete s.priceIn;
+      if(x.price===true&&s.price==null) s.price=true;                            // their jobs start as price work (set up in People)
+      if(CANMONEY&&s.price&&x.price&&(s.priceAmt==null||s.priceAmt==="")&&x.priceAmt!=null) s.priceAmt=x.priceAmt;   // their usual price, filled in by the server
       if(!x.price&&s.price&&!CANMONEY&&!d.priceOk){ delete s.price; }           // the server didn't allow the tick (not set up for price work)
       // card-only hints (what the job is · wrong-week flag · jobs on here that day) — only while the stop still points at the same job
       if(String(x.jobId||"")===String(s.jobId||"")) ["jobDesc","jobFar","sugg"].forEach(function(k){ if(x[k]!==undefined) s[k]=x[k]; else delete s[k]; }); });
@@ -1859,6 +1869,7 @@
     refreshLegs(card,d); refreshMarks(card,d);
     card.querySelectorAll("[data-hint]").forEach(function(el){ var i=+el.dataset.hint, s=(d.stops||[])[i]; if(s&&!el.contains(document.activeElement)) el.innerHTML=hintHtml(s,i,d); });
     wireHints(card,d);
+    card.querySelectorAll("[data-ptog]").forEach(function(cb){ var s=(d.stops||[])[+cb.dataset.ptog]; if(s&&document.activeElement!==cb) cb.checked=!!s.price; });
     (d.stops||[]).forEach(function(s,i){ var sel=card.querySelector('select.stopcat[data-si="'+i+'"]'); if(sel&&document.activeElement!==sel) sel.value=s.cat||""; });
     var um=q("[data-act=unmatch]"); if(um) um.onclick=function(){ removeStored(d.username); };
     var at=q("[data-act=addtravel]"); if(at) at.onclick=function(){ addTravel(d); };
@@ -1911,14 +1922,14 @@
     var s=p.set||{}, out=[];
     out.push(RULELAB[p.payRule]||"Door-to-door");
     if(p.noCost) out.push("🧾 not paid by us — on a PO");
-    else if(CANMONEY) out.push(p.rate?("£"+p.rate+(s.rateType==="day"?"/day":"/hr")):"⚠ no pay rate");
-    else if(p.noRate) out.push("⚠ no pay rate");
+    else if(CANMONEY) out.push(p.rate?("£"+p.rate+(s.rateType==="day"?"/day":"/hr")):(p.priceAlways?"no hourly rate":"⚠ no pay rate"));
+    else if(p.noRate) out.push(p.priceAlways?"no hourly rate":"⚠ no pay rate");   // someone on price work nearly always needs no hourly rate
     if(s.rateType!=="day" && s.otMult) out.push("overtime "+s.otMult+"× after "+s.otAfterH+"h");
     if(s.travel && p.payRule==="door") out.push("first "+s.travelMins+"m each way unpaid");
     if(s.lunch) out.push("lunch −"+s.lunchMins+"m");
     out.push(p.fuel==="allowance"?"own vehicle — fuel paid":p.fuel==="none"?"no vehicle":"company van");
     if(p.milesFrom==="home") out.push(p.homeSet?"miles from home":"⚠ miles from home — no home postcode");
-    if(p.priceWork) out.push("💷 does price work");
+    if(p.priceWork) out.push("💷 "+(p.priceAlways?"nearly all price work":"does price work")+(p.priceUsual?" · "+money(p.priceUsual)+" a job":""));
     return out.map(function(x){ return '<span class="mini" style="border:1px solid var(--line2);border-radius:999px;padding:2px 8px;background:var(--bg)'+(x.charAt(0)==="⚠"?";color:var(--warn);border-color:var(--warnln)":"")+'">'+esc(x)+'</span>'; }).join("");
   }
   function pEditor(p){
@@ -1936,6 +1947,8 @@
     h+='<div class="fld"><label>Miles worked out from</label><select data-f="milesFrom">'+o("office","🏢 The office ("+esc((CFG&&CFG.basePostcode)||"PO15 5RQ")+")",p.milesFrom||"office")+o("home","🏠 Their home postcode",p.milesFrom||"office")+'</select></div>';
     h+='<div class="fld"><label>Home postcode</label><input type="text" data-f="homePostcode" maxlength="9" value="'+esc(p.homePostcode||"")+'" placeholder="none" style="text-transform:uppercase;max-width:140px"></div>';
     h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="priceWork"'+(p.priceWork?" checked":"")+'> Does price work <span class="mini" style="font-weight:400">(the office can mark one of their jobs as an agreed, all-in price — you add the figure)</span></label></div>';
+    h+='<div class="fld wide"><label>Usual price for a job</label><div class="inl">£ <input type="number" min="0" step="0.01" inputmode="decimal" data-f="priceUsual" style="max-width:120px" value="'+(p.priceUsual!=null?p.priceUsual:"")+'" placeholder="typed per job"> <span class="mini">goes on each price job by itself — change it on a job if that one differs</span></div></div>';
+    h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="priceAlways"'+(p.priceAlways?" checked":"")+'> Nearly all their work is price work <span class="mini" style="font-weight:400">(every job of theirs starts as price work — untick the odd job that is paid by the hour)</span></label></div>';
     if(p.extra) h+='<div class="fld wide"><div class="inl"><button class="linkbtn" data-arch>Remove from Daily Labour</button><span class="mini">'+(p.sitelog?"Linked to their SiteLog record — their scans fill their day.":"Not linked to SiteLog — their days are typed in.")+' Days already confirmed are kept.</span></div></div>';
     h+='<div class="fld wide"><span class="mini">'+(p.extra?"These rules are this person's own.":"Rate, overtime, the travel rule and lunch are the same record Engineer Timesheets uses — change them here or there.")+' Changes re-price any day not yet approved.</span></div>';
     return h+'</div>';
@@ -1971,6 +1984,7 @@
       card.querySelectorAll("[data-f]").forEach(function(el){ el.onchange=function(){
         var f=el.dataset.f, body={username:u};
         body[f]=(el.type==="checkbox")?el.checked:el.value;
+        if((f==="priceAlways"&&el.checked)||(f==="priceUsual"&&parseFloat(el.value)>0)){ var pwc=card.querySelector('[data-f="priceWork"]'); if(pwc) pwc.checked=true; }
         savePerson(body,null,false,card);          // keep the editor on screen — only this person's summary line changes
       }; });
       var ar=card.querySelector("[data-arch]"); if(ar) ar.onclick=function(){
