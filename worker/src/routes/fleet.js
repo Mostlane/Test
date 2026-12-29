@@ -21,6 +21,7 @@ import { evalAlerts, answerWord, lockedOutDrivers } from "./vancheck.js";
 import { loadRegister, resolveSite } from "./costing.js";
 import { createOrUpdateJobFromPayload, reconcileRelease, badScheduleIn } from "./sla.js";
 import { approvedLeaveInRange } from "./holidays.js";
+import { purgeVan as purgeVanCondition } from "./vancondition.js";
 import { onceMigration } from "../lib/once.js";
 
 function jr(o, h, s = 200) { return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } }); }
@@ -1006,6 +1007,7 @@ export async function handle(request, env, ctx, url, sess) {
       }
       await env.DB.prepare("DELETE FROM vehicle_handovers WHERE tenant_id=? AND reg=?").bind(tid, reg).run();
     } catch {}
+    try { await purgeVanCondition(env, tid, reg); } catch {}
     try { const covers = await coverMap(env, tid); if (covers[regKey(reg)]) { delete covers[regKey(reg)]; await saveCoverMap(env, tid, covers); } } catch {}
     return jr({ ok: true }, headers);
   }

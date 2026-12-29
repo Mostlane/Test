@@ -1083,10 +1083,10 @@ function toWinAnsi(s) {
   }
   return out;
 }
-function textWidth(str2, size = 10, bold = false) {
+function textWidth(str3, size = 10, bold = false) {
   let u = 0;
   const T3 = bold ? WB : W;
-  for (const ch of toWinAnsi(str2)) u += T3[ch] != null ? T3[ch] : 556;
+  for (const ch of toWinAnsi(str3)) u += T3[ch] != null ? T3[ch] : 556;
   return u / 1e3 * size;
 }
 function pdfStr(s) {
@@ -1422,15 +1422,15 @@ var init_pdf = __esm({
         return this;
       }
       // yTop is measured from the top of the page to the text BASELINE.
-      text(x, yTop, str2, opt = {}) {
+      text(x, yTop, str3, opt = {}) {
         const size = opt.size || 10;
         const font = opt.bold ? "/F2" : "/F1";
         const col = opt.color ? `${opt.color.map((n) => n.toFixed(3)).join(" ")} rg ` : opt.grey ? "0.45 g " : "";
         let tx = x;
-        if (opt.alignRight) tx = x - textWidth(str2, size, !!opt.bold);
-        else if (opt.center) tx = x - textWidth(str2, size, !!opt.bold) / 2;
+        if (opt.alignRight) tx = x - textWidth(str3, size, !!opt.bold);
+        else if (opt.center) tx = x - textWidth(str3, size, !!opt.bold) / 2;
         const y = this._page.h - yTop;
-        this._ops.push(`${col}BT ${font} ${size} Tf 1 0 0 1 ${tx.toFixed(2)} ${y.toFixed(2)} Tm (${pdfStr(str2)}) Tj ET${opt.grey || opt.color ? " 0 g" : ""}`);
+        this._ops.push(`${col}BT ${font} ${size} Tf 1 0 0 1 ${tx.toFixed(2)} ${y.toFixed(2)} Tm (${pdfStr(str3)}) Tj ET${opt.grey || opt.color ? " 0 g" : ""}`);
         return this;
       }
       hr(x1, yTop, x2, opt = {}) {
@@ -1442,17 +1442,17 @@ var init_pdf = __esm({
       // Draw text on a SPECIFIC page (0-indexed) — for headers/footers stamped AFTER
       // the body has been laid out, once the total page count is known (e.g. a
       // "Page X of Y" footer). opt: {size,bold,grey,alignRight,center}.
-      textOn(pageIndex, x, yTop, str2, opt = {}) {
+      textOn(pageIndex, x, yTop, str3, opt = {}) {
         const pg = this.pages[pageIndex];
         if (!pg) return this;
         const size = opt.size || 10;
         const font = opt.bold ? "/F2" : "/F1";
         const col = opt.grey ? "0.45 g " : "";
         let tx = x;
-        if (opt.alignRight) tx = x - textWidth(str2, size, !!opt.bold);
-        else if (opt.center) tx = x - textWidth(str2, size, !!opt.bold) / 2;
+        if (opt.alignRight) tx = x - textWidth(str3, size, !!opt.bold);
+        else if (opt.center) tx = x - textWidth(str3, size, !!opt.bold) / 2;
         const y = pg.h - yTop;
-        pg.ops.push(`${col}BT ${font} ${size} Tf 1 0 0 1 ${tx.toFixed(2)} ${y.toFixed(2)} Tm (${pdfStr(str2)}) Tj ET${opt.grey ? " 0 g" : ""}`);
+        pg.ops.push(`${col}BT ${font} ${size} Tf 1 0 0 1 ${tx.toFixed(2)} ${y.toFixed(2)} Tm (${pdfStr(str3)}) Tj ET${opt.grey ? " 0 g" : ""}`);
         return this;
       }
       // Horizontal rule on a SPECIFIC page (0-indexed) — companion to textOn for
@@ -1723,7 +1723,7 @@ async function handle2(request, env, ctx, url, sess) {
   if (!user) return text("Unauthorised", 401);
   const year = getYear(url);
   const isAdmin = ["Admin", "Director"].includes(role);
-  async function cfgGet3(key) {
+  async function cfgGet4(key) {
     const row = await db.prepare("SELECT value FROM app_config WHERE tenant_id = ? AND key = ?").bind(db.tenantId, key).first();
     return row ? JSON.parse(row.value) : null;
   }
@@ -1733,16 +1733,16 @@ async function handle2(request, env, ctx, url, sess) {
     ).bind(db.tenantId, key, JSON.stringify(val2)).run();
   }
   async function getYearConfig() {
-    return await cfgGet3(`holiday:config:${year}`) || { defaultAllowance: 28 };
+    return await cfgGet4(`holiday:config:${year}`) || { defaultAllowance: 28 };
   }
   async function getDefaultAllowance() {
     return Number((await getYearConfig()).defaultAllowance ?? 28);
   }
   async function getBankHolidays() {
-    return await cfgGet3(`holiday:bankholidays:${year}`) || [];
+    return await cfgGet4(`holiday:bankholidays:${year}`) || [];
   }
   async function getShutdownDays() {
-    return await cfgGet3(`holiday:shutdown:${year}`) || [];
+    return await cfgGet4(`holiday:shutdown:${year}`) || [];
   }
   async function getUserAllowance(username) {
     const row = await db.prepare(
@@ -2465,11 +2465,11 @@ var init_logo = __esm({
 });
 
 // src/lib/sitelogtspdf.js
-function fit(str2, size, max) {
-  str2 = String(str2 == null ? "" : str2);
-  if (textWidth(str2, size) <= max) return str2;
-  while (str2.length > 1 && textWidth(str2 + "...", size) > max) str2 = str2.slice(0, -1);
-  return str2.trimEnd() + "...";
+function fit(str3, size, max) {
+  str3 = String(str3 == null ? "" : str3);
+  if (textWidth(str3, size) <= max) return str3;
+  while (str3.length > 1 && textWidth(str3 + "...", size) > max) str3 = str3.slice(0, -1);
+  return str3.trimEnd() + "...";
 }
 function fmtHM(mins) {
   mins = Math.max(0, Math.round(Number(mins) || 0));
@@ -2854,7 +2854,7 @@ async function loadPeriod(env, from, to, opts = {}) {
     scansBy.get(s.person_id).push(s);
   }
   const byPerson = /* @__PURE__ */ new Map();
-  const ensure9 = (key, first, last, company) => {
+  const ensure10 = (key, first, last, company) => {
     const name = [first, last].filter(Boolean).join(" ").trim() || "Unknown person";
     if (!byPerson.has(key)) byPerson.set(key, { id: key, name, company: company || "", visits: [] });
     return byPerson.get(key);
@@ -2901,7 +2901,7 @@ async function loadPeriod(env, from, to, opts = {}) {
       note = bits.join(" \xB7 ");
     }
     if (r.office_from_scan) note = r.office_from_scan + (note ? " \xB7 " + note : "");
-    const p = ensure9(r.person_id || [r.first_name, r.last_name].join(" "), r.first_name, r.last_name, r.company);
+    const p = ensure10(r.person_id || [r.first_name, r.last_name].join(" "), r.first_name, r.last_name, r.company);
     p.visits.push({
       _t: inD.getTime(),
       date: dayLabel(day),
@@ -2952,7 +2952,7 @@ async function loadPeriod(env, from, to, opts = {}) {
           break;
         }
       }
-      const p = ensure9(pid, s.first_name, s.last_name, s.company);
+      const p = ensure10(pid, s.first_name, s.last_name, s.company);
       p.visits.push({
         _t: t,
         date: dayLabel(day),
@@ -4246,24 +4246,24 @@ async function verifySiteLocation(env, siteName, lat, lng) {
   }
   return { ok: true, distance, radius };
 }
-function isValidDateTimeString(str2) {
-  if (typeof str2 !== "string") return false;
-  const d = new Date(str2);
+function isValidDateTimeString(str3) {
+  if (typeof str3 !== "string") return false;
+  const d = new Date(str3);
   return !isNaN(d.getTime());
 }
-function isValidDateKey(str2) {
-  if (typeof str2 !== "string") return false;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(str2)) return false;
-  const d = /* @__PURE__ */ new Date(str2 + "T00:00:00Z");
+function isValidDateKey(str3) {
+  if (typeof str3 !== "string") return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str3)) return false;
+  const d = /* @__PURE__ */ new Date(str3 + "T00:00:00Z");
   return !isNaN(d.getTime());
 }
 function isFiniteNumber(v) {
   const n = Number(v);
   return Number.isFinite(n);
 }
-function parseLatLng(str2) {
-  if (typeof str2 !== "string") return null;
-  const parts = str2.split(",");
+function parseLatLng(str3) {
+  if (typeof str3 !== "string") return null;
+  const parts = str3.split(",");
   if (parts.length !== 2) return null;
   const lat = Number(parts[0]);
   const lng = Number(parts[1]);
@@ -4422,11 +4422,11 @@ async function adoptCookieDevice(env, request, tok, mustMatch) {
     return null;
   }
 }
-async function setSiteCompaniesByName(env, siteName, names) {
+async function setSiteCompaniesByName(env, siteName, names2) {
   const db = env.SITELOG_DB;
   const site = await db.prepare("SELECT id FROM sites WHERE lower(site_name) = lower(?)").bind(String(siteName || "").trim()).first();
   if (!site) return { ok: false, error: "Site not found in SiteLog" };
-  const want = [...new Map((Array.isArray(names) ? names : []).map((n) => String(n || "").trim().slice(0, 80)).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 60);
+  const want = [...new Map((Array.isArray(names2) ? names2 : []).map((n) => String(n || "").trim().slice(0, 80)).filter(Boolean).map((n) => [n.toLowerCase(), n])).values()].slice(0, 60);
   const all = (await db.prepare("SELECT id, name FROM companies").all()).results || [];
   const byName = new Map(all.map((c) => [String(c.name).trim().toLowerCase(), c.id]));
   const ids = [], stmts = [];
@@ -4629,8 +4629,8 @@ async function buildSignPush(env, { deviceToken, status, site, transferFrom, vis
   const { results } = await db.prepare(
     "SELECT p.first_name, p.last_name FROM visits v JOIN people p ON p.id = v.person_id WHERE v.check_out_at IS NULL ORDER BY v.check_in_at"
   ).all();
-  const names = [...new Set((results || []).map((r) => shortName(r.first_name, r.last_name)))];
-  const onSite = names.length ? "On site now (" + names.length + "): " + names.slice(0, 8).join(", ") + (names.length > 8 ? " +" + (names.length - 8) + " more" : "") : "Nobody on site now.";
+  const names2 = [...new Set((results || []).map((r) => shortName(r.first_name, r.last_name)))];
+  const onSite = names2.length ? "On site now (" + names2.length + "): " + names2.slice(0, 8).join(", ") + (names2.length > 8 ? " +" + (names2.length - 8) + " more" : "") : "Nobody on site now.";
   const inn = status === "checked_in";
   const title = inn ? "\u{1F7E2} " + who + " signed in" + (siteName ? " \u2014 " + siteName : "") : "\u{1F534} " + who + " signed out" + (siteName ? " \u2014 " + siteName : "");
   const lead = inn && transferFrom ? who + co + " moved from " + transferFrom + "." : who + co + (inn ? " is on site." : " has left.");
@@ -7652,10 +7652,10 @@ async function handle6(request, env, ctx, url, sess) {
       return json({ ok: true }, {}, env, request);
     }
     if (path === "/sites/register/push-candidates") {
-      const names = Array.isArray(b.names) ? b.names.slice(0, 2e3) : [];
+      const names2 = Array.isArray(b.names) ? b.names.slice(0, 2e3) : [];
       const source = String(b.source || "external").slice(0, 30);
       const ext = await cfgGet(env, tid, "site_reg_ext", {});
-      for (const n of names) {
+      for (const n of names2) {
         const k = normName(n);
         if (!k) continue;
         const cur = ext[k] || { name: String(n).trim(), sources: [] };
@@ -9616,13 +9616,13 @@ async function officeWeekSummary(env, tenantId, monday) {
   for (const u of userRows || []) nameOf[u.username] = `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.username;
   const map = {};
   const excluded = (u) => TIMESHEET_EXCLUDE.has(String(u || "").trim().toLowerCase()) || TIMESHEET_EXCLUDE.has(String(nameOf[u] || "").trim().toLowerCase());
-  const ensure9 = (u) => map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false, awaiting: 0 });
+  const ensure10 = (u) => map[u] || (map[u] = { username: u, name: nameOf[u] || u, days: {}, openDays: {}, total: 0, open: false, awaiting: 0 });
   for (const u of permUsers || []) {
-    if (!excluded(u.username)) ensure9(u.username);
+    if (!excluded(u.username)) ensure10(u.username);
   }
   for (const r of results || []) {
     if (excluded(r.username)) continue;
-    const e = ensure9(r.username);
+    const e = ensure10(r.username);
     if (isOpenRow(r)) {
       e.open = true;
       e.openDays[r.date] = true;
@@ -9640,7 +9640,7 @@ async function officeWeekSummary(env, tenantId, monday) {
     const byDate = (leaveAll || {})[uname] || {};
     if (excluded(uname)) continue;
     if (!officeUsers.has(uname) && !map[uname]) continue;
-    const e = ensure9(uname);
+    const e = ensure10(uname);
     for (const d of days) {
       const m = leaveMark(bctx, uname, d, byDate[d], e.days[d]);
       if (!m) continue;
@@ -10237,8 +10237,8 @@ async function buildPreview(env, tid, weekStart, opts = {}) {
     if (P.state !== "unlinked") base.summary.hours = roundTo(base.summary.hours + P.hours, 2);
   };
   for (const per of people) {
-    const key = lc(per.username), link = cfg.people[key] || null;
-    const linked = !!(link && link.employeeId), include = linked && link.include !== false;
+    const key = lc(per.username), link2 = cfg.people[key] || null;
+    const linked = !!(link2 && link2.employeeId), include = linked && link2.include !== false;
     if (!onSheet.has(key) && !include) continue;
     if (opts.only && !opts.only.has(key)) continue;
     const out = { username: per.username, name: per.name, group: per.group, linked, include, employee: null, periods: [], warnings: [], problem: "" };
@@ -10266,8 +10266,8 @@ async function buildPreview(env, tid, weekStart, opts = {}) {
       base.unlinked.push({ username: per.username, name: per.name, group: per.group, linked });
       continue;
     }
-    const emp = live ? lists.employees.find((e) => lc(e.id) === lc(link.employeeId)) : null;
-    out.employee = { id: link.employeeId, name: emp ? emp.name : link.name || "" };
+    const emp = live ? lists.employees.find((e) => lc(e.id) === lc(link2.employeeId)) : null;
+    out.employee = { id: link2.employeeId, name: emp ? emp.name : link2.name || "" };
     let periods = [{ start: weekStart, end: addDays2(weekStart, 6) }], calendarId = "";
     if (live) {
       if (!emp) out.problem = "Their Xero employee record can't be found any more \u2014 link them again.";
@@ -10315,7 +10315,7 @@ async function buildPreview(env, tid, weekStart, opts = {}) {
         byHand: R2.byHand,
         payload: R2.payload,
         xero: null,
-        id: `${tid}:${lc(link.employeeId)}:${pr.start}`,
+        id: `${tid}:${lc(link2.employeeId)}:${pr.start}`,
         calendarId
       };
       const want = canon(P.payload, cfg.decimals);
@@ -10510,13 +10510,13 @@ async function onApproved(env, tid, weekStart, by) {
   const body = !res.ok ? `Week of ${niceDay(weekStart)}: ${res.error}` : `Week of ${niceDay(weekStart)}: ${res.sent} timesheet${res.sent === 1 ? "" : "s"} sent` + (res.problems ? `, ${res.problems} couldn't be sent` : "") + (res.ask ? `, ${res.ask} need${res.ask === 1 ? "s" : ""} your say-so` : "") + (res.waiting ? `, ${res.waiting} waiting for the next week` : "") + ".";
   try {
     const rows = (await tenantDB(env, tid).prepare("SELECT u.username, u.status FROM users u JOIN user_permissions p ON p.tenant_id=u.tenant_id AND p.username=u.username WHERE u.tenant_id=? AND p.permission='FullAccess' AND p.value=1").bind(tid).all()).results || [];
-    const names = rows.filter((r) => lc(r.status || "active") !== "disabled").map((r) => r.username);
+    const names2 = rows.filter((r) => lc(r.status || "active") !== "disabled").map((r) => r.username);
     const payload = { title, body, url: "/xero-payroll.html#week=" + weekStart, tag: ("xero-pay:" + weekStart).slice(0, 60), actionable: !!bad };
     if (env.__labourPush) {
-      for (const u of names) await env.__labourPush(u, payload, {});
+      for (const u of names2) await env.__labourPush(u, payload, {});
     } else {
       const { sendToUser: sendToUser2 } = await Promise.resolve().then(() => (init_push(), push_exports));
-      for (const u of names) {
+      for (const u of names2) {
         try {
           await sendToUser2(env, tid, u, payload);
         } catch {
@@ -10576,9 +10576,9 @@ async function handle8(request, env, ctx, url, sess) {
     if (conn.ok) lists = await xeroLists(env, cfg, q.get("fresh") === "1");
     const norm2 = (s) => lc(s).replace(/[^a-z]+/g, " ").trim();
     const people = (await portalPeople(env, tid)).map((p) => {
-      const link = cfg.people[lc(p.username)] || null;
+      const link2 = cfg.people[lc(p.username)] || null;
       const hits = lists.employees.filter((e) => !e.left && norm2(e.name) === norm2(p.name));
-      return Object.assign({}, p, { employeeId: link && link.employeeId || "", include: !!(link && link.employeeId && link.include !== false), suggest: !link && hits.length === 1 ? hits[0].id : "" });
+      return Object.assign({}, p, { employeeId: link2 && link2.employeeId || "", include: !!(link2 && link2.employeeId && link2.include !== false), suggest: !link2 && hits.length === 1 ? hits[0].id : "" });
     });
     const kinds = [
       { key: "ordinary", label: "Normal hours", hint: "Every hour worked that isn't overtime. Needed.", required: true },
@@ -11695,7 +11695,7 @@ function makeLinker(env, tid) {
     await run("id", ids, askedId);
     await run("helpdesk_ref", refs, askedRef);
   }
-  async function link(stopLists) {
+  async function link2(stopLists) {
     const stops = [];
     for (const list of stopLists) for (const s of list || []) if (s && s.kind !== "supplier") stops.push(s);
     if (!stops.length) return;
@@ -11741,7 +11741,7 @@ function makeLinker(env, tid) {
     const taps = await tapsNear(env, tid, far.map((x) => x.j.id), addDays3(dayStr, -FAR_JOB_DAYS), addDays3(dayStr, FAR_JOB_DAYS));
     for (const x of far) if (!(taps.get(x.j.id) || []).length) x.s.jobFar = { day: x.n.day, kind: x.n.kind };
   }
-  return { link, loadSites: loadSites2, annotate, loadJobs, jobOf: (id) => byId.get(String(id)) || null };
+  return { link: link2, loadSites: loadSites2, annotate, loadJobs, jobOf: (id) => byId.get(String(id)) || null };
 }
 function crowMiles(a, b) {
   const R2 = 3958.8, t = (x) => x * Math.PI / 180, dLa = t(b.lat - a.lat), dLo = t(b.lng - a.lng);
@@ -11867,9 +11867,9 @@ async function stopFinder(env, tid, linker, stops) {
     }
     for (const r of rows) projs.set(String(r.id), r);
   }
-  const names = [...new Set(stops.filter((s) => s && s.name).map((s) => placeKey(s.name)).filter(Boolean))], places = /* @__PURE__ */ new Map();
-  for (let i = 0; i < names.length; i += 60) {
-    const chunk = names.slice(i, i + 60);
+  const names2 = [...new Set(stops.filter((s) => s && s.name).map((s) => placeKey(s.name)).filter(Boolean))], places = /* @__PURE__ */ new Map();
+  for (let i = 0; i < names2.length; i += 60) {
+    const chunk = names2.slice(i, i + 60);
     try {
       for (const r of (await db.prepare(`SELECT name_key, postcode FROM labour_places WHERE tenant_id=? AND name_key IN (${chunk.map(() => "?").join(",")})`).bind(tid, ...chunk).all()).results || []) places.set(r.name_key, pcOr(r.postcode));
     } catch {
@@ -11977,14 +11977,14 @@ function jobSchedDays(r, data) {
 function jobInfo(r, data, P) {
   const code = String(r.site_code || "").trim();
   const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
-  const users = /* @__PURE__ */ new Set(), names = [];
+  const users = /* @__PURE__ */ new Set(), names2 = [];
   for (const e of engs) {
     const u = P && P.nameMap[normId(e)];
     if (u) {
       users.add(lc2(u));
       const p = P.person(u);
-      names.push(p && p.name || u);
-    } else if (e) names.push(String(e));
+      names2.push(p && p.name || u);
+    } else if (e) names2.push(String(e));
   }
   return {
     jobId: String(r.id),
@@ -12002,7 +12002,7 @@ function jobInfo(r, data, P) {
     sched: jobSchedDays(r, data),
     created: londonDateOf(r.created_at),
     users,
-    names,
+    names: names2,
     tappedBy: /* @__PURE__ */ new Set(),
     booked: false,
     worked: false
@@ -13351,9 +13351,9 @@ async function approvedWeekFor(env, tid, username, monday) {
     if (Number(pd.halfHours) > 0) out.lines.push({ date, kind: "leave", desc: (pd.halfLeave || "Leave") + " (half day)", hours: Number(pd.halfHours) });
     if (PAID(pd.status)) {
       const d = stored.get(date);
-      const names = d ? [...new Set((d.stops || []).filter((s) => s.kind !== "supplier").map((s) => s.name || s.code).filter(Boolean))] : [];
+      const names2 = d ? [...new Set((d.stops || []).filter((s) => s.kind !== "supplier").map((s) => s.name || s.code).filter(Boolean))] : [];
       out.lines.push(Object.assign(
-        { date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.paidMiles != null ? pd.paidMiles : pd.miles || 0 : 0 },
+        { date, kind: "work", desc: names2.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.paidMiles != null ? pd.paidMiles : pd.miles || 0 : 0 },
         pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {},
         pd.dayVal && pd.dayVal.paidPro ? { proRata: true } : {}
       ));
@@ -13531,14 +13531,14 @@ function buildJobCosts(rows, cfg, P, projByNumber) {
 async function directorVisits(env, tid, P, from, to, projByCode) {
   const out = /* @__PURE__ */ new Map();
   if (!env.SITELOG_DB) return out;
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   for (const d of await directors(env, tid)) {
     const per = P.person(d.username);
     const nm = per && per.name || d.username;
-    names.set(lc2(d.username).trim(), nm);
-    names.set(lc2(nm).trim(), nm);
+    names2.set(lc2(d.username).trim(), nm);
+    names2.set(lc2(nm).trim(), nm);
   }
-  const keys = [...names.keys()].filter(Boolean);
+  const keys = [...names2.keys()].filter(Boolean);
   if (!keys.length) return out;
   const ph = keys.map(() => "?").join(",");
   let rows = [];
@@ -13568,7 +13568,7 @@ async function directorVisits(env, tid, P, from, to, projByCode) {
   });
   await linker.link([stops]);
   for (const s of stops) {
-    const v = s.v, name = names.get(lc2(v.portal_username).trim()) || names.get(lc2([v.first_name, v.last_name].filter(Boolean).join(" ")).trim());
+    const v = s.v, name = names2.get(lc2(v.portal_username).trim()) || names2.get(lc2([v.first_name, v.last_name].filter(Boolean).join(" ")).trim());
     if (!name) continue;
     const { key } = costKeyOf(s, projByCode);
     const a = parseTs(v.check_in_at), b = parseTs(v.check_out_at);
@@ -13614,10 +13614,10 @@ async function noPoJobs(env, tid, cfg, P) {
   for (const u of who) {
     const list = Object.keys(subs).map((k) => Object.assign({ key: k }, subs[k])).filter((x) => x.active !== false);
     const sc = list.find((x) => u.email && lc2(x.to).trim() === lc2(u.email).trim()) || list.find((x) => key(x.name) === key(u.name)) || null;
-    const names = [u.name, u.username, sc && sc.name].map(key).filter((x) => x.length >= 2);
+    const names2 = [u.name, u.username, sc && sc.name].map(key).filter((x) => x.length >= 2);
     const theirs = pos.filter((p) => {
       const s = key(p.supplier);
-      return !!s && names.some((n) => s === n || n.length >= 5 && s.includes(n) || s.length >= 5 && n.includes(s));
+      return !!s && names2.some((n) => s === n || n.length >= 5 && s.includes(n) || s.length >= 5 && n.includes(s));
     });
     const like = "%" + u.username.replace(/[\s._%]/g, "_") + "%";
     const rows = (await db.prepare("SELECT id, helpdesk_ref, site_code, status, scheduled_at, created_at, assigned_to, description, data FROM sla_jobs WHERE tenant_id=? AND (assigned_to LIKE ? OR data LIKE ?)").bind(tid, like, like).all()).results || [];
@@ -14521,7 +14521,7 @@ async function sweepLabourAlerts(env, tid = 1, now2 = /* @__PURE__ */ new Date()
     await db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, ALERT_KEY(tid), JSON.stringify(state)).run();
     const P = await loadPeople(env, tid, cfg);
     const dirs = await directors(env, tid);
-    const to = dirs.map((d) => d.email).filter(Boolean), names = dirs.map((d) => d.username);
+    const to = dirs.map((d) => d.email).filter(Boolean), names2 = dirs.map((d) => d.username);
     const base = (env.APP_BASE_URL || "https://mostlane-portal.com").replace(/\/$/, "");
     const sent = [];
     if (fire.includes("exceptions")) {
@@ -14531,7 +14531,7 @@ async function sweepLabourAlerts(env, tid = 1, now2 = /* @__PURE__ */ new Date()
       const subject = n ? `Daily Labour \u2014 ${n} still to confirm for ${niceDay2(day)}` : `Daily Labour \u2014 all logged for ${niceDay2(day)}`;
       const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#16202e">` + (n ? `<p><b>${n} of ${x.total}</b> engineer day${x.total === 1 ? "" : "s"} for <b>${escH(niceDay2(day))}</b> ${n === 1 ? "is" : "are"} not confirmed yet:</p><ul>` + x.outstanding.map((o) => `<li><b>${escH(o.name)}</b> \u2014 ${escH(o.why)}</li>`).join("") + `</ul>` : `<p>\u2713 All ${x.total} engineer day${x.total === 1 ? "" : "s"} for <b>${escH(niceDay2(day))}</b> ${x.total === 1 ? "is" : "are"} confirmed.</p>`) + `<p><a href="${base}/labour-log.html#day=${day}">Open Daily Labour</a></p></div>`;
       await mail(env, tid, to, subject, html);
-      if (n) await pushTo(env, tid, names, { title: "Daily Labour \u2014 " + n + " to confirm", body: niceDay2(day) + ": " + x.outstanding.slice(0, 4).map((o) => o.name).join(", ") + (n > 4 ? "\u2026" : ""), url: "/labour-log.html#day=" + day, tag: "labour-exc-" + day });
+      if (n) await pushTo(env, tid, names2, { title: "Daily Labour \u2014 " + n + " to confirm", body: niceDay2(day) + ": " + x.outstanding.slice(0, 4).map((o) => o.name).join(", ") + (n > 4 ? "\u2026" : ""), url: "/labour-log.html#day=" + day, tag: "labour-exc-" + day });
       sent.push("exceptions");
     }
     if (fire.includes("weekly")) {
@@ -14744,8 +14744,8 @@ async function handle9(request, env, ctx, url, sess) {
     await db.prepare(`INSERT INTO labour_queries (id,tenant_id,day,username,text,status,created_at,reply,resolved_by,resolved_at) VALUES (?,?,?,?,?,'open',?,NULL,NULL,NULL)
       ON CONFLICT(id) DO UPDATE SET text=excluded.text, status='open', created_at=excluded.created_at, reply=NULL, resolved_by=NULL, resolved_at=NULL`).bind(id, tid, dayStr, username, text, now2).run();
     const tell = (async () => {
-      const names = await captureUsers(env, tid, P, me);
-      await pushTo(env, tid, names, { title: "\u2753 Hours queried", body: `${name} \u2014 ${niceDay2(dayStr)}: ${text.slice(0, 140)}`, url: "/labour-log.html#day=" + dayStr, tag: queryTag(id), actionable: true });
+      const names2 = await captureUsers(env, tid, P, me);
+      await pushTo(env, tid, names2, { title: "\u2753 Hours queried", body: `${name} \u2014 ${niceDay2(dayStr)}: ${text.slice(0, 140)}`, url: "/labour-log.html#day=" + dayStr, tag: queryTag(id), actionable: true });
     })();
     if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
     else await tell;
@@ -14824,8 +14824,8 @@ async function handle9(request, env, ctx, url, sess) {
     await db.prepare("INSERT INTO labour_receipts (id,tenant_id,username,day,week,amount,kind,note,job,file_key,file_name,file_type,status,reason,added_by,added_at,checked_by,checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)").bind(id, tid, per.username, dayStr, week, amount, kind, note, job ? JSON.stringify(job) : null, key, fname, ftype, status, me, now2, status === "ok" ? me : null, status === "ok" ? now2 : null).run();
     if (status === "pending") {
       const tell = (async () => {
-        const names = await captureUsers(env, tid, P, me);
-        await pushTo(env, tid, names, { title: "\u{1F9FE} Receipt to check", body: `${per.name} \u2014 \xA3${amount.toFixed(2)} ${kind === "other" ? note : kind} (${niceDay2(dayStr)})`, url: "/labour-log.html#week=" + week, tag: receiptTag(id), actionable: true });
+        const names2 = await captureUsers(env, tid, P, me);
+        await pushTo(env, tid, names2, { title: "\u{1F9FE} Receipt to check", body: `${per.name} \u2014 \xA3${amount.toFixed(2)} ${kind === "other" ? note : kind} (${niceDay2(dayStr)})`, url: "/labour-log.html#week=" + week, tag: receiptTag(id), actionable: true });
       })();
       if (ctx && ctx.waitUntil) ctx.waitUntil(tell);
       else await tell;
@@ -15875,9 +15875,9 @@ async function handle9(request, env, ctx, url, sess) {
       const run = (async () => {
         try {
           const rows = (await db.prepare("SELECT DISTINCT username FROM user_permissions WHERE tenant_id=? AND permission='LabourLog' AND value=1").bind(tid).all()).results || [];
-          const names = rows.map((r) => r.username).filter((u) => lc2(u) !== lc2(me) && (P.person(u) || {}).active);
-          notified = names.length;
-          await pushTo(env, tid, names, { title: "\u{1F4B7} Payroll sheet approved", body: `Week of ${niceDay2(weekStart)} is approved and locked \u2014 ready to run.`, url: "/labour-log.html#week=" + weekStart, tag: "labour-approved-" + weekStart });
+          const names2 = rows.map((r) => r.username).filter((u) => lc2(u) !== lc2(me) && (P.person(u) || {}).active);
+          notified = names2.length;
+          await pushTo(env, tid, names2, { title: "\u{1F4B7} Payroll sheet approved", body: `Week of ${niceDay2(weekStart)} is approved and locked \u2014 ready to run.`, url: "/labour-log.html#week=" + weekStart, tag: "labour-approved-" + weekStart });
         } catch {
         }
       })();
@@ -16290,8 +16290,8 @@ var init_labour = __esm({
     storeJson = (o) => JSON.stringify(o, (k, v) => CARD_ONLY.has(k) ? void 0 : v);
     NEAR_JOB_DAYS = 14;
     FAR_JOB_DAYS = 7;
-    whoTxt = (names) => {
-      const u = [...new Set((names || []).filter(Boolean))];
+    whoTxt = (names2) => {
+      const u = [...new Set((names2 || []).filter(Boolean))];
       return u.slice(0, 2).join(", ") + (u.length > 2 ? ` +${u.length - 2}` : "");
     };
     sameCode = (a, b) => {
@@ -17401,17 +17401,17 @@ async function probePoDb(env) {
       } catch {
         continue;
       }
-      const names = cols.map((c) => String(c.name));
-      tables.push({ name: tbl, cols: names });
-      const lower = names.map((n) => n.toLowerCase());
+      const names2 = cols.map((c) => String(c.name));
+      tables.push({ name: tbl, cols: names2 });
+      const lower = names2.map((n) => n.toLowerCase());
       const pick = (...cands) => {
         for (const c of cands) {
           const i = lower.indexOf(c);
-          if (i >= 0) return names[i];
+          if (i >= 0) return names2[i];
         }
         for (const c of cands) {
           const i = lower.findIndex((n) => n.includes(c));
-          if (i >= 0) return names[i];
+          if (i >= 0) return names2[i];
         }
         return null;
       };
@@ -17563,12 +17563,12 @@ async function poOrderSiteNames(env) {
   const m = await poOrderDiscover(env);
   if (!m) return [];
   if (PO_ORD_CACHE && Date.now() - PO_ORD_CACHE.at < 5 * 60 * 1e3) return PO_ORD_CACHE.list;
-  const names = /* @__PURE__ */ new Map();
+  const names2 = /* @__PURE__ */ new Map();
   try {
     const safe = m.table.replace(/"/g, "");
     const add = (v) => {
       const s = String(v || "").trim();
-      if (s.length > 2 && !names.has(s.toLowerCase())) names.set(s.toLowerCase(), s);
+      if (s.length > 2 && !names2.has(s.toLowerCase())) names2.set(s.toLowerCase(), s);
     };
     if (m.mode === "col") {
       const { results } = await env.PO_DB.prepare(
@@ -17591,7 +17591,7 @@ async function poOrderSiteNames(env) {
     }
   } catch {
   }
-  PO_ORD_CACHE = { at: Date.now(), list: [...names.values()] };
+  PO_ORD_CACHE = { at: Date.now(), list: [...names2.values()] };
   return PO_ORD_CACHE.list;
 }
 async function lookupPostcode(pc) {
@@ -17919,8 +17919,8 @@ function bytesToB64(bytes) {
   return btoa(s);
 }
 function londonDowHour(now2 = /* @__PURE__ */ new Date()) {
-  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const dow2 = names.indexOf(now2.toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short" }));
+  const names2 = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const dow2 = names2.indexOf(now2.toLocaleDateString("en-GB", { timeZone: "Europe/London", weekday: "short" }));
   const hour = Number(now2.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }).replace(/\D/g, "")) || 0;
   const date = now2.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
   return { dow: dow2, hour, date };
@@ -18077,14 +18077,14 @@ async function forwardPendingInvoices(env, tid = 1, opts = {}) {
     return out;
   }
   if (!rows.length) return out;
-  const names = {};
+  const names2 = {};
   try {
     const r = await env.DB.prepare("SELECT username, first_name, last_name FROM users WHERE tenant_id=?").bind(tid).all();
-    for (const u of r.results || []) names[u.username] = displayName(u);
+    for (const u of r.results || []) names2[u.username] = displayName(u);
   } catch {
   }
   for (const inv of rows) {
-    const who = names[inv.username] || inv.username;
+    const who = names2[inv.username] || inv.username;
     try {
       const obj = inv.r2_key ? await env.JOB_FILES.get(inv.r2_key) : null;
       if (!obj) {
@@ -18687,14 +18687,14 @@ async function handle10(request, env, ctx, url, sess) {
     } else if (eff.selfEmployed) {
       for (const d of Object.values(days)) d.mileage = [];
     } else {
-      const names = [...new Set(Object.values(days).flatMap((d) => (d.mileage || []).map((m) => normKey(m.site))).filter(Boolean))];
+      const names2 = [...new Set(Object.values(days).flatMap((d) => (d.mileage || []).map((m) => normKey(m.site))).filter(Boolean))];
       const preset = {};
-      if (names.length) {
+      if (names2.length) {
         try {
-          const ph = names.map(() => "?").join(",");
+          const ph = names2.map(() => "?").join(",");
           const { results } = await env.DB.prepare(
             `SELECT key, miles FROM site_miles WHERE tenant_id=? AND key IN (${ph})`
-          ).bind(tid, ...names).all();
+          ).bind(tid, ...names2).all();
           for (const r of results || []) if (r.miles != null) preset[r.key] = r.miles;
         } catch {
         }
@@ -18977,8 +18977,8 @@ async function handle10(request, env, ctx, url, sess) {
     }
     const om = await poOrderDiscover(env);
     if (om) {
-      const names = await poOrderSiteNames(env);
-      out.orderSites = { table: om.table, mode: om.mode, count: names.length, samples: names.slice(0, 3) };
+      const names2 = await poOrderSiteNames(env);
+      out.orderSites = { table: om.table, mode: om.mode, count: names2.length, samples: names2.slice(0, 3) };
     }
     return json(out, {}, env, request);
   }
@@ -19731,10 +19731,10 @@ var init_idempotency = __esm({
 });
 
 // src/lib/firestoppdf.js
-function wrap(str2, size, maxW) {
-  const words = String(str2 == null ? "" : str2).replace(/\r/g, "").split(/\n/);
+function wrap(str3, size, maxW) {
+  const words2 = String(str3 == null ? "" : str3).replace(/\r/g, "").split(/\n/);
   const out = [];
-  for (const para2 of words) {
+  for (const para2 of words2) {
     const w = para2.split(/\s+/).filter(Boolean);
     if (!w.length) {
       out.push("");
@@ -19755,7 +19755,7 @@ function wrap(str2, size, maxW) {
 function buildFirestopPdf(record, meta = {}) {
   const doc = new PdfDoc();
   let y = M2;
-  const ensure9 = (need) => {
+  const ensure10 = (need) => {
     if (y + need > PAGE_H2 - M2) {
       doc.newPage();
       y = M2;
@@ -19786,7 +19786,7 @@ function buildFirestopPdf(record, meta = {}) {
     ["Seal category", record.sealCategory]
   ];
   for (let i = 0; i < hdr.length; i += 2) {
-    ensure9(30);
+    ensure10(30);
     const rows = [hdr[i], hdr[i + 1]].filter(Boolean);
     let rowH = 0;
     rows.forEach((pair, c) => {
@@ -19798,13 +19798,13 @@ function buildFirestopPdf(record, meta = {}) {
     });
     y += rowH + 6;
   }
-  ensure9(70);
+  ensure10(70);
   y += 4;
   doc.text(M2, y + 9, "Declaration", { size: 10, bold: true, color: BLUE });
   y += 16;
   const decl = record.declaration || "I declare that the work undertaken fully complies with the manufacturers guidance for all products installed. All materials used are correctly installed in accordance with training and to a good standard. Local identification labelling installed to each penetration seal.";
   wrap(decl, 9, CONTENT_W).forEach((ln) => {
-    ensure9(14);
+    ensure10(14);
     doc.text(M2, y + 9, ln, { size: 9 });
     y += 12;
   });
@@ -19828,12 +19828,12 @@ function buildFirestopPdf(record, meta = {}) {
     record.dateOfIssue ? "Date: " + record.dateOfIssue : ""
   ].filter(Boolean);
   if (signedBits.length) {
-    ensure9(16);
+    ensure10(16);
     doc.text(M2, y + 8, signedBits.join("       "), { size: 9, color: GREY });
     y += 14;
   }
   y += 8;
-  ensure9(20);
+  ensure10(20);
   doc.text(M2, y + 10, "Information of the installed fire stopping products", { size: 10, bold: true, color: BLUE });
   y += 22;
   const seals = Array.isArray(record.seals) ? record.seals : [];
@@ -19852,14 +19852,14 @@ function buildFirestopPdf(record, meta = {}) {
       ["Comments", s.comments]
     ];
     const photoH = 74;
-    ensure9(150);
+    ensure10(150);
     const blockTop = y;
     doc.text(M2, y + 11, `Seal ${idx + 1}` + (s.sealRef ? " \u2014 " + s.sealRef : ""), { size: 9.5, bold: true });
     y += 20;
     for (let i = 0; i < fieldPairs.length; i += 2) {
       const rows = [fieldPairs[i], fieldPairs[i + 1]].filter(Boolean);
       let rowH = 0;
-      ensure9(26);
+      ensure10(26);
       rows.forEach((pair, c) => {
         const x = M2 + c * colW;
         label2(x, y + 7, pair[0]);
@@ -19871,7 +19871,7 @@ function buildFirestopPdf(record, meta = {}) {
     }
     const drawPhotos = (title, arr) => {
       if (!arr || !arr.length) return;
-      ensure9(photoH + 18);
+      ensure10(photoH + 18);
       label2(M2, y + 8, title);
       y += 12;
       let x = M2;
@@ -19885,7 +19885,7 @@ function buildFirestopPdf(record, meta = {}) {
         if (x + w > PAGE_W2 - M2) {
           y += photoH + 6;
           x = M2;
-          ensure9(photoH + 6);
+          ensure10(photoH + 6);
         }
         try {
           doc.image(bytes, x, y, w, photoH);
@@ -19923,8 +19923,8 @@ var init_firestoppdf = __esm({
 });
 
 // src/lib/jobsheetpdf.js
-function wrap2(str2, size, maxW) {
-  const paras = String(str2 == null ? "" : str2).replace(/\r/g, "").split(/\n/);
+function wrap2(str3, size, maxW) {
+  const paras = String(str3 == null ? "" : str3).replace(/\r/g, "").split(/\n/);
   const out = [];
   for (const para2 of paras) {
     const w = para2.split(/\s+/).filter(Boolean);
@@ -19947,7 +19947,7 @@ function wrap2(str2, size, maxW) {
 function buildJobSheetPdf(data = {}, meta = {}) {
   const doc = new PdfDoc();
   let y = M3;
-  const ensure9 = (need) => {
+  const ensure10 = (need) => {
     if (y + need > PAGE_H3 - M3) {
       doc.newPage();
       y = M3;
@@ -19955,7 +19955,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   };
   const label2 = (x, yy2, s) => doc.text(x, yy2, s, { size: 7.5, bold: true, color: GREY2 });
   const heading = (s) => {
-    ensure9(26);
+    ensure10(26);
     y += 6;
     doc.text(M3, y + 9, s, { size: 10.5, bold: true, color: BLUE2 });
     y += 15;
@@ -19991,7 +19991,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   for (let i = 0; i < details.length; i += 2) {
     const rows = [details[i], details[i + 1]].filter(Boolean);
     let rowH = 0;
-    ensure9(24);
+    ensure10(24);
     rows.forEach((pair, c) => {
       const x = M3 + c * colW;
       label2(x, y + 7, String(pair[0]).toUpperCase());
@@ -20003,7 +20003,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   }
   if (data.siteAddress) {
     const parts = String(data.siteAddress).split(",").map((s) => s.trim()).filter(Boolean);
-    ensure9(17 + parts.length * RH);
+    ensure10(17 + parts.length * RH);
     label2(M3, y + 7, "SITE ADDRESS");
     parts.forEach((ln, li) => doc.text(M3, y + 17 + li * RH, ln, { size: 9 }));
     y += 17 + parts.length * RH + 2;
@@ -20011,14 +20011,14 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   if (data.description) {
     heading("Description");
     wrap2(data.description, 9.5, CONTENT_W2).forEach((ln) => {
-      ensure9(14);
+      ensure10(14);
       doc.text(M3, y + 9, ln, { size: 9.5 });
       y += 12;
     });
   }
   if (data.sla) {
     heading("SLA");
-    ensure9(18);
+    ensure10(18);
     const pill3 = data.sla.met ? "SLA achieved" : "SLA not achieved";
     doc.text(M3, y + 9, pill3, { size: 9.5, bold: true, color: data.sla.met ? OK : BAD });
     if (data.sla.target) doc.text(M3 + textWidth(pill3, 9.5) + 16, y + 9, "Target: " + data.sla.target, { size: 9, color: GREY2 });
@@ -20026,7 +20026,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   }
   if (data.time && data.time.total) {
     heading("Time on job");
-    ensure9(18);
+    ensure10(18);
     const parts = [];
     if (data.time.travelling) parts.push(["Travelling", data.time.travelling]);
     if (data.time.onsite) parts.push(["On site", data.time.onsite]);
@@ -20043,7 +20043,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
   if (data.timeline && data.timeline.length) {
     heading("Activity");
     data.timeline.forEach((e) => {
-      ensure9(13);
+      ensure10(13);
       doc.text(M3, y + 9, String(e.status || ""), { size: 9, bold: true });
       const meta2 = "\u2014 " + (e.at || "") + (e.by ? " \xB7 " + e.by : "");
       doc.text(M3 + 120, y + 9, meta2, { size: 8.5, color: GREY2 });
@@ -20054,11 +20054,11 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     heading("Notes");
     data.notes.forEach((n2) => {
       wrap2(n2.note || "", 9.5, CONTENT_W2).forEach((ln) => {
-        ensure9(13);
+        ensure10(13);
         doc.text(M3, y + 9, ln, { size: 9.5 });
         y += 12;
       });
-      ensure9(12);
+      ensure10(12);
       doc.text(M3, y + 8, (n2.by || "Engineer") + (n2.at ? " \xB7 " + n2.at : ""), { size: 8, color: GREY2 });
       y += 14;
     });
@@ -20067,7 +20067,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     const r = data.ra;
     heading("Risk assessment");
     if (r.skipped) {
-      ensure9(16);
+      ensure10(16);
       doc.text(M3, y + 10, "Skipped (Full-Access override)" + (r.by ? " - " + r.by : ""), { size: 9.5, color: BAD });
       y += 16;
     } else {
@@ -20075,7 +20075,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       const cw = CONTENT_W2 / 2;
       for (let i = 0; i < haz.length; i += 2) {
         const pair = [haz[i], haz[i + 1]].filter(Boolean);
-        ensure9(14);
+        ensure10(14);
         pair.forEach((h, c) => {
           const x = M3 + c * cw;
           const tag = h.ok ? "OK" : "REVIEW";
@@ -20089,7 +20089,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
         y += 13;
       }
       y += 3;
-      ensure9(14);
+      ensure10(14);
       doc.text(M3, y + 9, "Safe to proceed: ", { size: 9.5, color: GREY2 });
       doc.text(
         M3 + textWidth("Safe to proceed: ", 9.5),
@@ -20099,12 +20099,12 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       );
       y += 15;
       if (r.notes) wrap2(r.notes, 9, CONTENT_W2).forEach((ln) => {
-        ensure9(12);
+        ensure10(12);
         doc.text(M3, y + 9, ln, { size: 9 });
         y += 11;
       });
       if (r.by) {
-        ensure9(12);
+        ensure10(12);
         doc.text(M3, y + 8, "Assessed by " + r.by + (r.at ? " \xB7 " + r.at : ""), { size: 8, color: GREY2 });
         y += 12;
       }
@@ -20119,7 +20119,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     let col = 0, rowTop = y;
     photos.forEach((p, i) => {
       if (col === 0) {
-        ensure9(cellH + 16);
+        ensure10(cellH + 16);
         rowTop = y;
       }
       const x = M3 + col * (cellW + gap);
@@ -20157,7 +20157,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
     if (sig && sig.signedBy) {
       const img = sig.image;
       const sigH = 44, sigMaxW = 200;
-      ensure9((img ? sigH + 8 : 0) + 40);
+      ensure10((img ? sigH + 8 : 0) + 40);
       if (img && img.rgb && img.width && img.height) {
         let w = sigH * (img.width / img.height);
         if (w > sigMaxW) w = sigMaxW;
@@ -20174,7 +20174,7 @@ function buildJobSheetPdf(data = {}, meta = {}) {
       if (sig.signedAt) doc.text(M3, y + 24, sig.signedAt, { size: 9, color: GREY2 });
       y += 30;
     } else {
-      ensure9(24);
+      ensure10(24);
       doc.text(M3, y + 11, "Not signed.", { size: 9.5, color: GREY2 });
       y += 20;
     }
@@ -21463,8 +21463,8 @@ function vars(job) {
     "{description}": String(job.description || "").trim()
   };
 }
-function fill(str2, v) {
-  let out = String(str2 || "");
+function fill(str3, v) {
+  let out = String(str3 || "");
   for (const [k, val2] of Object.entries(v)) out = out.split(k).join(val2 || "");
   return out;
 }
@@ -21689,10 +21689,10 @@ function matchSupplier(text, knownNames) {
   for (const name of knownNames || []) {
     const norm2 = normSupplierName(name);
     if (!norm2) continue;
-    const words = norm2.split(" ").filter((w) => w.length >= 4 && !SUPPLIER_STOP.has(w));
-    if (!words.length) continue;
-    if (!words.every((w) => t.includes(w))) continue;
-    const score = words.join("").length + words.length;
+    const words2 = norm2.split(" ").filter((w) => w.length >= 4 && !SUPPLIER_STOP.has(w));
+    if (!words2.length) continue;
+    if (!words2.every((w) => t.includes(w))) continue;
+    const score = words2.join("").length + words2.length;
     if (!best || score > best.score) best = { name, score };
   }
   return best ? best.name : null;
@@ -23860,18 +23860,18 @@ var init_po = __esm({
 });
 
 // src/lib/certpdf.js
-function fit2(str2, size, maxW) {
-  str2 = S(str2);
-  if (textWidth(str2, size) <= maxW) return str2;
-  let s = str2;
+function fit2(str3, size, maxW) {
+  str3 = S(str3);
+  if (textWidth(str3, size) <= maxW) return str3;
+  let s = str3;
   while (s.length > 1 && textWidth(s + "\u2026", size) > maxW) s = s.slice(0, -1);
   return s + "\u2026";
 }
-function wrap3(str2, size, maxW, maxLines) {
-  const words = S(str2).split(/\s+/).filter(Boolean);
+function wrap3(str3, size, maxW, maxLines) {
+  const words2 = S(str3).split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size) <= maxW) {
       cur = t;
@@ -23888,8 +23888,8 @@ function wrap3(str2, size, maxW, maxLines) {
   }
   return lines.length ? lines : [""];
 }
-function tracked(doc, x, y, str2, { size = 6.5, color = MUTE, track = 1.3, alignRight = false, bold = true } = {}) {
-  const chars = [...S(str2).toUpperCase()];
+function tracked(doc, x, y, str3, { size = 6.5, color = MUTE, track = 1.3, alignRight = false, bold = true } = {}) {
+  const chars = [...S(str3).toUpperCase()];
   const total = chars.reduce((w, c) => w + textWidth(c, size) + track, -track);
   let cx = alignRight ? x - total : x;
   for (const c of chars) {
@@ -24071,8 +24071,8 @@ function resultsCard(doc, layout, rows, startIndex, y, titleType, count) {
   });
   return h;
 }
-function trackedWidth(str2, size, track) {
-  const chars = [...S(str2).toUpperCase()];
+function trackedWidth(str3, size, track) {
+  const chars = [...S(str3).toUpperCase()];
   return chars.reduce((w, c) => w + textWidth(c, size) + track, -track);
 }
 function signatureCard(doc, y, rec, meta) {
@@ -25155,9 +25155,9 @@ async function handle12(request, env, ctx, url, sess) {
     const key = `compliance/${scheme}/${code}/${type}/${year || "_"}/${Date.now()}-${fname}`;
     await env.JOB_FILES.put(key, file.stream(), { httpMetadata: { contentType: file.type || "application/octet-stream" } });
     const docDate = String(form.get("date") || "") || null;
-    const link = !!form.get("link") && type !== "other";
+    const link2 = !!form.get("link") && type !== "other";
     let linkIds = [];
-    if (link) {
+    if (link2) {
       try {
         const { results: cur } = await env.DB.prepare(
           "SELECT id, pinned FROM compliance_files WHERE tenant_id=? AND scheme=? AND code=? AND type=? ORDER BY uploaded_at DESC"
@@ -25177,7 +25177,7 @@ async function handle12(request, env, ctx, url, sess) {
       } catch {
       }
     }
-    if (link && newId5) {
+    if (link2 && newId5) {
       for (const id of linkIds.concat([newId5])) {
         try {
           await env.DB.prepare("UPDATE compliance_files SET pinned=1 WHERE id=? AND tenant_id=?").bind(id, tid).run();
@@ -25194,7 +25194,7 @@ async function handle12(request, env, ctx, url, sess) {
       }
     }
     if (type === "fiveYear" && !form.get("link")) await clearInstallRec(env, tid, scheme, code);
-    return jr2({ ok: true, id: newId5, key, code, type, linked: link ? linkIds.length + 1 : 0 }, headers, 201);
+    return jr2({ ok: true, id: newId5, key, code, type, linked: link2 ? linkIds.length + 1 : 0 }, headers, 201);
   }
   if (sub === "/file-delete" && method === "POST") {
     if (!canWrite) return jr2({ error: "Compliance access required" }, headers, 403);
@@ -27620,17 +27620,17 @@ var init_concerto = __esm({
 });
 
 // src/lib/batterypdf.js
-function fit3(str2, size, maxW) {
-  let s = S2(str2);
+function fit3(str3, size, maxW) {
+  let s = S2(str3);
   if (textWidth(s, size) <= maxW) return s;
   while (s.length > 1 && textWidth(s + "...", size) > maxW) s = s.slice(0, -1);
   return s + "...";
 }
-function wrapLines(str2, size, maxW, maxLines) {
-  const words = S2(str2).split(/\s+/).filter(Boolean);
+function wrapLines(str3, size, maxW, maxLines) {
+  const words2 = S2(str3).split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size) <= maxW) cur = t;
     else {
@@ -27754,18 +27754,18 @@ var init_batterypdf = __esm({
 });
 
 // src/lib/pumppdf.js
-function fit4(str2, size, maxW) {
-  str2 = S3(str2);
-  if (textWidth(str2, size) <= maxW) return str2;
-  let s = str2;
+function fit4(str3, size, maxW) {
+  str3 = S3(str3);
+  if (textWidth(str3, size) <= maxW) return str3;
+  let s = str3;
   while (s.length > 1 && textWidth(s + "...", size) > maxW) s = s.slice(0, -1);
   return s + "...";
 }
-function wrap4(str2, size, maxW, maxLines) {
-  const words = S3(str2).split(/\s+/).filter(Boolean);
+function wrap4(str3, size, maxW, maxLines) {
+  const words2 = S3(str3).split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size) <= maxW) {
       cur = t;
@@ -27778,9 +27778,9 @@ function wrap4(str2, size, maxW, maxLines) {
   if (cur && (!maxLines || lines.length < maxLines)) lines.push(cur);
   return lines.length ? lines : [""];
 }
-function instrLines(str2, size, maxW) {
+function instrLines(str3, size, maxW) {
   const out = [];
-  String(str2 || "").split(/\r?\n/).forEach((raw) => {
+  String(str3 || "").split(/\r?\n/).forEach((raw) => {
     const t = raw.trim();
     if (!t) {
       out.push("");
@@ -27790,8 +27790,8 @@ function instrLines(str2, size, maxW) {
   });
   return out;
 }
-function tracked2(doc, x, y, str2, { size = 6.5, color = MUTE3, track = 1.2, alignRight = false, bold = true } = {}) {
-  const chars = [...S3(str2).toUpperCase()];
+function tracked2(doc, x, y, str3, { size = 6.5, color = MUTE3, track = 1.2, alignRight = false, bold = true } = {}) {
+  const chars = [...S3(str3).toUpperCase()];
   const total = chars.reduce((w, c) => w + textWidth(c, size) + track, -track);
   let cx = alignRight ? x - total : x;
   for (const c of chars) {
@@ -30523,7 +30523,7 @@ PAT: Import certificate number ${num5}-${yr}`;
     });
     const out = [];
     for (const it of items) {
-      const words = String(it.words || "").replace(/^\/+/, "").trim();
+      const words2 = String(it.words || "").replace(/^\/+/, "").trim();
       const site = byName[norm2(it.name)];
       if (!site) {
         out.push({ name: it.name, ok: false, error: "no matching FBC site" });
@@ -30546,7 +30546,7 @@ PAT: Import certificate number ${num5}-${yr}`;
         }
         if (isFinite(lat)) data.lat = lat;
         if (isFinite(lng)) data.lon = lng;
-        if (words) data.fbcWhat3Words = "///" + words;
+        if (words2) data.fbcWhat3Words = "///" + words2;
         const existingPc = site.postcode && String(site.postcode).trim() || data.postcode && String(data.postcode).trim() || "";
         if (pc && !existingPc) {
           data.postcode = pc;
@@ -30798,7 +30798,7 @@ PAT: Import certificate number ${num5}-${yr}`;
       const m = STATUS_COUNT_MEMO.get(memoKey);
       if (m && Date.now() - m.at < 6e4) return json({ ok: true, range, counts: m.counts, items: [], cached: true }, {}, env, request);
     }
-    const londonDay3 = (d) => {
+    const londonDay4 = (d) => {
       try {
         const x = new Date(d);
         return isNaN(x) ? "" : x.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
@@ -30846,7 +30846,7 @@ PAT: Import certificate number ${num5}-${yr}`;
         const cert = certByKey[String(j.id) + "::" + type] || null;
         const status = cert ? cert.status : "notstarted";
         const activity = cert ? cert.finalised_at || cert.submitted_at || cert.updated_at || cert.created_at : j.scheduledAt || j.createdAt || "";
-        const day = londonDay3(activity);
+        const day = londonDay4(activity);
         if (day && day > today) continue;
         if (from && (!day || day < from)) continue;
         items.push({
@@ -30874,7 +30874,7 @@ PAT: Import certificate number ${num5}-${yr}`;
       if (!isFin(j.status) && !j.remedialsWorksJobId) continue;
       const engs = Array.isArray(j.assignedEngineers) ? j.assignedEngineers.filter(Boolean) : j.assignedTo ? [j.assignedTo] : [];
       const activity = j.updatedAt || j.scheduledAt || j.createdAt || "";
-      const day = londonDay3(activity);
+      const day = londonDay4(activity);
       if (day && day > today) continue;
       if (from && (!day || day < from)) continue;
       items.push({
@@ -32663,14 +32663,14 @@ async function handle16(request, env, ctx, url, sess) {
         return jsonResponse({ ok: true, sender: r.from, senderVia: r.mailbox }, headers);
       }
       if (b.importFromPO) {
-        let names = [];
+        let names2 = [];
         try {
           const { listPoSubcontractorNames: listPoSubcontractorNames2 } = await Promise.resolve().then(() => (init_po(), po_exports));
-          names = await listPoSubcontractorNames2(env);
+          names2 = await listPoSubcontractorNames2(env);
         } catch {
         }
         let added = 0;
-        for (const nm of names) {
+        for (const nm of names2) {
           const k = subKey(nm);
           if (!raw[k]) {
             raw[k] = { name: nm, active: true, to: "", areas: [], fields: {} };
@@ -33646,7 +33646,7 @@ async function handle16(request, env, ctx, url, sess) {
     if (!(permSet.has("FullAccess") || permSet.has("SLAAdmin") || permSet.has("WhereEveryone")))
       return jsonResponse({ error: "Needs the Where's everyone permission" }, headers, 403);
     const today = londonNow().date;
-    const londonDay3 = (iso) => {
+    const londonDay4 = (iso) => {
       try {
         const d = new Date(iso);
         return isNaN(d) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
@@ -33674,7 +33674,7 @@ async function handle16(request, env, ctx, url, sess) {
     }
     const isDone = (s) => DONE_STATES.has(String(s || "").toLowerCase());
     const isActive = (s) => s === "In Progress" || s === "Travelling";
-    const shape2 = (a) => a ? {
+    const shape3 = (a) => a ? {
       jobId: a.job.id,
       ref: a.job.helpdeskRef || a.job.reference || "",
       site: a.job.siteName || a.job.helpdeskRef || a.job.reference || "",
@@ -33695,7 +33695,7 @@ async function handle16(request, env, ctx, url, sess) {
       const mine = allJobs.filter((j) => assignedList(j).some((a) => normId2(a) === norm2)).map((j) => {
         const st = effStatus(j, norm2), sc = effSchedule(j, norm2);
         const es = j.engStatus && j.engStatus[norm2] || null;
-        return { job: j, status: st, scheduledAt: sc.scheduledAt, scheduledEnd: sc.scheduledEnd, day: sc.scheduledAt ? londonDay3(sc.scheduledAt) : "", since: es ? es.at : isActive(st) ? j.updatedAt : "" };
+        return { job: j, status: st, scheduledAt: sc.scheduledAt, scheduledEnd: sc.scheduledEnd, day: sc.scheduledAt ? londonDay4(sc.scheduledAt) : "", since: es ? es.at : isActive(st) ? j.updatedAt : "" };
       });
       const todays = mine.filter((a) => a.day === today || isActive(a.status));
       const active = todays.filter((a) => isActive(a.status)).sort((x, y) => String(y.since || "").localeCompare(String(x.since || "")));
@@ -33704,7 +33704,7 @@ async function handle16(request, env, ctx, url, sess) {
       const next = upcoming[0] || null;
       const planned = todays.slice().sort((x, y) => String(x.scheduledAt || "~").localeCompare(String(y.scheduledAt || "~")));
       const category = current ? "on_job" : next ? "should_be" : onLeave ? "off" : "idle";
-      return { username: u.username, name, onLeave, category, current: shape2(current), next: shape2(next), planned: planned.map(shape2), count: todays.length };
+      return { username: u.username, name, onLeave, category, current: shape3(current), next: shape3(next), planned: planned.map(shape3), count: todays.length };
     }).sort((a, b) => a.name.localeCompare(b.name));
     return jsonResponse({ ok: true, date: today, engineers }, headers);
   }
@@ -33716,7 +33716,7 @@ async function handle16(request, env, ctx, url, sess) {
     const today = londonNow().date;
     const daysBack = Math.max(1, Math.min(365, parseInt(url.searchParams.get("days") || "14", 10) || 14));
     const cutoff = new Date(Date.now() - daysBack * 864e5).toISOString().slice(0, 10);
-    const londonDay3 = (iso) => {
+    const londonDay4 = (iso) => {
       try {
         const d = new Date(iso);
         return isNaN(d) ? "" : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
@@ -33750,7 +33750,7 @@ async function handle16(request, env, ctx, url, sess) {
         const norm2 = normId2(a);
         const sc = effSchedule(j, norm2);
         if (!sc.scheduledAt) continue;
-        const day = londonDay3(sc.scheduledAt);
+        const day = londonDay4(sc.scheduledAt);
         if (!day || day >= today) continue;
         if (day < cutoff) continue;
         const st = String(effStatus(j, norm2) || "");
@@ -35511,14 +35511,14 @@ async function handle16(request, env, ctx, url, sess) {
     const jobs = await listJobs(env, tenantId);
     const finished = await jobFinishedFor(env, tenantId);
     const qk = incidentKey(q);
-    const words = q.split(/\s+/).filter(Boolean);
+    const words2 = q.split(/\s+/).filter(Boolean);
     const hits = jobs.filter((j) => {
       if (qk) {
         const k = incidentKey(j.helpdeskRef);
         if (k && k.inc === qk.inc) return true;
       }
       const hay = [j.helpdeskRef, j.siteCode, j.siteName, j.description, j.id].join(" ").toLowerCase();
-      return words.every((w) => hay.includes(w));
+      return words2.every((w) => hay.includes(w));
     }).sort((a, b) => finished(a) - finished(b) || String(b.createdAt || "").localeCompare(String(a.createdAt || ""))).slice(0, 15).map((j) => ({ id: j.id, ref: j.helpdeskRef || j.id, siteCode: j.siteCode || "", siteName: j.siteName || "", status: j.status || "", createdAt: j.createdAt || null, description: String(j.description || "").slice(0, 140) }));
     return jsonResponse({ ok: true, jobs: hits }, headers);
   }
@@ -36291,10 +36291,10 @@ async function readJson2(r) {
   const t = await r.text();
   return t ? JSON.parse(t) : {};
 }
-function likeKey(str2, maxBytes = 40) {
+function likeKey(str3, maxBytes = 40) {
   let out = "";
   let bytes = 0;
-  for (const ch of String(str2 || "")) {
+  for (const ch of String(str3 || "")) {
     const b = new TextEncoder().encode(ch).length;
     if (bytes + b > maxBytes) break;
     out += ch;
@@ -39749,7 +39749,7 @@ function ctFromName(name) {
 }
 async function collectSubconAttachments(env, tid, id, b) {
   const out = [];
-  const names = [];
+  const names2 = [];
   let total = 0;
   const prefix2 = "jobs/" + id + "/";
   for (const k of Array.isArray(b.attachKeys) ? b.attachKeys.slice(0, 20) : []) {
@@ -39767,7 +39767,7 @@ async function collectSubconAttachments(env, tid, id, b) {
     if (total > SUBCON_ATTACH_MAX_TOTAL) return { error: "Attachments are too big in total (max 12 MB)." };
     const name = obj.customMetadata && obj.customMetadata.filename || key.split("/").pop() || "photo.jpg";
     out.push({ filename: name, content: abToB64(buf), contentType: obj.httpMetadata && obj.httpMetadata.contentType || ctFromName(name) });
-    names.push(name);
+    names2.push(name);
   }
   for (const u of Array.isArray(b.attachUploads) ? b.attachUploads.slice(0, 20) : []) {
     const content = String(u && u.content || "").replace(/^data:[^,]*,/, "");
@@ -39778,9 +39778,9 @@ async function collectSubconAttachments(env, tid, id, b) {
     if (total > SUBCON_ATTACH_MAX_TOTAL) return { error: "Attachments are too big in total (max 12 MB)." };
     const name = String(u && u.filename || "attachment").slice(0, 120);
     out.push({ filename: name, content, contentType: String(u && u.contentType || ctFromName(name)).slice(0, 80) });
-    names.push(name);
+    names2.push(name);
   }
-  return { attachments: out, names };
+  return { attachments: out, names: names2 };
 }
 function inferAreaKw(description, areas) {
   const r = classifyWork(description);
@@ -40094,11 +40094,11 @@ async function subcontractedRows(env, tid, money3) {
   }
   const now2 = Date.now();
   const list = [...rows.values()].map((r) => {
-    const names = /* @__PURE__ */ new Map();
-    if (r.record && r.record.name) names.set(subKey(r.record.name), r.record.name);
-    for (const p of r.pos) if (p.supplier && !names.has(subKey(p.supplier))) names.set(subKey(p.supplier), p.supplier);
-    r.subs = [...names.values()];
-    r.subKeys = [...names.keys()];
+    const names2 = /* @__PURE__ */ new Map();
+    if (r.record && r.record.name) names2.set(subKey(r.record.name), r.record.name);
+    for (const p of r.pos) if (p.supplier && !names2.has(subKey(p.supplier))) names2.set(subKey(p.supplier), p.supplier);
+    r.subs = [...names2.values()];
+    r.subKeys = [...names2.keys()];
     const starts = [r.record && r.record.sentAt, ...r.pos.map((p) => p.issuedAt)].filter(Boolean).sort();
     r.since = starts[0] || null;
     r.sentBy = r.record && r.record.sentBy || r.pos[0] && r.pos[0].by || "";
@@ -40155,23 +40155,23 @@ function poSubconRecord(p, finished, by) {
   return r;
 }
 async function knownSubconKeys(env, tid) {
-  const names = [];
+  const names2 = [];
   try {
     const { listPoSubcontractorNames: listPoSubcontractorNames2 } = await Promise.resolve().then(() => (init_po(), po_exports));
-    names.push(...await listPoSubcontractorNames2(env));
+    names2.push(...await listPoSubcontractorNames2(env));
   } catch {
   }
   try {
     const cfg = await getSubconConfig(env, tid);
-    for (const k of Object.keys(cfg || {})) names.push(cfg[k] && cfg[k].name || k);
+    for (const k of Object.keys(cfg || {})) names2.push(cfg[k] && cfg[k].name || k);
   } catch {
   }
-  return subconKeysFromNames(names);
+  return subconKeysFromNames(names2);
 }
-function subconKeysFromNames(names) {
+function subconKeysFromNames(names2) {
   const norm2 = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
   const full = /* @__PURE__ */ new Set(), first = /* @__PURE__ */ new Set();
-  for (const n of names) {
+  for (const n of names2) {
     const k = norm2(n);
     if (k.length >= 3) full.add(k);
     const w = String(n || "").toLowerCase().split(/[^a-z0-9]+/).filter((x) => x && !SUBKEY_STOP.has(x))[0];
@@ -40186,19 +40186,19 @@ function isKnownSubcon(supplier, keys) {
   return keys.full.some((x) => x === k || x.length >= 4 && k.length >= 4 && (k.includes(x) || x.includes(k)));
 }
 function suggestJobsForPo(po, jobs, df) {
-  const words = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !PO_SUG_STOP.has(w) && !/^\d+$/.test(w));
+  const words2 = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !PO_SUG_STOP.has(w) && !/^\d+$/.test(w));
   const poDate = Date.parse(po.issued_at || "");
   const poSite = String(po.site || "");
   const codeM = /(?:^|\D)(\d{2,4})(?:\D|$)/.exec(poSite);
   const poCode = codeM ? Number(codeM[1]) : null;
-  const siteW = [...new Set(words(poSite))];
-  const descW = [...new Set(words(po.description))].filter((w) => w.length >= 5);
+  const siteW = [...new Set(words2(poSite))];
+  const descW = [...new Set(words2(po.description))].filter((w) => w.length >= 5);
   const out = [];
   for (const j of jobs) {
     const t = Date.parse(j.createdAt || "");
     if (isFinite(poDate) && isFinite(t) && (t > poDate + 3 * 864e5 || t < poDate - 120 * 864e5)) continue;
     const jSite = [j.siteName, j.address, j.helpdeskRef].join(" ");
-    const jW = new Set(words(jSite));
+    const jW = new Set(words2(jSite));
     let site = 0;
     const why = [];
     const jc = /^\d+$/.test(String(j.siteCode || "")) ? Number(j.siteCode) : null;
@@ -40206,7 +40206,7 @@ function suggestJobsForPo(po, jobs, df) {
       site += 3;
       why.push("same store " + String(jc).padStart(4, "0"));
     }
-    const nameW = new Set(words([j.siteName, j.helpdeskRef].join(" ")));
+    const nameW = new Set(words2([j.siteName, j.helpdeskRef].join(" ")));
     const shared = siteW.filter((w) => jW.has(w));
     for (const w of shared) site += (nameW.has(w) ? 1 : 0.3) / Math.max(1, Math.log2(1 + (df.get(w) || 1)));
     if (shared.length) why.push("site: " + shared.join(", "));
@@ -40980,8 +40980,8 @@ async function aiRefineTrades(env, tid, ctx, cap2 = 300) {
     for (const r of arch.results || []) consider(r.id, r.descr);
   }
   if (!todo.length) return { ok: true, classified: 0, remaining: 0 };
-  const names = WORK_TYPES.map((t) => t.name);
-  const schema = { type: "object", properties: { results: { type: "array", items: { type: "object", properties: { i: { type: "integer" }, trade: { type: "string", enum: names.concat("General / other") } }, required: ["i", "trade"] } } }, required: ["results"] };
+  const names2 = WORK_TYPES.map((t) => t.name);
+  const schema = { type: "object", properties: { results: { type: "array", items: { type: "object", properties: { i: { type: "integer" }, trade: { type: "string", enum: names2.concat("General / other") } }, required: ["i", "trade"] } } }, required: ["results"] };
   let classified = 0;
   const CH = 40;
   for (let k = 0; k < todo.length; k += CH) {
@@ -40992,7 +40992,7 @@ async function aiRefineTrades(env, tid, ctx, cap2 = 300) {
     for (const item of r.input.results || []) {
       const b = batch[item.i];
       if (!b) continue;
-      const t = names.concat("General / other").includes(item.trade) ? item.trade : "General / other";
+      const t = names2.concat("General / other").includes(item.trade) ? item.trade : "General / other";
       if (t && t !== "General / other") {
         overrides[b.id] = t;
         classified++;
@@ -43433,7 +43433,7 @@ async function handle20(request, env, ctx, url, sess) {
     const me = sess.user.username;
     const perms = await permissionsFor(env, tenantId, me);
     const admin = perms.FullAccess === "Yes" || perms.AssetAdmin === "Yes";
-    const shape2 = async (r) => {
+    const shape3 = async (r) => {
       const a = await getAsset(env, tenantId, r.asset_id);
       return {
         id: r.id,
@@ -43457,14 +43457,14 @@ async function handle20(request, env, ctx, url, sess) {
       admin ? "SELECT * FROM asset_requests WHERE tenant_id=? AND status='pending' AND (holder=? OR holder='') ORDER BY id DESC LIMIT 100" : "SELECT * FROM asset_requests WHERE tenant_id=? AND status='pending' AND holder=? ORDER BY id DESC LIMIT 100"
     ).bind(db.tenantId, me).all();
     const out = { ok: true, mine: [], toAction: [], all: null };
-    for (const r of mineR || []) out.mine.push(await shape2(r));
-    for (const r of toMe || []) if (r.requested_by !== me) out.toAction.push(await shape2(r));
+    for (const r of mineR || []) out.mine.push(await shape3(r));
+    for (const r of toMe || []) if (r.requested_by !== me) out.toAction.push(await shape3(r));
     if (admin && url.searchParams.get("all") === "1") {
       const { results: allR } = await db.prepare(
         "SELECT * FROM asset_requests WHERE tenant_id=? ORDER BY id DESC LIMIT 300"
       ).bind(db.tenantId).all();
       out.all = [];
-      for (const r of allR || []) out.all.push(await shape2(r));
+      for (const r of allR || []) out.all.push(await shape3(r));
     }
     return json4(out);
   }
@@ -44372,8 +44372,8 @@ function chapplinsNote(subject, t) {
 }
 var djb2 = (s) => {
   let h = 5381;
-  const str2 = String(s || "");
-  for (let i = 0; i < str2.length; i++) h = (h << 5) + h + str2.charCodeAt(i) >>> 0;
+  const str3 = String(s || "");
+  for (let i = 0; i < str3.length; i++) h = (h << 5) + h + str3.charCodeAt(i) >>> 0;
   return h.toString(16);
 };
 function fbcJotform(subject, t) {
@@ -44751,7 +44751,7 @@ async function handle23(request, env, ctx, url, sess) {
     if (d.emTest || d.pat || d.elecTest || d.pumpMaintenance || PLANNED_RE.test(String(j && j.description || m && m.description || ""))) return "planned";
     return "office";
   };
-  const shape2 = (m, j, msg) => {
+  const shape3 = (m, j, msg) => {
     const status = j && j.status || "";
     const finished = DONE.has(String(status).toLowerCase());
     const invStatus = m && m.invoice_status || "";
@@ -44812,7 +44812,7 @@ async function handle23(request, env, ctx, url, sess) {
     const rows = (metas || []).map((r) => {
       seen.add(r.job_id);
       const j = r.j_id ? { id: r.j_id, helpdesk_ref: r.helpdesk_ref, status: r.status, priority: r.priority, site_code: r.j_site, assigned_to: r.assigned_to, scheduled_at: r.scheduled_at, created_at: r.j_created, description: r.j_descr, data: r.data } : null;
-      return shape2(r, j, msgBy[r.job_id]);
+      return shape3(r, j, msgBy[r.job_id]);
     });
     const codes = await fbcSiteCodes(env, tid);
     if (codes.length) {
@@ -44823,7 +44823,7 @@ async function handle23(request, env, ctx, url, sess) {
       ).bind(tid, ...codes).all();
       for (const j of extra || []) {
         if (seen.has(j.id)) continue;
-        rows.push(shape2(null, j, msgBy[j.id]));
+        rows.push(shape3(null, j, msgBy[j.id]));
       }
     }
     rows.sort((a, b) => String(b.raisedAt).localeCompare(String(a.raisedAt)));
@@ -44840,7 +44840,7 @@ async function handle23(request, env, ctx, url, sess) {
       "SELECT id, at, direction, from_addr, subject, body, client_visible FROM fbc_messages WHERE tenant_id=? AND job_id=? ORDER BY at DESC"
     ).bind(tid, jobId).all();
     const mcount = { n: (msgs || []).length, last: msgs && msgs[0] && msgs[0].at || "" };
-    return json({ ok: true, job: shape2(m, j, mcount), messages: msgs || [] }, {}, env, request);
+    return json({ ok: true, job: shape3(m, j, mcount), messages: msgs || [] }, {}, env, request);
   }
   if (sub === "/meta" && method === "POST") {
     const b = await request.json().catch(() => ({}));
@@ -46015,13 +46015,13 @@ async function appendJobNote(env, ctx, fetchSelf, { incident, reference, text, n
   }
   return out && out.ok && out.noted ? { jobId: out.id || "", reference: out.reference || incident || "" } : null;
 }
-async function createIntakeTask(env, ctx, fetchSelf, { externalId, title, detail, link, category }) {
+async function createIntakeTask(env, ctx, fetchSelf, { externalId, title, detail, link: link2, category }) {
   const secret = (env.TASKS_INBOUND_TOKEN || env.JOBS_INBOUND_TOKEN || "").trim();
   if (!secret) return null;
   const req = new Request("https://mostlane-api.internal/tasks/inbound", {
     method: "POST",
     headers: { "content-type": "application/json", "authorization": "Bearer " + secret },
-    body: JSON.stringify({ externalId, title, detail, link, category: category || "Email intake", source: "email-intake", assignee: "@office", shared: true })
+    body: JSON.stringify({ externalId, title, detail, link: link2, category: category || "Email intake", source: "email-intake", assignee: "@office", shared: true })
   });
   const resp = await fetchSelf(req, env, ctx);
   let out = {};
@@ -46712,12 +46712,12 @@ function fmtDate2(s) {
   const d = new Date(s);
   return isNaN(d) ? S4(s) : d.toLocaleDateString("en-GB");
 }
-function wrap5(str2, size, maxW, bold) {
+function wrap5(str3, size, maxW, bold) {
   const out = [];
-  for (const para2 of S4(str2).split("\n")) {
-    const words = para2.split(/\s+/).filter(Boolean);
+  for (const para2 of S4(str3).split("\n")) {
+    const words2 = para2.split(/\s+/).filter(Boolean);
     let cur = "";
-    for (const w of words) {
+    for (const w of words2) {
       const t = cur ? cur + " " + w : w;
       if (textWidth(t, size, !!bold) <= maxW) {
         cur = t;
@@ -47028,11 +47028,11 @@ var PREFIX = { induction: "IND", hotworks: "HWP", rams: "RAMS", incident: "INC",
 var SITE_FORM_TYPES = /* @__PURE__ */ new Set(["induction", "hotworks", "cdm"]);
 function formWho(docType, d) {
   d = d || {};
-  const names = (arr, key) => (Array.isArray(arr) ? arr : []).map((x) => String(x && (x[key] || x.name || x.fullName) || "").trim()).filter(Boolean);
+  const names2 = (arr, key) => (Array.isArray(arr) ? arr : []).map((x) => String(x && (x[key] || x.name || x.fullName) || "").trim()).filter(Boolean);
   let list = [];
-  if (docType === "induction") list = names(d.contractors, "fullName");
+  if (docType === "induction") list = names2(d.contractors, "fullName");
   else if (docType === "hotworks") {
-    list = names(d.operatives, "name");
+    list = names2(d.operatives, "name");
     if (!list.length && (d.issuedByName || d.issuedBy)) list = [String(d.issuedByName || d.issuedBy).trim()];
   }
   const uniq = [...new Set(list.filter(Boolean))];
@@ -47668,57 +47668,57 @@ async function handle26(request, env, ctx, url, sess) {
     const notes = String(b.notes || "").slice(0, 8e3);
     const docText = String(b.text || "").slice(0, 16e4);
     if (!notes.trim() && !docText.trim() && !b.pdfBase64) return error("Add a description or drop a document first.", 400, env, request);
-    const str2 = (d) => ({ type: "string", description: d });
+    const str3 = (d) => ({ type: "string", description: d });
     const schema = {
       type: "object",
       properties: {
-        projectName: str2("Project / site name"),
-        siteAddress: str2("Full site address (multi-line ok)"),
-        projectNo: str2("Project number, if stated"),
-        projectRef: str2("Project reference/quote number, if stated"),
-        scheme: str2("Short scheme description (e.g. 'Demolition, extension & refurbishment')"),
-        duration: str2("Project duration (e.g. '16 Weeks')"),
-        workingHours: str2("Working hours (e.g. '08:00 \u2013 16:30 Mon \u2013 Fri')"),
+        projectName: str3("Project / site name"),
+        siteAddress: str3("Full site address (multi-line ok)"),
+        projectNo: str3("Project number, if stated"),
+        projectRef: str3("Project reference/quote number, if stated"),
+        scheme: str3("Short scheme description (e.g. 'Demolition, extension & refurbishment')"),
+        duration: str3("Project duration (e.g. '16 Weeks')"),
+        workingHours: str3("Working hours (e.g. '08:00 \u2013 16:30 Mon \u2013 Fri')"),
         asbestos: { type: "string", enum: ["Yes", "No"], description: "Is asbestos likely present (pre-2000 build or survey shows ACMs)?" },
-        projectDirector: str2("Project director name, if stated"),
-        contractsManager: str2("Contracts manager name(s), if stated"),
-        siteManager: str2("Site manager name, if stated"),
-        welfare: str2("Welfare facilities & first-aid arrangements"),
-        accessEgress: str2("Access & egress incl. deliveries"),
-        stability: str2("Stability of the existing structure"),
-        fallPrevention: str2("Fall prevention / working-at-height arrangements"),
-        lifting: str2("Lifting operations"),
-        traffic: str2("Traffic routes & segregation"),
-        storage: str2("Storage of materials & compound"),
-        ramsTitle: str2("Risk assessment title / main activity"),
+        projectDirector: str3("Project director name, if stated"),
+        contractsManager: str3("Contracts manager name(s), if stated"),
+        siteManager: str3("Site manager name, if stated"),
+        welfare: str3("Welfare facilities & first-aid arrangements"),
+        accessEgress: str3("Access & egress incl. deliveries"),
+        stability: str3("Stability of the existing structure"),
+        fallPrevention: str3("Fall prevention / working-at-height arrangements"),
+        lifting: str3("Lifting operations"),
+        traffic: str3("Traffic routes & segregation"),
+        storage: str3("Storage of materials & compound"),
+        ramsTitle: str3("Risk assessment title / main activity"),
         ramsDanger: { type: "string", enum: ["Low Risk Activity", "Medium Risk Activity", "High Risk Activity"], description: "Overall risk level of the works" },
-        ramsLocation: str2("Location of the main activity on site"),
-        ramsDesc: str2("Concise description of the activity/works"),
-        ramsEquipment: str2("Equipment used"),
-        ramsPersons: str2("Persons affected (comma-separated)"),
-        msSummary: str2("Summary of the project for the method statement"),
-        msStartDate: str2("Start date, if stated"),
-        msFinishDate: str2("Finish date, if stated"),
-        msTraining: str2("Staff training requirements"),
-        msEquipment: str2("Equipment needed"),
-        msWaste: str2("Waste disposal arrangements"),
-        msOrderOps: str2("Order of operations / sequence of works"),
-        hospitalName: str2("Nearest A&E hospital name, if stated"),
-        hospitalAddress: str2("Nearest A&E hospital address, if stated"),
-        compoundText: str2("Compound / site set-up notes"),
+        ramsLocation: str3("Location of the main activity on site"),
+        ramsDesc: str3("Concise description of the activity/works"),
+        ramsEquipment: str3("Equipment used"),
+        ramsPersons: str3("Persons affected (comma-separated)"),
+        msSummary: str3("Summary of the project for the method statement"),
+        msStartDate: str3("Start date, if stated"),
+        msFinishDate: str3("Finish date, if stated"),
+        msTraining: str3("Staff training requirements"),
+        msEquipment: str3("Equipment needed"),
+        msWaste: str3("Waste disposal arrangements"),
+        msOrderOps: str3("Order of operations / sequence of works"),
+        hospitalName: str3("Nearest A&E hospital name, if stated"),
+        hospitalAddress: str3("Nearest A&E hospital address, if stated"),
+        compoundText: str3("Compound / site set-up notes"),
         directory: {
           type: "array",
           description: "Project directory contacts stated in the documents (client, architect, structural engineer, PD, services etc.) \u2014 leave empty if none stated",
           items: {
             type: "object",
             properties: {
-              service: str2("Role / service (e.g. Client, Architect, Structural Engineer)"),
-              name: str2("Contact name(s)"),
-              company: str2("Company"),
-              address: str2("Address"),
-              phone: str2("Telephone"),
-              mobile: str2("Mobile"),
-              email: str2("Email")
+              service: str3("Role / service (e.g. Client, Architect, Structural Engineer)"),
+              name: str3("Contact name(s)"),
+              company: str3("Company"),
+              address: str3("Address"),
+              phone: str3("Telephone"),
+              mobile: str3("Mobile"),
+              email: str3("Email")
             },
             required: ["service"]
           }
@@ -48887,9 +48887,9 @@ async function handle28(request, env, ctx, url, sess) {
   if (path === "/vancheck/custom-status" && method === "GET") {
     if (!await canViewAll()) return error("Forbidden", 403, env, request);
     await ensureCustomTable(db);
-    const names = await nameMap(env, db.tenantId);
+    const names2 = await nameMap(env, db.tenantId);
     const { results } = await db.prepare("SELECT id, username, reg, name, status, sent_at, submitted_at FROM custom_van_checks WHERE tenant_id=? ORDER BY sent_at DESC LIMIT 300").bind(db.tenantId).all();
-    const items = (results || []).map((r) => ({ ...r, name_of: names[r.username] || r.username }));
+    const items = (results || []).map((r) => ({ ...r, name_of: names2[r.username] || r.username }));
     return json({ ok: true, items }, {}, env, request);
   }
   if (path === "/vancheck/custom-cancel" && method === "POST") {
@@ -49118,7 +49118,7 @@ async function handle28(request, env, ctx, url, sess) {
     from = weeks[0];
     const s = await getSettings(db);
     const off = await getOptedOut(env, db.tenantId);
-    const names = await nameMap(env, db.tenantId);
+    const names2 = await nameMap(env, db.tenantId);
     const { results: drivers } = await db.prepare(
       "SELECT username, first_name, last_name, vehicle_assigned FROM users WHERE tenant_id=? AND status='Active' AND vehicle_assigned IS NOT NULL AND vehicle_assigned != ''"
     ).bind(db.tenantId).all();
@@ -49140,7 +49140,7 @@ async function handle28(request, env, ctx, url, sess) {
     for (const gs of gridStatuses) gsByKey[gs.key] = gs;
     for (const c of checks || []) {
       let r = rowMap[c.username];
-      if (!r) r = rowMap[c.username] = { username: c.username, name: names[c.username] || c.username, vehicle: "", expected: false, cells: {} };
+      if (!r) r = rowMap[c.username] = { username: c.username, name: names2[c.username] || c.username, vehicle: "", expected: false, cells: {} };
       const sc = shapeCheck(c);
       if (sc.override) {
         const gs = gsByKey[sc.override.status] || {};
@@ -50829,6 +50829,445 @@ init_push();
 init_costing();
 init_sla();
 init_holidays();
+
+// src/routes/vancondition.js
+init_http();
+init_auth();
+init_filesign();
+init_once();
+init_push();
+var SLOTS = [
+  { id: "front", label: "Front", req: true },
+  { id: "passenger", label: "Passenger side", req: true },
+  { id: "back", label: "Back", req: true },
+  { id: "driver", label: "Driver side", req: true },
+  { id: "cab", label: "Cab", req: true, std: true },
+  { id: "load", label: "Load area", req: true, std: true },
+  { id: "extra", label: "Roof or anything else", req: false }
+];
+var SCORES = [
+  { id: "outside", label: "Outside \u2014 clean", low: "Filthy, can't read the signwriting", high: "Washed, looks right turning up at a customer's" },
+  { id: "cab", label: "Cab \u2014 clean and tidy", low: "Rubbish, food, mud everywhere", high: "No rubbish, wiped down, floor clear" },
+  { id: "load", label: "Load area \u2014 tidy", low: "Can't walk in or find anything", high: "Floor clear, swept, everything has a place" },
+  { id: "tools", label: "Tools and stock \u2014 stored properly", low: "Loose, damaged or could fly forward", high: "Racked, secured and looked after" },
+  { id: "damage", label: "Inside \u2014 looked after", low: "Broken trim, torn seats, burns", high: "No damage beyond normal wear" }
+];
+var SLOT_IDS = new Set(SLOTS.map((s) => s.id));
+var SCORE_IDS = new Set(SCORES.map((s) => s.id));
+var regKey = (r) => String(r || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+var pj = (s, d) => {
+  try {
+    return s ? JSON.parse(s) : d;
+  } catch {
+    return d;
+  }
+};
+var str2 = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
+var nowOf2 = (env) => env.__vcNow ? new Date(env.__vcNow) : /* @__PURE__ */ new Date();
+var londonDay3 = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+function quarterOf(day) {
+  const y = day.slice(0, 4), q = Math.floor((Number(day.slice(5, 7)) - 1) / 3) + 1;
+  return `${y}-Q${q}`;
+}
+var words = (s) => [...new Set(String(s || "").replace(/\([^)]*\)/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter((w) => w && w !== "and" && w !== "the"))];
+function sameThing(a, b) {
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return false;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x];
+  return s.length === l.length ? s.every((w) => l.includes(w)) : s.length >= 2 && s.every((w) => l.includes(w));
+}
+var pretty = (id) => String(id).replace(/[_-]+/g, " ").trim().replace(/^./, (c) => c.toUpperCase());
+var WORD = { ok: "OK", defect: "Defect", present: "Present", missing: "Missing", not_required: "Not required" };
+function pastAnswers({ settings, checks, handovers, nameOf, upTo }) {
+  const S7 = settings || {}, equip = S7.equipment || [], list = S7.checklist || [];
+  const items = [...equip.map((i) => ({ id: i.id, label: i.label || pretty(i.id), equip: true, hist: [] })), ...list.map((i) => ({ id: i.id, label: i.label || pretty(i.id), equip: false, hist: [] }))];
+  const damage = [];
+  const add = (r, src, at) => {
+    const it = pj(r.items, {}) || {};
+    if (it.skipped || !at || upTo && at > upTo) return;
+    const own = {};
+    for (const c of [...(it.custom || {}).checklist || [], ...(it.custom || {}).equipment || []]) if (c && c.id) own[c.id] = c.label;
+    const by = nameOf(r.username), slots = it.slotPhotos || {};
+    for (const id of Object.keys(it.answers || {})) {
+      const v = it.answers[id];
+      if (!v) continue;
+      const m = (it.answerMeta || {})[id] || {}, label2 = m.itemLabel || own[id] || src === "handover" && r.labels && r.labels[id] || pretty(id);
+      let g = items.find((i) => i.id === id) || items.find((i) => sameThing(i.label, label2));
+      if (!g) items.push(g = { id: "old:" + id, label: label2, equip: false, hist: [] });
+      const issue = m.tone ? m.tone === "issue" : v === "defect" || v === "missing";
+      const pk = slots[id] || slots[Object.keys(slots).find((k) => sameThing(pretty(k), g.label))] || "";
+      g.hist.push({ at, by, src, word: m.label || WORD[v] || pretty(v), issue, had: !issue && v !== "not_required", note: str2((it.defectNotes || {})[id], 300), photo: /^(vancheck|handover)\//.test(pk) ? pk : "" });
+    }
+    for (const d of it.damage || []) if (d && (d.note || d.photo)) damage.push({ at, by, src, note: str2(d.note, 300), photo: /^handover\//.test(d.photo || "") ? d.photo : "" });
+  };
+  for (const c of checks) add(c, /^cvc-/.test(c.week || "") ? "one-off" : "weekly", c.checked_at);
+  for (const h of handovers) add(h, "handover", h.completed_at);
+  const newest = (a, b) => String(b.at).localeCompare(String(a.at));
+  for (const i of items) i.hist.sort(newest);
+  return { items: items.filter((i) => i.equip || i.hist.length), damage: damage.sort(newest) };
+}
+async function loadPast(env, tid, reg, upTo, N) {
+  const [st, tpl, c, h] = await Promise.all([
+    cfgGet2(env, "vancheck:settings"),
+    cfgGet2(env, `handover:template:${tid}`),
+    env.DB.prepare("SELECT username, week, checked_at, items FROM vehicle_checks WHERE tenant_id=? AND UPPER(REPLACE(vehicle,' ',''))=? AND checked_at IS NOT NULL").bind(tid, reg).all(),
+    env.DB.prepare("SELECT username, completed_at, items FROM vehicle_handovers WHERE tenant_id=? AND UPPER(REPLACE(reg,' ',''))=? AND status='done'").bind(tid, reg).all().catch(() => ({ results: [] }))
+  ]);
+  const labels = {};
+  for (const i of [...(tpl || {}).checklist || [], ...(tpl || {}).equipment || []]) if (i && i.id) labels[i.id] = i.label;
+  return pastAnswers({ settings: st, checks: c.results || [], handovers: (h.results || []).map((r) => ({ ...r, labels })), nameOf: (u) => N[u] && N[u].name || u, upTo });
+}
+var ensure6 = onceMigration(async function(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS van_condition_checks (
+    id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL, reg TEXT NOT NULL, kind TEXT, status TEXT,
+    driver TEXT, checked_by TEXT, started_at TEXT, done_at TEXT, done_day TEXT, photos TEXT, data TEXT)`).run();
+  await env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_vancond_reg ON van_condition_checks(tenant_id, reg, status)").run();
+  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_vancond_draft ON van_condition_checks(tenant_id, reg) WHERE status='draft'").run();
+});
+var PICK_KEY = (tid) => `vancond:pick:${tid}`;
+var NOTICE_KEY = (tid) => `vancond:notice:${tid}`;
+async function cfgGet2(env, key) {
+  const r = await env.DB.prepare("SELECT value FROM app_config WHERE key=?").bind(key).first();
+  return pj(r && r.value, null);
+}
+async function cfgSet2(env, tid, key, v) {
+  await env.DB.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, key, JSON.stringify(v)).run();
+}
+async function names(env, tid) {
+  const out = {};
+  const { results } = await env.DB.prepare("SELECT username, first_name, last_name, status FROM users WHERE tenant_id=?").bind(tid).all();
+  for (const u of results || []) out[u.username] = { name: `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.username, active: !u.status || u.status === "Active" };
+  return out;
+}
+async function assignments(env, tid) {
+  try {
+    return (await env.DB.prepare("SELECT reg, username, start_date, end_date FROM vehicle_assignments WHERE tenant_id=? ORDER BY start_date").bind(tid).all()).results || [];
+  } catch {
+    return [];
+  }
+}
+var driverNow = (as, reg) => {
+  const m = as.filter((a) => regKey(a.reg) === reg && !a.end_date);
+  return m.length ? m[m.length - 1].username : "";
+};
+function driversBetween(as, reg, from, to) {
+  const out = [];
+  for (const a of as) {
+    if (regKey(a.reg) !== reg || !a.username) continue;
+    if (String(a.start_date || "").slice(0, 10) > to) continue;
+    if (a.end_date && String(a.end_date).slice(0, 10) < from) continue;
+    if (!out.includes(a.username)) out.push(a.username);
+  }
+  return out;
+}
+var photoPrefix = (tid, reg, id) => `vancondition/${tid}/${reg}/${id}/`;
+async function link(env, origin, key) {
+  if (!key || !fileSigningEnabled(env)) return "";
+  return signedFileUrl(env, origin, "/van-condition/photo", key, 2 * 86400, { stable: true });
+}
+async function shape2(env, origin, r, N) {
+  if (!r) return null;
+  const d = pj(r.data, {}) || {}, ph = pj(r.photos, {}) || {};
+  const nm = (u) => N[u] && N[u].name || u || "";
+  const photos = {};
+  for (const k of Object.keys(ph)) if (SLOT_IDS.has(k) && ph[k]) photos[k] = await link(env, origin, ph[k]);
+  const marks = [];
+  for (const m of d.marks || []) marks.push({ ...m, url: await link(env, origin, m.photo), driverNames: (m.drivers || []).map(nm) });
+  return {
+    id: r.id,
+    reg: r.reg,
+    kind: r.kind,
+    status: r.status,
+    driver: r.driver || "",
+    driverName: nm(r.driver),
+    by: nm(r.checked_by),
+    startedAt: r.started_at,
+    doneAt: r.done_at || "",
+    day: r.done_day || "",
+    mileage: d.mileage || "",
+    note: d.note || "",
+    scores: d.scores || {},
+    below: d.below || [],
+    items: d.items || {},
+    marks,
+    photos,
+    driverPresent: d.driverPresent === true,
+    signature: d.signature || ""
+  };
+}
+var doneFor = async (env, tid, reg) => (await env.DB.prepare("SELECT * FROM van_condition_checks WHERE tenant_id=? AND reg=? AND status='done' ORDER BY done_at").bind(tid, reg).all()).results || [];
+function cleanData(b, prevMarks, prefix2) {
+  const scores = {};
+  for (const k of Object.keys(b.scores || {})) {
+    if (!SCORE_IDS.has(k)) continue;
+    const s = b.scores[k] || {}, n = Number(s.s);
+    scores[k] = { s: Number.isInteger(n) && n >= 1 && n <= 5 ? n : null, note: str2(s.note, 300) };
+  }
+  const items = {};
+  for (const k of Object.keys(b.items || {}).slice(0, 60)) {
+    const i = b.items[k] || {};
+    if (/^[\w-]{1,60}$/.test(k) && k !== "__proto__") items[k] = { a: ["here", "missing", "na"].includes(i.a) ? i.a : "", note: str2(i.note, 300) };
+  }
+  const seen = /* @__PURE__ */ new Set(), marks = [];
+  for (const m of (Array.isArray(b.marks) ? b.marks : []).slice(0, 80)) {
+    const id = str2(m.id, 40);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const old = prevMarks.get(id);
+    if (old) {
+      marks.push({ ...old, repaired: m.repaired === true });
+      continue;
+    }
+    const photo = typeof m.photo === "string" && m.photo.startsWith(prefix2) ? m.photo : "";
+    marks.push({ id, where: str2(m.where, 60), note: str2(m.note, 300), photo });
+  }
+  for (const [id, old] of prevMarks) if (!seen.has(id)) marks.push({ ...old, repaired: false });
+  const sig = typeof b.signature === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(b.signature) && b.signature.length < 2e5 ? b.signature : "";
+  return { mileage: str2(b.mileage, 12).replace(/[^\d]/g, ""), note: str2(b.note, 2e3), scores, items, marks, driverPresent: b.driverPresent === true, signature: sig };
+}
+var openMarks = (row) => new Map(((pj(row && row.data, {}) || {}).marks || []).filter((m) => !m.repaired).map((m) => [m.id, { ...m, repaired: false }]));
+async function purgeVan(env, tid, reg) {
+  await ensure6(env);
+  const rk = regKey(reg);
+  if (!rk) return;
+  let cursor;
+  do {
+    const l = await env.JOB_FILES.list({ prefix: `vancondition/${tid}/${rk}/`, cursor });
+    for (const o of l.objects || []) await env.JOB_FILES.delete(o.key);
+    cursor = l.truncated ? l.cursor : null;
+  } while (cursor);
+  await env.DB.prepare("DELETE FROM van_condition_checks WHERE tenant_id=? AND reg=?").bind(tid, rk).run();
+}
+async function handle33(request, env, ctx, url, sess) {
+  const method = request.method.toUpperCase();
+  const sub = url.pathname.replace(/^\/van-condition(?=\/|$)/, "") || "/";
+  const q = url.searchParams;
+  const out = (o, status = 200) => json(o, { status }, env, request);
+  const bad = (m, s = 400) => error(m, s, env, request);
+  if (sub === "/photo" && method === "GET") {
+    const key = q.get("key") || "";
+    if (!key.startsWith("vancondition/")) return bad("Bad key");
+    if (!fileSigningEnabled(env) || !await verifyFileSig(env, key, q)) return bad("Link expired or invalid", 403);
+    const obj = await env.JOB_FILES.get(key);
+    if (!obj) return new Response("Not found", { status: 404, headers: corsHeaders(env, request) });
+    return new Response(obj.body, { headers: {
+      ...corsHeaders(env, request),
+      "Content-Type": obj.httpMetadata && obj.httpMetadata.contentType || "image/jpeg",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, max-age=86400"
+    } });
+  }
+  if (!sess) return bad("Not authenticated", 401);
+  const tid = sess.tenantId, me = sess.user.username;
+  if ((await permissionsFor(env, tid, me)).FullAccess !== "Yes") return bad("Directors only", 403);
+  await ensure6(env);
+  const now2 = nowOf2(env), today = londonDay3(now2), quarter = quarterOf(today);
+  if (sub === "/list" && method === "GET") {
+    const [N, as, vRes, cRes, pick, notice] = await Promise.all([
+      names(env, tid),
+      assignments(env, tid),
+      env.DB.prepare("SELECT reg, make, model, active, pool FROM vehicles WHERE tenant_id=?").bind(tid).all().catch(() => env.DB.prepare("SELECT reg, make, model, active FROM vehicles WHERE tenant_id=?").bind(tid).all()),
+      env.DB.prepare("SELECT id, reg, kind, status, driver, checked_by, done_at, done_day, data FROM van_condition_checks WHERE tenant_id=? ORDER BY done_at").bind(tid).all(),
+      cfgGet2(env, PICK_KEY(tid)),
+      cfgGet2(env, NOTICE_KEY(tid))
+    ]);
+    const by = {};
+    for (const c of cRes.results || []) (by[c.reg] = by[c.reg] || []).push(c);
+    const vans = [];
+    for (const v of vRes.results || []) {
+      if (v.active === 0) continue;
+      const k = regKey(v.reg), cs = by[k] || [], done2 = cs.filter((c) => c.status === "done"), draft = cs.find((c) => c.status === "draft"), last = done2[done2.length - 1], drv = driverNow(as, k);
+      const ld = last ? pj(last.data, {}) || {} : {};
+      const sc = Object.values(ld.scores || {}).map((s) => s.s).filter(Boolean);
+      vans.push({
+        reg: v.reg,
+        key: k,
+        name: [v.make, v.model].filter(Boolean).join(" "),
+        pool: v.pool === 1,
+        driver: drv,
+        driverName: N[drv] && N[drv].name || "",
+        checks: done2.length,
+        draftId: draft ? draft.id : "",
+        lastId: last ? last.id : "",
+        lastDay: last ? last.done_day : "",
+        lastKind: last ? last.kind : "",
+        avg: sc.length ? Math.round(sc.reduce((a, b2) => a + b2, 0) / sc.length * 10) / 10 : null,
+        below: (ld.below || []).length,
+        missing: Object.values(ld.items || {}).filter((i) => i.a === "missing").length,
+        newMarks: last && last.kind !== "first" ? (ld.marks || []).filter((m) => m.foundIn === last.id).length : 0,
+        openMarks: (ld.marks || []).filter((m) => !m.repaired).length,
+        first: !done2.length,
+        due: !!last && quarterOf(last.done_day) !== quarter
+      });
+    }
+    vans.sort((a, b2) => a.pool - b2.pool || a.reg.localeCompare(b2.reg));
+    const due = vans.filter((v) => v.due);
+    let next = pick && pick.quarter === quarter && due.find((v) => v.key === pick.key);
+    if (!next && due.length) {
+      next = due[crypto.getRandomValues(new Uint32Array(1))[0] % due.length];
+      await cfgSet2(env, tid, PICK_KEY(tid), { quarter, key: next.key });
+    }
+    return out({ ok: true, quarter, today, vans, next: next ? next.key : "", notice: notice || null, slots: SLOTS, scoreDefs: SCORES });
+  }
+  if (sub === "/pick" && method === "POST") {
+    const cur = await cfgGet2(env, PICK_KEY(tid));
+    const { results: vs } = await env.DB.prepare("SELECT reg FROM vehicles WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all();
+    const { results: cs } = await env.DB.prepare("SELECT reg, MAX(done_day) d FROM van_condition_checks WHERE tenant_id=? AND status='done' GROUP BY reg").bind(tid).all();
+    const live = new Set((vs || []).map((v) => regKey(v.reg)));
+    const due = (cs || []).filter((c) => live.has(c.reg) && quarterOf(c.d) !== quarter).map((c) => c.reg);
+    const pool = due.filter((k) => !cur || k !== cur.key);
+    const from = pool.length ? pool : due;
+    if (!from.length) return bad("Every van has been checked this quarter", 409);
+    const key = from[crypto.getRandomValues(new Uint32Array(1))[0] % from.length];
+    await cfgSet2(env, tid, PICK_KEY(tid), { quarter, key });
+    return out({ ok: true, next: key });
+  }
+  if (sub === "/start" && method === "POST") {
+    const b2 = await request.json().catch(() => ({}));
+    const reg = regKey(b2.reg);
+    const { results: vs } = await env.DB.prepare("SELECT reg FROM vehicles WHERE tenant_id=?").bind(tid).all();
+    if (!reg || !(vs || []).some((v) => regKey(v.reg) === reg)) return bad("Van not found", 404);
+    const find = () => env.DB.prepare("SELECT id FROM van_condition_checks WHERE tenant_id=? AND reg=? AND status='draft'").bind(tid, reg).first();
+    const d = await find();
+    if (d) return out({ ok: true, id: d.id, resumed: true });
+    const done2 = await doneFor(env, tid, reg), last = done2[done2.length - 1];
+    const id2 = `VC-${reg}-${crypto.randomUUID().slice(0, 12)}`;
+    const drv = driverNow(await assignments(env, tid), reg);
+    try {
+      await env.DB.prepare("INSERT INTO van_condition_checks (id, tenant_id, reg, kind, status, driver, checked_by, started_at, photos, data) VALUES (?,?,?,?,?,?,?,?,?,?)").bind(id2, tid, reg, done2.length ? "check" : "first", "draft", drv, me, now2.toISOString(), "{}", JSON.stringify({ scores: {}, marks: [...openMarks(last).values()] })).run();
+    } catch (e) {
+      const o = await find();
+      if (o) return out({ ok: true, id: o.id, resumed: true });
+      throw e;
+    }
+    return out({ ok: true, id: id2 });
+  }
+  if (sub === "/history" && method === "GET") {
+    const N = await names(env, tid), rows = await doneFor(env, tid, regKey(q.get("reg")));
+    const checks = [];
+    for (const r of rows.reverse()) checks.push(await shape2(env, url.origin, r, N));
+    return out({ ok: true, checks, slots: SLOTS, scoreDefs: SCORES });
+  }
+  if (sub === "/notice" && method === "POST") {
+    const b2 = await request.json().catch(() => ({}));
+    const message = str2(b2.message, 600);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b2.date || "") || b2.date < today) return bad("Pick the day of the check (today or later)");
+    if (message.length < 10) return bad("Write the message first");
+    const N = await names(env, tid), as = await assignments(env, tid);
+    const { results: vs } = await env.DB.prepare("SELECT reg FROM vehicles WHERE tenant_id=? AND COALESCE(active,1)<>0").bind(tid).all();
+    const to = [...new Set((vs || []).map((v) => driverNow(as, regKey(v.reg))).filter((u) => u && N[u] && N[u].active))];
+    if (!to.length) return bad("No van has a driver to tell");
+    const send = env.__vcPush || sendToUser;
+    for (const u of to) await send(env, tid, u, { title: "\u{1F690} Van check at the office", body: message, url: "/main.html", tag: `vancond:${b2.date}` });
+    const rec = { date: b2.date, message, at: now2.toISOString(), by: N[me] && N[me].name || me, to: to.map((u) => N[u].name) };
+    await cfgSet2(env, tid, NOTICE_KEY(tid), rec);
+    return out({ ok: true, notice: rec });
+  }
+  const isUpload = sub === "/upload" && method === "POST";
+  let fd = null, b = {};
+  if (isUpload) {
+    fd = await request.formData().catch(() => null);
+    if (!fd) return bad("No photo received");
+  } else if (method === "POST") b = await request.json().catch(() => ({}));
+  const id = str2(isUpload ? fd.get("id") : method === "POST" ? b.id : q.get("id"), 80);
+  const row = id ? await env.DB.prepare("SELECT * FROM van_condition_checks WHERE tenant_id=? AND id=?").bind(tid, id).first() : null;
+  if (!row) return bad("Check not found", 404);
+  const pre = photoPrefix(tid, row.reg, row.id);
+  const done = await doneFor(env, tid, row.reg);
+  const before = row.status === "done" ? done.filter((r) => r.done_at < row.done_at) : done;
+  const first = before[0] || null, prev = before[before.length - 1] || null;
+  if (sub === "/one" && method === "GET") {
+    const N = await names(env, tid), as = await assignments(env, tid);
+    const v = ((await env.DB.prepare("SELECT reg, make, model FROM vehicles WHERE tenant_id=?").bind(tid).all()).results || []).find((x) => regKey(x.reg) === row.reg) || {};
+    const since = prev ? driversBetween(as, row.reg, prev.done_day, row.done_day || today).map((u) => N[u] && N[u].name || u) : [];
+    return out({
+      ok: true,
+      check: await shape2(env, url.origin, row, N),
+      first: await shape2(env, url.origin, first, N),
+      prev: prev && prev !== first ? await shape2(env, url.origin, prev, N) : null,
+      reg: v.reg || row.reg,
+      van: [v.make, v.model].filter(Boolean).join(" "),
+      driversSince: since,
+      newest: row.status === "done" && done[done.length - 1].id === row.id,
+      slots: SLOTS,
+      scoreDefs: SCORES
+    });
+  }
+  if (sub === "/past" && method === "GET") {
+    const p = await loadPast(env, tid, row.reg, row.done_at || now2.toISOString(), await names(env, tid));
+    return out({ ok: true, ...p });
+  }
+  if (sub === "/reopen" && method === "POST") {
+    if (row.status !== "done" || done[done.length - 1].id !== row.id) return bad("Only the newest finished check on a van can be reopened", 409);
+    const r = await env.DB.prepare("UPDATE van_condition_checks SET status='draft', done_at=NULL, done_day=NULL WHERE id=? AND tenant_id=? AND NOT EXISTS (SELECT 1 FROM van_condition_checks WHERE tenant_id=? AND reg=? AND status='draft')").bind(row.id, tid, tid, row.reg).run();
+    if (!(r.meta && r.meta.changes)) return bad("There's already a check in progress on this van \u2014 finish or delete that first", 409);
+    return out({ ok: true });
+  }
+  if (row.status !== "draft") return bad("This check is finished \u2014 reopen it to change it", 409);
+  if (isUpload) {
+    const f = fd.get("file"), slot = str2(fd.get("slot"), 20);
+    if (!f || typeof f === "string" || !f.size) return bad("No photo received");
+    if (f.size > 15 * 1024 * 1024) return bad("That photo is too big");
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type || "")) return bad("That isn't a photo");
+    if (slot && !SLOT_IDS.has(slot)) return bad("Unknown photo");
+    const key = `${pre}${slot || "mark"}-${crypto.randomUUID().slice(0, 12)}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
+    await env.JOB_FILES.put(key, await f.arrayBuffer(), { httpMetadata: { contentType: f.type } });
+    if (slot) await env.DB.prepare(`UPDATE van_condition_checks SET photos=json_set(COALESCE(photos,'{}'),'$.${slot}',?) WHERE id=? AND tenant_id=? AND status='draft'`).bind(key, row.id, tid).run();
+    return out({ ok: true, key, url: await link(env, url.origin, key) });
+  }
+  if (sub === "/save" && method === "POST") {
+    const d = cleanData(b.data || {}, openMarks(prev), pre);
+    await env.DB.prepare("UPDATE van_condition_checks SET data=? WHERE id=? AND tenant_id=? AND status='draft'").bind(JSON.stringify(d), row.id, tid).run();
+    return out({ ok: true });
+  }
+  if (sub === "/finish" && method === "POST") {
+    const d = b.data ? cleanData(b.data, openMarks(prev), pre) : pj(row.data, {}), ph = pj(row.photos, {}) || {};
+    const missing = [];
+    for (const s of SLOTS) if (s.req && !ph[s.id]) missing.push(`Photo: ${s.label}`);
+    for (const s of SCORES) if (!((d.scores || {})[s.id] || {}).s) missing.push(`Score: ${s.label}`);
+    for (const m of d.marks || []) if (!m.foundIn && !(m.where || m.note)) missing.push("Say where each mark is (or remove it)");
+    const past = await loadPast(env, tid, row.reg, now2.toISOString(), await names(env, tid)), eq = past.items.filter((i) => i.equip), kept = {};
+    for (const i of eq) {
+      const mine = (d.items || {})[i.id] || {};
+      if (!mine.a) {
+        missing.push(`Equipment: ${i.label}`);
+        continue;
+      }
+      kept[i.id] = { label: i.label, a: mine.a, note: mine.note || "" };
+      if (mine.a === "missing") {
+        const l = i.hist.find((h) => h.had);
+        if (l) kept[i.id].lastHad = { at: l.at, by: l.by, src: l.src };
+      }
+    }
+    d.items = kept;
+    if (missing.length) return out({ ok: false, error: "Not finished yet", missing: [...new Set(missing)] }, 400);
+    const between = prev ? driversBetween(await assignments(env, tid), row.reg, prev.done_day, today) : [];
+    for (const m of d.marks) {
+      if (m.foundIn && m.foundIn !== row.id) {
+        if (m.repaired) m.repairedDay = today;
+        continue;
+      }
+      m.foundIn = row.id;
+      m.foundDay = today;
+      m.first = row.kind === "first";
+      m.drivers = m.first ? [] : between;
+    }
+    const std = first ? (pj(first.data, {}) || {}).scores || {} : {};
+    d.below = SCORES.filter((s) => std[s.id] && std[s.id].s && d.scores[s.id].s < std[s.id].s).map((s) => s.id);
+    await env.DB.prepare("UPDATE van_condition_checks SET data=?, status='done', done_at=?, done_day=?, checked_by=? WHERE id=? AND tenant_id=? AND status='draft'").bind(JSON.stringify(d), now2.toISOString(), today, me, row.id, tid).run();
+    return out({ ok: true, below: d.below, newMarks: d.marks.filter((m) => m.foundIn === row.id && !m.first).length, missingItems: Object.values(d.items).filter((i) => i.a === "missing").length });
+  }
+  if (sub === "/delete" && method === "POST") {
+    await env.DB.prepare("DELETE FROM van_condition_checks WHERE id=? AND tenant_id=? AND status='draft'").bind(row.id, tid).run();
+    const l = await env.JOB_FILES.list({ prefix: pre });
+    for (const o of l.objects || []) await env.JOB_FILES.delete(o.key);
+    return out({ ok: true });
+  }
+  return bad("Not found", 404);
+}
+
+// src/routes/fleet.js
 init_once();
 function jr4(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
@@ -50854,11 +51293,11 @@ var UK_GALLON = 4.54609;
 var DKEY = (tid) => `fleet:drivers:${tid}`;
 var CKEY = (tid) => `fleet:vehcover:${tid}`;
 var prefix = (tid) => `fleetreports/${tid}/`;
-var regKey = (reg) => String(reg).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
-var vdocPrefix = (tid, reg) => `vehicledocs/${tid}/${regKey(reg)}/`;
-var vphotoPrefix = (tid, reg) => `vehiclephotos/${tid}/${regKey(reg)}/`;
+var regKey2 = (reg) => String(reg).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+var vdocPrefix = (tid, reg) => `vehicledocs/${tid}/${regKey2(reg)}/`;
+var vphotoPrefix = (tid, reg) => `vehiclephotos/${tid}/${regKey2(reg)}/`;
 var vphotoRoot = (tid) => `vehiclephotos/${tid}/`;
-var vmaintPrefix = (tid, reg) => `vehiclemaint/${tid}/${regKey(reg)}/`;
+var vmaintPrefix = (tid, reg) => `vehiclemaint/${tid}/${regKey2(reg)}/`;
 var parseJson = (s, d) => {
   try {
     return s ? JSON.parse(s) : d;
@@ -51042,7 +51481,7 @@ async function vanCheckSlotLabels(env, tid) {
   }
   return map;
 }
-async function vanCheckPhotos(env, tid, rk, names, slotLabels) {
+async function vanCheckPhotos(env, tid, rk, names2, slotLabels) {
   const out = [];
   let rows = [];
   try {
@@ -51054,7 +51493,7 @@ async function vanCheckPhotos(env, tid, rk, names, slotLabels) {
   }
   rows.sort((a, b) => new Date(b.checked_at || 0) - new Date(a.checked_at || 0));
   for (const r of rows) {
-    if (regKey(r.vehicle || "") !== rk) continue;
+    if (regKey2(r.vehicle || "") !== rk) continue;
     let items = {};
     try {
       items = r.items ? JSON.parse(r.items) : {};
@@ -51062,7 +51501,7 @@ async function vanCheckPhotos(env, tid, rk, names, slotLabels) {
     }
     if (items.skipped) continue;
     const at = r.checked_at || "";
-    const by = names && names[r.username] || r.username || "";
+    const by = names2 && names2[r.username] || r.username || "";
     const slot = items.slotPhotos && typeof items.slotPhotos === "object" ? items.slotPhotos : {};
     const seen = /* @__PURE__ */ new Set();
     for (const [slotId, key] of Object.entries(slot)) {
@@ -51092,7 +51531,7 @@ async function vanCheckPhotoCounts(env, tid) {
       }
       if (items.skipped) continue;
       const keys = new Set([...Object.values(items.slotPhotos || {}), ...Array.isArray(items.photos) ? items.photos : []].filter(Boolean));
-      if (keys.size) out[regKey(r.vehicle)] = (out[regKey(r.vehicle)] || 0) + keys.size;
+      if (keys.size) out[regKey2(r.vehicle)] = (out[regKey2(r.vehicle)] || 0) + keys.size;
     }
   } catch {
   }
@@ -51133,7 +51572,7 @@ function daysToDate(s) {
   return Math.round((d - t) / 864e5);
 }
 var RENEWAL_LABEL = { mot: "MOT", service: "Service" };
-var renewalJobId = (reg, type) => `fleetsvc:${regKey(reg)}:${type}`;
+var renewalJobId = (reg, type) => `fleetsvc:${regKey2(reg)}:${type}`;
 async function currentDriver(env, tid, reg) {
   const rk = dnReg(reg);
   try {
@@ -51218,7 +51657,7 @@ async function removeRenewalJob(env, tid, jobId) {
 async function reassignRenewalJobs(env, tid, reg, newDriver) {
   try {
     const map = await appConfigJson(env, RENEWALACK_KEY(tid));
-    const entry = map[regKey(reg)];
+    const entry = map[regKey2(reg)];
     if (!entry) return;
     const now2 = Date.now();
     for (const type of ["mot", "service"]) {
@@ -51262,7 +51701,7 @@ async function collectDefects(env, tid, opts = {}) {
   const statusMap = opts.statusMap || await appConfigJson(env, DEFECTST_KEY(tid));
   const clearMap = opts.clearMap || await appConfigJson(env, DEFECTCLR_KEY(tid));
   const settings = opts.settings || await appConfigJson(env, "vancheck:settings");
-  const names = opts.names || null;
+  const names2 = opts.names || null;
   const baseLbl = defectLabelMap(settings);
   const out = [];
   try {
@@ -51276,7 +51715,7 @@ async function collectDefects(env, tid, opts = {}) {
       } catch {
       }
       if (items.skipped) continue;
-      const rk = regKey(r.vehicle);
+      const rk = regKey2(r.vehicle);
       const at = r.checked_at || "";
       const answers = items.answers || {};
       const meta = items.answerMeta || {};
@@ -51298,7 +51737,7 @@ async function collectDefects(env, tid, opts = {}) {
           regNorm: rk,
           checkedAt: at,
           driver: r.username,
-          driverName: names ? names[r.username] || r.username : r.username,
+          driverName: names2 ? names2[r.username] || r.username : r.username,
           itemId,
           kind,
           label: label2,
@@ -51374,7 +51813,7 @@ async function lastVanCheckMap(env, tid) {
       } catch {
       }
       if (items.skipped) continue;
-      const rk = regKey(r.vehicle);
+      const rk = regKey2(r.vehicle);
       const at = r.checked_at || "";
       if (!at) continue;
       if (!out[rk] || new Date(at) > new Date(out[rk])) out[rk] = at;
@@ -51387,7 +51826,7 @@ function galleryPhotoUrl(env, origin, key) {
   if (String(key).startsWith("vancheck/")) return origin + "/asset-image?key=" + encodeURIComponent(key);
   return signedFileUrl(env, origin, "/fleet/vehicle-photo", key);
 }
-async function handle33(request, env, ctx, url, sess) {
+async function handle34(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -51730,14 +52169,14 @@ async function handle33(request, env, ctx, url, sess) {
         currentMpg: (mpg[dn(v.reg)] || {}).mpg || null,
         // Outstanding van-check defects, now split by status (open needs sorting,
         // pending = booked in / awaiting). Resolved individually or in bulk.
-        defectOpen: (defects[regKey(v.reg)] || {}).open || 0,
-        defectPending: (defects[regKey(v.reg)] || {}).pending || 0,
-        defectNotSafe: !!(defects[regKey(v.reg)] || {}).notSafe,
-        defectSince: (defects[regKey(v.reg)] || {}).since || "",
+        defectOpen: (defects[regKey2(v.reg)] || {}).open || 0,
+        defectPending: (defects[regKey2(v.reg)] || {}).pending || 0,
+        defectNotSafe: !!(defects[regKey2(v.reg)] || {}).notSafe,
+        defectSince: (defects[regKey2(v.reg)] || {}).since || "",
         // Renewal "booked / in hand" acks — surfaced only while the item is still
         // due (a renewed date auto-clears the amber). Value = the note (or true).
         ...(() => {
-          const a = renewAck[regKey(v.reg)] || {};
+          const a = renewAck[regKey2(v.reg)] || {};
           const dm = daysToDate(v.mot_due), dt = daysToDate(v.tax_due);
           const due = { mot: dm != null && dm <= 30, tax: dt != null && dt <= 30, service: sv.status === "warn" || sv.status === "bad" };
           const driver = drv[dn(v.reg)] || "";
@@ -51871,9 +52310,13 @@ async function handle33(request, env, ctx, url, sess) {
     } catch {
     }
     try {
+      await purgeVan(env, tid, reg);
+    } catch {
+    }
+    try {
       const covers = await coverMap(env, tid);
-      if (covers[regKey(reg)]) {
-        delete covers[regKey(reg)];
+      if (covers[regKey2(reg)]) {
+        delete covers[regKey2(reg)];
         await saveCoverMap(env, tid, covers);
       }
     } catch {
@@ -52414,14 +52857,14 @@ async function handle33(request, env, ctx, url, sess) {
   if (sub === "/vehicle-checks" && method === "GET") {
     const reg = q.get("reg") || "";
     if (!reg) return jr4({ error: "reg required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const { results } = await env.DB.prepare(
       "SELECT username, week, vehicle, checked_at, safe_to_drive, items, note FROM vehicle_checks WHERE tenant_id=? AND vehicle IS NOT NULL AND vehicle!=''"
     ).bind(tid).all();
-    const names = await nameMap2(env, tid);
+    const names2 = await nameMap2(env, tid);
     const checks = [];
     for (const r of results || []) {
-      if (regKey(r.vehicle) !== rk) continue;
+      if (regKey2(r.vehicle) !== rk) continue;
       let items = {};
       try {
         items = r.items ? JSON.parse(r.items) : {};
@@ -52434,7 +52877,7 @@ async function handle33(request, env, ctx, url, sess) {
       const photos = Array.from(/* @__PURE__ */ new Set([...Object.values(slot), ...items.photos || []]));
       checks.push({
         username: r.username,
-        name: names[r.username] || r.username,
+        name: names2[r.username] || r.username,
         week: r.week,
         checkedAt: r.checked_at,
         safeToDrive: r.safe_to_drive === null ? null : !!Number(r.safe_to_drive),
@@ -52458,10 +52901,10 @@ async function handle33(request, env, ctx, url, sess) {
     const reg = q.get("reg") || "";
     const statusF = q.get("status") || "";
     const includeResolved = q.get("includeResolved") === "1" || statusF === "resolved" || statusF === "all";
-    const names = await nameMap2(env, tid);
-    let list = await collectDefects(env, tid, { names });
+    const names2 = await nameMap2(env, tid);
+    let list = await collectDefects(env, tid, { names: names2 });
     if (reg) {
-      const rk = regKey(reg);
+      const rk = regKey2(reg);
       list = list.filter((d) => d.regNorm === rk);
     }
     const summary = { open: 0, pending: 0, resolved: 0 };
@@ -52489,7 +52932,7 @@ async function handle33(request, env, ctx, url, sess) {
     const reg = String(b.reg || "").trim();
     const type = String(b.type || "");
     if (!reg || !["mot", "tax", "service"].includes(type)) return jr4({ error: "reg + valid type required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const map = await appConfigJson(env, RENEWALACK_KEY(tid));
     const cur = map[rk] || (map[rk] = {});
     const prevJobId = cur[type] && cur[type].jobId;
@@ -52553,7 +52996,7 @@ async function handle33(request, env, ctx, url, sess) {
       await env.DB.prepare("UPDATE vehicles SET last_service_date=?, last_service_miles=COALESCE(?, last_service_miles), next_service=? WHERE tenant_id=? AND UPPER(REPLACE(reg,' ',''))=?").bind(date, miles, next, tid, rk).run();
     }
     const map = await appConfigJson(env, RENEWALACK_KEY(tid));
-    const k = map[regKey(reg)] ? regKey(reg) : map[dnReg(reg)] ? dnReg(reg) : "";
+    const k = map[regKey2(reg)] ? regKey2(reg) : map[dnReg(reg)] ? dnReg(reg) : "";
     if (k && map[k]) {
       const jobId = map[k][type] && map[k][type].jobId;
       if (jobId) await removeRenewalJob(env, tid, jobId);
@@ -52603,7 +53046,7 @@ async function handle33(request, env, ctx, url, sess) {
     const b = await readJson4(request);
     const reg = String(b.reg || "").trim();
     if (!reg) return jr4({ error: "reg required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const nowIso2 = (/* @__PURE__ */ new Date()).toISOString();
     const who = sess && sess.user && sess.user.username || "";
     const clr = await appConfigJson(env, DEFECTCLR_KEY(tid));
@@ -52625,7 +53068,7 @@ async function handle33(request, env, ctx, url, sess) {
     const b = await readJson4(request);
     const reg = String(b.reg || "").trim();
     if (!reg) return jr4({ error: "reg required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     let map = {};
     try {
       const row = await env.DB.prepare("SELECT value FROM app_config WHERE key=?").bind(VCACK_KEY(tid)).first();
@@ -52849,14 +53292,14 @@ async function handle33(request, env, ctx, url, sess) {
     await ensureHandoverTable(env);
     const reg = q.get("reg") || "";
     if (!reg) return jr4({ error: "reg required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const { results } = await env.DB.prepare(
       "SELECT * FROM vehicle_handovers WHERE tenant_id=? ORDER BY COALESCE(completed_at,requested_at) DESC, id DESC"
     ).bind(tid).all();
-    const names = await nameMap2(env, tid);
+    const names2 = await nameMap2(env, tid);
     const handovers = [];
     for (const r of results || []) {
-      if (regKey(r.reg) !== rk) continue;
+      if (regKey2(r.reg) !== rk) continue;
       let items = {};
       try {
         items = r.items ? JSON.parse(r.items) : {};
@@ -52868,10 +53311,10 @@ async function handle33(request, env, ctx, url, sess) {
         id: r.id,
         reg: r.reg,
         username: r.username,
-        name: names[r.username] || r.username,
+        name: names2[r.username] || r.username,
         status: r.status,
         requestedBy: r.requested_by,
-        requestedByName: names[r.requested_by] || r.requested_by,
+        requestedByName: names2[r.requested_by] || r.requested_by,
         requestedAt: r.requested_at,
         completedAt: r.completed_at,
         mileage: r.mileage || "",
@@ -52894,11 +53337,11 @@ async function handle33(request, env, ctx, url, sess) {
   if (sub === "/vehicle-photos" && method === "GET") {
     const reg = q.get("reg") || "";
     if (!reg) return jr4({ error: "reg required" }, headers, 400);
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const idx = (await photoIndex(env, tid))[rk] || [];
-    const names = await nameMap2(env, tid);
+    const names2 = await nameMap2(env, tid);
     const slotLabels = await vanCheckSlotLabels(env, tid);
-    const vc = await vanCheckPhotos(env, tid, rk, names, slotLabels);
+    const vc = await vanCheckPhotos(env, tid, rk, names2, slotLabels);
     const covers = await coverMap(env, tid);
     let coverKey = covers[rk];
     const allKeys = /* @__PURE__ */ new Set([...idx.map((p) => p.key), ...vc.map((p) => p.key)]);
@@ -52946,7 +53389,7 @@ async function handle33(request, env, ctx, url, sess) {
       httpMetadata: { contentType: file.type || "image/jpeg" },
       customMetadata: { name: file.name || safe, by: sess.user.username, at: (/* @__PURE__ */ new Date()).toISOString() }
     });
-    const rk = regKey(reg);
+    const rk = regKey2(reg);
     const covers = await coverMap(env, tid);
     if (!covers[rk]) {
       covers[rk] = key;
@@ -52960,7 +53403,7 @@ async function handle33(request, env, ctx, url, sess) {
     const key = String(b.key || "");
     if (!reg || !key || !(key.startsWith("vehiclephotos/") || key.startsWith("vancheck/"))) return jr4({ error: "reg and key required" }, headers, 400);
     const covers = await coverMap(env, tid);
-    covers[regKey(reg)] = key;
+    covers[regKey2(reg)] = key;
     await saveCoverMap(env, tid, covers);
     return jr4({ ok: true }, headers);
   }
@@ -53132,10 +53575,10 @@ async function handle33(request, env, ctx, url, sess) {
         if (pc) {
           try {
             const pr = await fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(pc[0]));
-            const pj = pr.ok ? await pr.json() : null;
-            if (pj && pj.result) {
-              lat = Number(pj.result.latitude);
-              lon = Number(pj.result.longitude);
+            const pj2 = pr.ok ? await pr.json() : null;
+            if (pj2 && pj2.result) {
+              lat = Number(pj2.result.latitude);
+              lon = Number(pj2.result.longitude);
               source = "postcodes.io";
             }
           } catch {
@@ -54161,7 +54604,7 @@ async function driveToJob(env, origins, dest) {
     return straight();
   }
 }
-async function handle34(request, env, ctx, url, sess) {
+async function handle35(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : 1;
@@ -54281,7 +54724,7 @@ async function ensure__raw3(env) {
   )`).run();
   READY3 = true;
 }
-var ensure6 = onceMigration(ensure__raw3);
+var ensure7 = onceMigration(ensure__raw3);
 function isOwner(env, me) {
   return lc3(me) === lc3(env.OWNER_USERNAME || "Jamie Line");
 }
@@ -54369,14 +54812,14 @@ async function groupThreads(env, tid, me) {
   }
   return out;
 }
-async function handle35(request, env, ctx, url, sess) {
+async function handle36(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr6({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/messages(?=\/|$)/, "") || "/";
-  await ensure6(env);
+  await ensure7(env);
   if (sub === "/unread" && method === "GET") {
     const r = await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM messages WHERE tenant_id=? AND lower(to_user)=lower(?) AND seen=0 AND COALESCE(deleted,0)=0"
@@ -54605,7 +55048,7 @@ async function ensure__raw4(env) {
   )`).run();
   READY4 = true;
 }
-var ensure7 = onceMigration(ensure__raw4);
+var ensure8 = onceMigration(ensure__raw4);
 function jr7(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
@@ -54660,10 +55103,10 @@ function fmtWhen2(iso) {
     return iso;
   }
 }
-function wrap6(str2, size, maxW) {
-  const words = String(str2 || "").split(/\s+/), lines = [];
+function wrap6(str3, size, maxW) {
+  const words2 = String(str3 || "").split(/\s+/), lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size) > maxW && cur) {
       lines.push(cur);
@@ -54763,14 +55206,14 @@ function buildMemoPdf(memo, signerName, signedAtISO, opts = {}) {
   doc.text(L2, y, "Signed electronically via the Mostlane Portal.", { size: 8.5, grey: true });
   return doc.bytes();
 }
-async function handle36(request, env, ctx, url, sess) {
+async function handle37(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr7({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/memos(?=\/|$)/, "") || "/";
-  await ensure7(env);
+  await ensure8(env);
   const needFull = async () => {
     if (!await isFull2(env, tid, me)) {
       return jr7({ error: "Admins only" }, headers, 403);
@@ -54990,10 +55433,10 @@ function fmtWhen3(iso) {
     return String(iso || "");
   }
 }
-function wrap7(str2, size, maxW, bold) {
-  const words = String(str2 == null ? "" : str2).split(/\s+/), lines = [];
+function wrap7(str3, size, maxW, bold) {
+  const words2 = String(str3 == null ? "" : str3).split(/\s+/), lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size, !!bold) > maxW && cur) {
       lines.push(cur);
@@ -55003,9 +55446,9 @@ function wrap7(str2, size, maxW, bold) {
   if (cur) lines.push(cur);
   return lines.length ? lines : [""];
 }
-function boldWords(str2) {
+function boldWords(str3) {
   const out = [];
-  String(str2 == null ? "" : str2).split("**").forEach((chunk, i) => {
+  String(str3 == null ? "" : str3).split("**").forEach((chunk, i) => {
     const bold = i % 2 === 1;
     chunk.split(/\s+/).forEach((w) => {
       if (w !== "") out.push({ w, bold });
@@ -55013,11 +55456,11 @@ function boldWords(str2) {
   });
   return out;
 }
-function wrapWords(words, size, maxW, force) {
+function wrapWords(words2, size, maxW, force) {
   const lines = [];
   let cur = [], curW = 0;
   const sp = textWidth(" ", size);
-  for (const tok of words) {
+  for (const tok of words2) {
     const ww = textWidth(tok.w, size, !!(force || tok.bold));
     const add = cur.length ? sp + ww : ww;
     if (cur.length && curW + add > maxW) {
@@ -55293,7 +55736,7 @@ async function ensure__raw5(env) {
   }
   READY5 = true;
 }
-var ensure8 = onceMigration(ensure__raw5);
+var ensure9 = onceMigration(ensure__raw5);
 function jr8(o, h, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { ...h, "Content-Type": "application/json" } });
 }
@@ -55353,14 +55796,14 @@ function jpegOrNull(bytes, key) {
   if (!bytes) return null;
   return key && /\.jpg$/i.test(key) ? bytes : bytes[0] === 255 && bytes[1] === 216 ? bytes : null;
 }
-async function handle37(request, env, ctx, url, sess) {
+async function handle38(request, env, ctx, url, sess) {
   const headers = corsHeaders(env, request);
   if (!sess) return jr8({ error: "Not authenticated" }, headers, 401);
   const tid = sess.tenantId != null ? sess.tenantId : await resolveTenantId(env, request);
   const me = sess.user.username;
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/documents(?=\/|$)/, "") || "/";
-  await ensure8(env);
+  await ensure9(env);
   const needFull = async () => {
     if (!await isFull3(env, tid, me)) return jr8({ error: "Admins only" }, headers, 403);
     return null;
@@ -55635,7 +56078,7 @@ function tenantOut(r) {
     current: r.is_current ? 1 : 0
   };
 }
-async function handle38(request, env, ctx, url, sess) {
+async function handle39(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -55955,7 +56398,7 @@ function normIso(s) {
   const m = String(s || "").match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
   return m ? `${m[1]}-${String(m[2]).padStart(2, "0")}-${String(m[3]).padStart(2, "0")}` : null;
 }
-async function handle39(request, env, ctx, url, sess) {
+async function handle40(request, env, ctx, url, sess) {
   const db = env.PO_DB;
   if (!db) return error("Accounts database not bound (PO_DB)", 500, env, request);
   const path = url.pathname.replace(/^\/accounts/, "") || "/";
@@ -56294,10 +56737,10 @@ async function setSupplierCheck(db, sess, b) {
 init_http();
 init_auth();
 init_sla();
-function likeKey2(str2, maxBytes = 40) {
+function likeKey2(str3, maxBytes = 40) {
   let out = "";
   let bytes = 0;
-  for (const ch of String(str2 || "")) {
+  for (const ch of String(str3 || "")) {
     const b = new TextEncoder().encode(ch).length;
     if (bytes + b > maxBytes) break;
     out += ch;
@@ -57185,7 +57628,7 @@ async function toolFindVehicle(env, tid, caps2, query) {
     return { error: "vehicle lookup failed" };
   }
 }
-async function handle40(request, env, ctx, url, sess) {
+async function handle41(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   const sub = url.pathname.replace(/^\/ai(?=\/|$)/, "") || "/";
   const headers = corsHeaders(env, request);
@@ -57616,7 +58059,7 @@ function publicSite(s) {
     cameras: (s.cameras || []).map((c) => ({ id: c.id, name: c.name, ch: c.ch }))
   };
 }
-async function handle41(request, env, ctx, url, sess) {
+async function handle42(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -57857,14 +58300,14 @@ function randomHex2(n) {
   crypto.getRandomValues(a);
   return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function md5(str2) {
-  return md5Hex(new TextEncoder().encode(str2));
+async function md5(str3) {
+  return md5Hex(new TextEncoder().encode(str3));
 }
 function md5Hex(bytes) {
   function toWords(b2) {
-    const len2 = b2.length, words2 = [];
-    for (let i = 0; i < len2; i++) words2[i >> 2] = (words2[i >> 2] || 0) | b2[i] << i % 4 * 8;
-    return { words: words2, len: len2 };
+    const len2 = b2.length, words3 = [];
+    for (let i = 0; i < len2; i++) words3[i >> 2] = (words3[i >> 2] || 0) | b2[i] << i % 4 * 8;
+    return { words: words3, len: len2 };
   }
   function add(a2, b2) {
     return a2 + b2 & 4294967295;
@@ -57887,17 +58330,17 @@ function md5Hex(bytes) {
   function ii(a2, b2, c2, d2, x, s, t) {
     return cmn(c2 ^ (b2 | ~d2), a2, b2, x, s, t);
   }
-  const { words, len } = toWords(bytes);
+  const { words: words2, len } = toWords(bytes);
   const bitLen = len * 8;
   const nBlocks = (bitLen + 64 >>> 9) + 1;
   const total = nBlocks * 16;
-  for (let i = 0; i < total; i++) if (words[i] === void 0) words[i] = 0;
-  words[bitLen >> 5] |= 128 << bitLen % 32;
-  words[total - 2] = bitLen;
-  words[total - 1] = 0;
+  for (let i = 0; i < total; i++) if (words2[i] === void 0) words2[i] = 0;
+  words2[bitLen >> 5] |= 128 << bitLen % 32;
+  words2[total - 2] = bitLen;
+  words2[total - 1] = 0;
   let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
-  for (let i = 0; i < words.length; i += 16) {
-    const oa = a, ob = b, oc = c, od = d, w = words;
+  for (let i = 0; i < words2.length; i += 16) {
+    const oa = a, ob = b, oc = c, od = d, w = words2;
     a = ff(a, b, c, d, w[i + 0], 7, -680876936);
     d = ff(d, a, b, c, w[i + 1], 12, -389564586);
     c = ff(c, d, a, b, w[i + 2], 17, 606105819);
@@ -58224,7 +58667,7 @@ async function upsertInboundTask(env, ctx, tid, b) {
   if (!assignees.length) assignees.push(owner);
   let detail = String(b.detail || "").replace(/https?:\/\/\S+/g, "").replace(/[ \t]+\n/g, "\n").replace(/\n{2,}/g, "\n").trim().slice(0, 1800);
   const urlInDetail = (String(b.detail || "").match(/https?:\/\/\S+/) || [])[0] || "";
-  const link = String(b.link || urlInDetail || "").slice(0, 800);
+  const link2 = String(b.link || urlInDetail || "").slice(0, 800);
   const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(b.dueDate || "") ? b.dueDate : lonYMD(/* @__PURE__ */ new Date());
   const dueTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(b.dueTime || "") ? b.dueTime : "17:00";
   const extKey = String(b.externalId || b.externalKey || b.messageId || "").slice(0, 200);
@@ -58271,14 +58714,14 @@ async function upsertInboundTask(env, ctx, tid, b) {
     extKey || null,
     category,
     refDate,
-    link || null,
+    link2 || null,
     shared ? 1 : 0
   ).run();
   if (created && ctx && ctx.waitUntil) ctx.waitUntil(Promise.all(assignees.map((u) => sendToUser(env, tid, u, { title: "New task", body: title, url: "/my-tasks.html", tag: "task" }).catch(() => {
   }))));
   return { ok: true, id, created, assignees, dueDate };
 }
-async function handle42(request, env, ctx, url, sess) {
+async function handle43(request, env, ctx, url, sess) {
   const methodTop = request.method.toUpperCase();
   const subTop = url.pathname.replace(/^\/tasks(?=\/|$)/, "") || "/";
   if (subTop === "/inbound") {
@@ -58514,7 +58957,7 @@ var LOOKBACK_DAYS = 14;
 var SENT_DAYS = 21;
 var MAX_AI = 60;
 var AI_CHUNK = 12;
-async function cfgGet2(env, tid) {
+async function cfgGet3(env, tid) {
   let cfg = {};
   try {
     const r = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, `emailtasks:${tid}`).first();
@@ -58528,8 +58971,8 @@ async function cfgGet2(env, tid) {
     days: Math.max(1, Math.min(60, Number(cfg.days) || LOOKBACK_DAYS))
   };
 }
-async function cfgSet2(env, tid, patch) {
-  const cur = await cfgGet2(env, tid);
+async function cfgSet3(env, tid, patch) {
+  const cur = await cfgGet3(env, tid);
   const next = { ...cur, ...patch };
   await env.DB.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, `emailtasks:${tid}`, JSON.stringify(next)).run();
   return next;
@@ -58670,7 +59113,7 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
   const now2 = /* @__PURE__ */ new Date();
   const pt = lonParts(now2);
   const slot = `${pt.ymd} ${String(pt.hour).padStart(2, "0")}:${String(pt.minute).padStart(2, "0")}`;
-  const cfg = await cfgGet2(env, tid);
+  const cfg = await cfgGet3(env, tid);
   if (!cfg.enabled) return { ran: false, reason: "disabled" };
   if (!force) {
     if (!inWindow(pt)) return { ran: false, reason: "outside-window" };
@@ -58803,7 +59246,7 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
     return { ran: false, reason: "error", error: msg };
   }
 }
-async function handle43(request, env, ctx, url, sess) {
+async function handle44(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId;
   const method = request.method.toUpperCase();
@@ -58811,7 +59254,7 @@ async function handle43(request, env, ctx, url, sess) {
   const isFull4 = (await permissionsFor(env, tid, sess.user.username)).FullAccess === "Yes";
   if (!isFull4) return error("Forbidden", 403, env, request);
   if (sub === "/status" && method === "GET") {
-    const cfg = await cfgGet2(env, tid);
+    const cfg = await cfgGet3(env, tid);
     const st = await stateGet(env, tid);
     return json({ ok: true, config: cfg, state: st, graphConfigured: graphConfigured(env), aiConfigured: !!env.ANTHROPIC_API_KEY }, {}, env, request);
   }
@@ -58821,7 +59264,7 @@ async function handle43(request, env, ctx, url, sess) {
     if (typeof b.enabled === "boolean") patch.enabled = b.enabled;
     if (b.mailbox != null) patch.mailbox = String(b.mailbox).trim();
     if (b.days != null) patch.days = Number(b.days);
-    const cfg = await cfgSet2(env, tid, patch);
+    const cfg = await cfgSet3(env, tid, patch);
     return json({ ok: true, config: cfg }, {}, env, request);
   }
   if (sub === "/run" && method === "POST") {
@@ -59507,7 +59950,7 @@ function elecDescription(label2) {
 - Export complete certificate to EasyCert Cloud
 - Set job as complete`;
 }
-async function handle44(request, env, ctx, url, sess) {
+async function handle45(request, env, ctx, url, sess) {
   if (!sess) return error("Unauthorised", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const perms = await permissionsFor(env, tid, me);
@@ -60283,7 +60726,7 @@ async function seedIfEmpty(env, tid) {
     "sample"
   ).run();
 }
-async function handle45(request, env, ctx, url, sess) {
+async function handle46(request, env, ctx, url, sess) {
   const method = request.method.toUpperCase();
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
@@ -60571,17 +61014,17 @@ function card(doc, x, y, w, h, r = 10) {
   doc.roundRect(x - 0.8, y - 0.8, w + 1.6, h + 1.6, r + 0.8, { fill: BORDER3 });
   doc.roundRect(x, y, w, h, r, { fill: CARD4 });
 }
-function label(doc, x, y, str2) {
-  doc.text(x, y, S6(str2).toUpperCase(), { size: 6.6, color: GREY6 });
+function label(doc, x, y, str3) {
+  doc.text(x, y, S6(str3).toUpperCase(), { size: 6.6, color: GREY6 });
 }
-function val(doc, x, y, str2, opt = {}) {
-  doc.text(x, y, S6(str2), Object.assign({ size: 9.5, color: INK6 }, opt));
+function val(doc, x, y, str3, opt = {}) {
+  doc.text(x, y, S6(str3), Object.assign({ size: 9.5, color: INK6 }, opt));
 }
-function wrap8(str2, width, size) {
-  const words = S6(str2).split(/\s+/);
+function wrap8(str3, width, size) {
+  const words2 = S6(str3).split(/\s+/);
   const lines = [];
   let cur = "";
-  for (const w of words) {
+  for (const w of words2) {
     const t = cur ? cur + " " + w : w;
     if (textWidth(t, size) <= width) {
       cur = t;
@@ -60807,7 +61250,7 @@ function safeParse3(s) {
     return null;
   }
 }
-async function handle46(request, env, ctx, url, sess) {
+async function handle47(request, env, ctx, url, sess) {
   if (!sess) return error("Not authenticated", 401, env, request);
   const tid = sess.tenantId, me = sess.user.username;
   const method = request.method.toUpperCase();
@@ -61108,17 +61551,17 @@ function endOf(t, hs, bs) {
   }
   return d;
 }
-function fitText(str2, w, size) {
-  let s = String(str2 || "");
+function fitText(str3, w, size) {
+  let s = String(str3 || "");
   if (textWidth(s, size) <= w) return s;
   while (s.length > 1 && textWidth(s + "...", size) > w) s = s.slice(0, -1);
   return s + "...";
 }
-function wrapLines2(str2, w, size, maxLines) {
-  const words = String(str2 || "").split(/\s+/).filter(Boolean);
+function wrapLines2(str3, w, size, maxLines) {
+  const words2 = String(str3 || "").split(/\s+/).filter(Boolean);
   const lines = [];
   let line2 = "";
-  for (let word of words) {
+  for (let word of words2) {
     while (textWidth(word, size) > w && word.length > 1) {
       if (line2) {
         lines.push(line2);
@@ -61542,7 +61985,7 @@ function revLabel(n) {
   } while (n >= 0);
   return s;
 }
-function cleanData(raw) {
+function cleanData2(raw) {
   const s = typeof raw === "string" ? raw : JSON.stringify(raw || {});
   if (s.length > MAX_DATA_BYTES) return { error: "Programme too large" };
   let d;
@@ -61625,7 +62068,7 @@ async function anthropicStructured(env, { system, userContent, schema, toolName,
   if (!block?.input) return { ok: false, code: 422, error: "The AI didn't return a usable result." };
   return { ok: true, input: block.input };
 }
-async function handle47(request, env, ctx, url) {
+async function handle48(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -61676,7 +62119,7 @@ async function handle47(request, env, ctx, url) {
     const share = g.share;
     if (!codeOk(share, b.code)) return json4({ ok: false, error: "That access code isn't right." }, 403);
     if (!share.allow_suggest) return json4({ ok: false, error: "Suggestions are switched off for this link." }, 403);
-    const c = cleanData(b.data);
+    const c = cleanData2(b.data);
     if (c.error) return json4({ ok: false, error: c.error }, 400);
     let revLbl = "";
     const claimed = String(b.rev || "").slice(0, 6);
@@ -61808,7 +62251,7 @@ async function handle47(request, env, ctx, url) {
   }
   if (method === "POST" && pathname === "/prog/save") {
     const b = await request.json().catch(() => ({}));
-    const c = cleanData(b.data);
+    const c = cleanData2(b.data);
     if (c.error) return json4({ ok: false, error: c.error }, 400);
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const title = String(b.title ?? c.obj.title ?? "").slice(0, 200) || "Untitled programme";
@@ -62021,7 +62464,7 @@ async function handle47(request, env, ctx, url) {
     const b = await request.json().catch(() => ({}));
     const instruction = String(b.instruction || "").replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 2e3);
     if (instruction.length < 2) return json4({ ok: false, error: `Type what you'd like changed (e.g. "compress into two weeks").` }, 400);
-    const cur = cleanData(b.data);
+    const cur = cleanData2(b.data);
     if (cur.error) return json4({ ok: false, error: cur.error }, 400);
     const src = cur.obj;
     const srcTasks = Array.isArray(src.tasks) ? src.tasks : [];
@@ -62307,15 +62750,15 @@ function compute(data) {
     cols
   };
 }
-function wrapLines3(str2, width, size) {
-  const words = toWinAnsi(String(str2 || "")).split(/\s+/).filter(Boolean);
+function wrapLines3(str3, width, size) {
+  const words2 = toWinAnsi(String(str3 || "")).split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = "";
   const push = () => {
     if (cur) lines.push(cur);
     cur = "";
   };
-  for (let w of words) {
+  for (let w of words2) {
     while (textWidth(w, size) > width && w.length > 1) {
       let i = w.length;
       while (i > 1 && textWidth(w.slice(0, i), size) > width) i--;
@@ -62527,7 +62970,7 @@ var ensureTables14 = onceMigration(ensureTables__raw12);
 function newId3(prefix2) {
   return prefix2 + "-" + Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 6);
 }
-function cleanData2(raw) {
+function cleanData3(raw) {
   const s = typeof raw === "string" ? raw : JSON.stringify(raw || {});
   if (s.length > MAX_DATA_BYTES2) return { error: "Valuation sheet too large" };
   let d;
@@ -62648,7 +63091,7 @@ function computeValuation(data) {
     perCol
   };
 }
-async function handle48(request, env, ctx, url) {
+async function handle49(request, env, ctx, url) {
   const cors = corsHeaders(env, request);
   const { pathname, searchParams } = url;
   const method = request.method.toUpperCase();
@@ -62724,7 +63167,7 @@ async function handle48(request, env, ctx, url) {
   }
   if (method === "POST" && pathname === "/val/save") {
     const b = await request.json().catch(() => ({}));
-    const c = cleanData2(b.data);
+    const c = cleanData3(b.data);
     if (c.error) return json4({ ok: false, error: c.error }, 400);
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const title = String(b.title ?? c.obj.title ?? "").slice(0, 200) || "Untitled valuation";
@@ -63127,7 +63570,7 @@ function sanitiseVisible(v) {
   }
   return out;
 }
-async function handle49(request, env, ctx, url, sess) {
+async function handle50(request, env, ctx, url, sess) {
   const tenantId = sess ? sess.tenantId : await resolveTenantId(env, request);
   const db = tenantDB(env, tenantId);
   const path = url.pathname;
@@ -64036,8 +64479,8 @@ async function loadKV(db, key) {
 async function saveKV2(db, key, obj) {
   await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, key, JSON.stringify(obj)).run();
 }
-async function sha256Hex3(str2) {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str2 || ""));
+async function sha256Hex3(str3) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str3 || ""));
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function hmacSha256Hex(secret, msg) {
@@ -64181,7 +64624,7 @@ function sanitiseWindows(arr) {
     to: toMin3(w.to) != null ? w.to : "23:59"
   })).slice(0, 14);
 }
-async function handle50(request, env, ctx, url, sess) {
+async function handle51(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -64537,7 +64980,7 @@ async function orgSites(env, tid, org) {
   sites.sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
   return sites;
 }
-async function handle51(request, env, ctx, url, sess) {
+async function handle52(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method;
   const q = url.searchParams;
@@ -64766,7 +65209,7 @@ async function loadMap(db) {
 async function saveMap(db, m) {
   await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(db.tenantId, KEY3(db.tenantId), JSON.stringify(m)).run();
 }
-async function handle52(request, env, ctx, url, sess) {
+async function handle53(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -64955,7 +65398,7 @@ function mapStatus(map, name) {
   const done = /complete|closed|done|invoic|finish/i.test(name || "");
   return { portal: done ? "Complete" : "Pending", done };
 }
-async function handle53(request, env, ctx, url, sess) {
+async function handle54(request, env, ctx, url, sess) {
   const cors = corsHeaders(env, request);
   const path = url.pathname;
   const method = request.method.toUpperCase();
@@ -65081,11 +65524,11 @@ async function handle53(request, env, ctx, url, sess) {
       }
       return out.sort((x, y) => String(x.at).localeCompare(String(y.at)));
     };
-    const matchEngList = async (names) => {
-      if (!Array.isArray(names) || !names.length) return [];
+    const matchEngList = async (names2) => {
+      if (!Array.isArray(names2) || !names2.length) return [];
       const um = await loadUserMap(db, tid);
       const out = [];
-      for (const nm of names) for (const u of matchEngineers(um, nm)) if (!out.includes(u)) out.push(u);
+      for (const nm of names2) for (const u of matchEngineers(um, nm)) if (!out.includes(u)) out.push(u);
       return out;
     };
     if (b.target === "live" && b.jobId) {
@@ -65274,7 +65717,7 @@ async function requireCommsAdmin(env, request) {
     return { err: error("Forbidden", 403, env, request) };
   return { sess };
 }
-async function handle54(request, env, ctx, url, sess) {
+async function handle55(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method.toUpperCase();
   const tid = sess ? sess.tenantId : await resolveTenantId(env, request);
@@ -65414,7 +65857,7 @@ var ROUTES = [
   ["*", "/upload-asset-image", handle20],
   ["*", "/upload-asset-thumb", handle20],
   ["*", "/delete-asset-image", handle20],
-  ["*", "/sla/workever", handle53],
+  ["*", "/sla/workever", handle54],
   // Workever sync (longest prefix wins over /sla)
   ["*", "/sla", handle16],
   ["*", "/stats", handle29],
@@ -65424,21 +65867,23 @@ var ROUTES = [
   // employee records (qualifications, insurances, licences, licence checks)
   ["*", "/privacy", handle32],
   // GDPR data export + erasure
-  ["*", "/fleet-live", handle34],
+  ["*", "/van-condition", handle33],
+  // directors' van condition checks (Full Access only)
+  ["*", "/fleet-live", handle35],
   // live van map + nearest-vans (longest prefix wins over /fleet)
-  ["*", "/fleet", handle33],
+  ["*", "/fleet", handle34],
   // fleet reports + driver mapping
   ["*", "/push", handle],
   // web push subscriptions + test send
-  ["*", "/messages", handle35],
+  ["*", "/messages", handle36],
   // office ↔ engineer messages (Inbox)
-  ["*", "/memos", handle36],
+  ["*", "/memos", handle37],
   // company memos (draft/send/sign)
-  ["*", "/documents", handle37],
+  ["*", "/documents", handle38],
   // signable documents (library → send → sign → filed to My Documents)
   ["*", "/ts", handle10],
   // engineer timesheets + invoices + mileage
-  ["*", "/ai", handle40],
+  ["*", "/ai", handle41],
   // AI job assistant (draft → preview → create)
   ["*", "/get-sites", handle5],
   ["*", "/add-site", handle5],
@@ -65460,7 +65905,7 @@ var ROUTES = [
   // needs-a-human-eye list
   ["*", "/compliance", handle12],
   // Southern Co-op compliance certs (R2 + D1)
-  ["*", "/chapplins", handle38],
+  ["*", "/chapplins", handle39],
   // Chapplins customer: site tenants (current/previous) + directory
   ["*", "/settings", handle21],
   ["*", "/oncall", handle21],
@@ -65487,15 +65932,15 @@ var ROUTES = [
   // weekly van checks (form, grid, deadline badges)
   ["*", "/po", handle11],
   // Purchase Orders (in-portal; reads/writes PO_DB). NB /po-config above wins by longest-prefix.
-  ["*", "/accounts", handle39],
+  ["*", "/accounts", handle40],
   // standalone Accounts capture (documents/statements + supplier tick-off; reads PO_DB)
-  ["*", "/cctv", handle41],
+  ["*", "/cctv", handle42],
   // CCTV Wall: DVR site config + snapshot proxy
   ["*", "/email-intake", (req, env, ctx, url, sess) => handleApi(req, env, ctx, url, sess, worker.fetch)],
   // office view of the email→job intake (log, test box, re-run, allow-list)
-  ["*", "/tasks", handle42],
+  ["*", "/tasks", handle43],
   // recurring admin task list (deadlines, auto-complete, per-user stat)
-  ["*", "/email-tasks", handle43],
+  ["*", "/email-tasks", handle44],
   // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc", handle23],
   // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
@@ -65503,7 +65948,7 @@ var ROUTES = [
   // daily labour log (capture/confirm days), job costing + weekly payroll
   ["*", "/xero-payroll", handle8],
   // Xero payroll feed: set-up, preview, send (Full Access only; switched off by default)
-  ["*", "/eicr", handle44],
+  ["*", "/eicr", handle45],
   // EICR tracker
   ["*", "/concerto", handle13],
   // Concerto PPM list (import the client's export, reconcile against the compliance chart)
@@ -65515,29 +65960,29 @@ var ROUTES = [
   // SiteLog timesheet PDFs (FullAccess)
   ["*", "/sitelog-map", handleMap],
   // where a phone was for a sign-in/out (signed link, public)
-  ["*", "/cablecalc", handle46],
+  ["*", "/cablecalc", handle47],
   // Cable Calculator (BS 7671 single-circuit sizing / verification)
-  ["*", "/cpd", handle45],
+  ["*", "/cpd", handle46],
   // CPD training (electricians): read material + test → logged per user for the NICEIC audit
-  ["*", "/prog", handle47],
+  ["*", "/prog", handle48],
   // job programmes (builder, revisions, client share links)
-  ["*", "/val", handle48],
+  ["*", "/val", handle49],
   // valuation sheets (line-item applications for payment)
-  ["*", "/projects", handle49],
+  ["*", "/projects", handle50],
   // Projects: list (longest prefix wins over /project)
-  ["*", "/project", handle49],
+  ["*", "/project", handle50],
   // Projects: create/get/update/link/todo/docs
   ["*", "/health/", handle27],
   // self-monitoring watchdog (/health/status, /health/events, /health/run). NB bare /health is the liveness check above.
-  ["*", "/comms", handle54],
+  ["*", "/comms", handle55],
   // customer status-email config + reschedule inbox (admin)
-  ["*", "/customer", handle54],
+  ["*", "/customer", handle55],
   // public: customer reschedule flow (token-verified)
-  ["*", "/tuya", handle50],
+  ["*", "/tuya", handle51],
   // yard gate: Tuya Cloud open command + gate-open state
-  ["*", "/client", handle51],
+  ["*", "/client", handle52],
   // external client portal (walled per-org: jobs, raise, compliance)
-  ["*", "/fra", handle52]
+  ["*", "/fra", handle53]
   // FRA works tracker: office follow-up disposition + quote copy
   // Excluded for now (separate / later systems):
   // Hours/Timesheets, Labour Planning, Check-in/out, Projects.
@@ -65868,6 +66313,8 @@ var PUBLIC_ROUTES = [
   ["GET", "/fleet/vehicle-photo"],
   // Maintenance-record documents opened in a new tab — signed URL.
   ["GET", "/fleet/maintenance-doc"],
+  // Van condition-check photos — signed URL, verified in-handler (never opens without a signing secret).
+  ["GET", "/van-condition/photo"],
   // Employee-record documents (certs/scans) — signed URL, verified in-handler.
   ["GET", "/hr/record-file"],
   // Daily Labour receipts (a photo or PDF of what someone paid for) — signed URL,
