@@ -183,6 +183,7 @@
         <button class="btn small" id="toolsBtn" onclick="toggleTools(event)">🛠 Tools <span aria-hidden="true">▾</span><span id="toolsDot" class="tools-dot" style="display:none"></span></button>
         <div class="tools-menu" id="toolsMenu">
           <a class="tools-item" id="vanChecksBtn" href="van-checks.html">🧾 Van Checks</a>
+          <a class="tools-item" id="condLink" href="van-condition.html" style="display:none;">📸 Condition checks</a>
           <a class="tools-item" id="fuelLink" href="fuel-cards.html">⛽ Fuel Cards</a>
           <a class="tools-item" id="insightsLink" href="vehicle-insights.html" style="display:none;">📊 Insights</a>
           <a class="tools-item" href="fleet-report.html">🚚 Fleet Report</a>
@@ -373,7 +374,7 @@
   let IS_FULL=false;
   try{ const p=JSON.parse(sessionStorage.getItem("mostlanePermissions")||localStorage.getItem("mostlanePermissions")||"{}"); IS_FULL = p.FullAccess==="Yes"; }catch(e){}
   // Fleet Insights (spend analysis) is Full-Access only.
-  if(IS_FULL){ const il=document.getElementById("insightsLink"); if(il) il.style.display=""; }
+  if(IS_FULL){ const il=document.getElementById("insightsLink"); if(il) il.style.display=""; const cl=document.getElementById("condLink"); if(cl) cl.style.display=""; }
 
   /* ── Vehicle spec fields (AC, payload, dimensions, handsfree… + your own) ── */
   const SPEC_PRESETS=["Air con","Handsfree","Payload","Length","Height","Width","Load length","VIN","Euro / ULEZ","Colour"];

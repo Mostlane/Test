@@ -2347,6 +2347,30 @@ theme, header.page, cards — NOT the old dark embossed page) and is the hub.
 - Legacy `vehicles.jamie-def.workers.dev` is now import-only; the standalone
   /vehicles and /fsm sub-app folders are separate and unmigrated.
 
+## Van condition checks (routes/vancondition.js + van-condition.html — 29 Dec 2026)
+A DIRECTOR looks round each van at the office: how it is kept, kit on board, dents and scratches. Separate from the
+driver's weekly check (vancheck.js) and the handover (fleet.js). **Full Access only on every route** — which van is next
+is meant to be a surprise. Reached from Vehicles → 🛠 Tools → 📸 Condition checks. Test:
+`node --no-warnings worker/tools/test-van-condition.mjs` (37).
+- **Table `van_condition_checks`** (self-migrating; `reg` = regKey; one draft per van by a unique partial index). `photos` JSON is
+  written one slot at a time with json_set; `data` JSON = `{mileage, note, scores, items, marks, below, driverPresent,
+  signature}` from the autosave — kept apart so an upload and an autosave can't undo each other.
+- **First check** (`kind:"first"`) = announced, records marks already there (nobody's fault), and its scores are that van's
+  STANDARD; a later score lower than it is `below`. Inside photos sit beside the first check's, outside beside the last one's.
+- **After that one per calendar quarter**, picked at random (`vancond:pick:<tid>`, kept until done). A van with no first check is
+  never picked.
+- **Marks carry forward** until ticked Repaired (they cannot be dropped by leaving them out); a new mark is stamped with everyone
+  who had the van since the last check (`vehicle_assignments`). Facts on carried marks and blame are server-side only.
+- **Previous answers** — GET `/past?id=` (`pastAnswers`, pure): every weekly / one-off / handover answer about the van per
+  question, newest first, with who, when, note and the driver's photo. Questions match by id, else wording (`sameThing`). Marking a kit item
+  Missing shows, and stores as `lastHad`, who last said it was there ("Not required" does not count). Kit list = the
+  `equipment` in `vancheck:settings`.
+- Photos: JOB_FILES `vancondition/<tid>/<REG>/<id>/`, opened only by signed GET `/van-condition/photo` (public route, refuses
+  without a signing secret). `/vehicle-delete` purges them (`purgeVan`).
+- `/notice` pushes the first-check notice to everyone currently assigned a van. A finished check is locked; the newest can be reopened.
+- **Wording rule from Jamie: drivers are asked to KEEP the van clean (a standard), not to clean it (a chargeable task).**
+- Not built: no reminder when a quarter is running out.
+
 ## Chapplins customer (routes/chapplins.js + chapplins.html + chapplins-compliance.html — Aug 2026)
 A whole customer (Chapplins Lettings) built from their emailed **job-report PDFs**,
 imported via the **Microsoft 365 / Outlook connector** across THREE senders —

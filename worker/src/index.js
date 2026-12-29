@@ -41,6 +41,7 @@ import * as hrdocs from "./routes/hrdocs.js";      // DONE  (staff personal + co
 import * as staffrecords from "./routes/staffrecords.js"; // DONE  (employee records: qualifications, insurances, licences)
 import * as privacy from "./routes/privacy.js";    // DONE  (UK GDPR export + erasure)
 import * as fleet from "./routes/fleet.js";        // DONE  (fleet reports: save/list/open + driver map)
+import * as vancondition from "./routes/vancondition.js"; // directors' van condition checks at the office
 import * as fleetlive from "./routes/fleetlive.js"; // live van map + nearest-vans (Kinesis trackers)
 import * as push from "./routes/push.js";          // DONE  (web push subscriptions + sending)
 import * as timesheets from "./routes/timesheets.js"; // DONE (engineer timesheets + self-employed invoices)
@@ -103,6 +104,7 @@ const ROUTES = [
   ["*", "/staff",      hrdocs.handle],   // staff personal + company documents
   ["*", "/hr/",        staffrecords.handle], // employee records (qualifications, insurances, licences, licence checks)
   ["*", "/privacy",    privacy.handle],  // GDPR data export + erasure
+  ["*", "/van-condition", vancondition.handle], // directors' van condition checks (Full Access only)
   ["*", "/fleet-live", fleetlive.handle], // live van map + nearest-vans (longest prefix wins over /fleet)
   ["*", "/fleet",      fleet.handle],     // fleet reports + driver mapping
   ["*", "/push",       push.handle],      // web push subscriptions + test send
@@ -549,6 +551,8 @@ const PUBLIC_ROUTES = [
   ["GET", "/fleet/vehicle-photo"],
   // Maintenance-record documents opened in a new tab — signed URL.
   ["GET", "/fleet/maintenance-doc"],
+  // Van condition-check photos — signed URL, verified in-handler (never opens without a signing secret).
+  ["GET", "/van-condition/photo"],
   // Employee-record documents (certs/scans) — signed URL, verified in-handler.
   ["GET", "/hr/record-file"],
   // Daily Labour receipts (a photo or PDF of what someone paid for) — signed URL,

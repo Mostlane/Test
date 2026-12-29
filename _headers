@@ -127,6 +127,8 @@
   Cache-Control: no-cache
 /vehicle-checks.html
   Cache-Control: no-cache
+/van-condition.html
+  Cache-Control: no-cache
 /van-handover.html
   Cache-Control: no-cache
 /projects-live.html

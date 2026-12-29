@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Van condition checks</title>
+  <script src="/portal-config.js?v=61"></script>
+  <script src="auth.js"></script>
+  <link rel="stylesheet" href="/portal.css?v=1">
+  <style>
+    :root{ --brand:#003366; --ok:#0a7d33; --bad:#b3261e; --warn:#8a5a00; --line:#dfe6ee; --muted:#5b6b7f; }
+    *{box-sizing:border-box} [hidden]{display:none!important}
+    html{background:#eef1f5} body{margin:0;background:transparent;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;color:#16202e;font-size:15px}
+    header.page{background:var(--brand);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:12px}
+    header.page h1{font-size:18px;margin:0;flex:1}
+    .wrap{max-width:900px;margin:14px auto 70px;padding:0 12px}
+    .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+    .card h2{font-size:16px;margin:0 0 4px} .muted{color:var(--muted);font-size:13.5px} p{margin:4px 0 10px;line-height:1.45}
+    .btn{background:var(--brand);color:#fff;border:1px solid var(--brand);border-radius:10px;padding:10px 14px;font:600 14.5px inherit;font-family:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+    .btn.line{background:#fff;color:var(--brand);border-color:#c5d2df}.btn.small{padding:7px 11px;font-size:13.5px}.btn.red{background:#fff;color:var(--bad);border-color:#e5b8b4}.btn:disabled{opacity:.5}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    input,textarea,select{width:100%;padding:10px;border:1px solid #c5d2df;border-radius:9px;font-size:16px;font-family:inherit;color:#16202e;background:#fff} textarea{min-height:70px}
+    label.f{display:block;font-weight:600;font-size:13.5px;margin:10px 0 4px}
+    .van{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:11px 0;border-top:1px solid #edf1f5}.van:first-of-type{border-top:0}
+    .van .who{flex:1;min-width:190px}.van b{font-size:15.5px}
+    .pill{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12.5px;font-weight:600;background:#eef2f7;color:#37475a;margin:3px 4px 0 0}
+    .pill.ok{background:#e3f4e8;color:var(--ok)}.pill.bad{background:#fce8e6;color:var(--bad)}.pill.warn{background:#fff2d6;color:var(--warn)}
+    .next{border:2px solid var(--brand)}
+    .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+    .shot{border:1px solid var(--line);border-radius:12px;padding:10px}.shot .t{display:flex;justify-content:space-between;font-weight:600;margin-bottom:6px}
+    .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pair.one{grid-template-columns:1fr}
+    .ph{display:block;position:relative;width:100%;aspect-ratio:4/3;border-radius:9px;border:1px solid var(--line);background:#f3f6f9;overflow:hidden;padding:0;cursor:pointer;color:var(--brand);font:600 14px inherit;font-family:inherit}
+    .ph img{width:100%;height:100%;object-fit:cover;display:block}.ph.take{border:2px dashed #9fb3c8}
+    .cap{font-size:12.5px;color:var(--muted);margin-top:3px;text-align:center}
+    .score{padding:12px 0;border-top:1px solid #edf1f5}.score:first-of-type{border-top:0}
+    .five{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:7px 0 4px}
+    .five button{border:1px solid #c5d2df;background:#fff;border-radius:9px;padding:10px 0;font:700 16px inherit;font-family:inherit;cursor:pointer;color:#37475a}
+    .five button.on{background:var(--brand);border-color:var(--brand);color:#fff}
+    .ends{display:flex;justify-content:space-between;gap:14px;font-size:12.5px;color:var(--muted)}.ends span:last-child{text-align:right}
+    .eq{padding:11px 0;border-top:1px solid #edf1f5}.eq:first-of-type{border-top:0}
+    .eq .top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.eq .top b{flex:1;min-width:140px;font-weight:600}
+    .seg{display:flex;border:1px solid #c5d2df;border-radius:9px;overflow:hidden}.seg button{border:0;border-left:1px solid #dfe6ee;background:#fff;padding:9px 12px;font:600 13.5px inherit;font-family:inherit;cursor:pointer;color:#37475a}.seg button:first-child{border-left:0}
+    .seg .g{background:var(--ok);color:#fff}.seg .r{background:var(--bad);color:#fff}.seg .n{background:#5b6b7f;color:#fff}
+    .said{background:#fce8e6;color:#7d1a14;border-radius:9px;padding:8px 10px;margin-top:7px;font-size:14px}
+    details.past{margin-top:7px}details.past summary{cursor:pointer;color:var(--brand);font-weight:600;font-size:13.5px;padding:4px 0}
+    .h{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #edf1f5;font-size:14px}.h .d{width:86px;flex:none;color:var(--muted)}.h .x{flex:1;min-width:0}.h img{width:52px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:pointer}
+    .mark{border:1px solid var(--line);border-radius:11px;padding:10px;margin-top:8px;display:flex;gap:10px}.mark .b{flex:1;min-width:0}.mark.new{border-color:#e9b949;background:#fffcf3}.mark.fixed{opacity:.6}
+    .mark .ph{width:92px;flex:none;height:70px;aspect-ratio:auto}
+    #sig{width:100%;height:150px;border:1px dashed #9fb3c8;border-radius:10px;touch-action:none;background:#fff;display:block}
+    #bar{position:sticky;bottom:0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:11px 14px;display:flex;gap:10px;align-items:center}
+    .err{color:var(--bad)} .lb{position:fixed;inset:0;background:#000d;z-index:2147483100;display:flex;align-items:center;justify-content:center}.lb img{max-width:100%;max-height:100%}
+    .lb button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;border:0;border-radius:99px;width:44px;height:44px;font-size:20px;background:#fff}
+    ul.need{margin:6px 0 0;padding-left:20px}
+    @media(max-width:560px){.shots{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<header class="page"><a class="ml-back" id="back" href="/vehicles.html" title="Back">‹ Back</a><h1 id="title">Van condition checks</h1></header>
+<div class="wrap" id="app">Loading vans…</div>
+<script>
+const API=window.MOSTLANE_API, app=document.getElementById("app"), P=new URLSearchParams(location.search);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fD=s=>{if(!s)return"";const d=new Date(String(s).length===10?s+"T12:00:00":s);return isNaN(d)?"":d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"2-digit",timeZone:"Europe/London"})};
+const fDD=s=>{const d=new Date(String(s).length===10?s+"T12:00:00":s);return isNaN(d)?"":d.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",timeZone:"Europe/London"})};
+async function api(path,opt={}){
+  const o=Object.assign({},opt);o.headers=Object.assign({Authorization:"Bearer "+localStorage.getItem("mostlaneToken")},opt.headers||{});
+  if(o.json!==undefined){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(o.json)}
+  try{const r=await fetch(API+"/van-condition"+path,o);const d=await r.json().catch(()=>({}));d._status=r.status;if(!r.ok){d.ok=false;d.error=d.error||("The server said "+r.status)}return d}
+  catch(e){return{ok:false,error:"No connection",_status:0}}
+}
+const ask=(m,o)=>window.MLUI&&MLUI.confirm?MLUI.confirm(m,o):Promise.resolve(confirm(m));
+const asset=(k,t)=>API+(t?"/asset-thumb":"/asset-image")+"?key="+encodeURIComponent(k);
+document.addEventListener("click",e=>{const z=e.target.closest("[data-zoom]");if(!z)return;const l=document.createElement("div");l.className="lb";l.innerHTML='<img alt="Photo"><button aria-label="Close">✕</button>';l.firstChild.src=z.dataset.zoom;l.onclick=()=>l.remove();document.body.appendChild(l)});
+const fail=(m,again)=>{app.innerHTML=`<div class="card"><p class="err">${esc(m)}</p><button class="btn" id="again">Try again</button></div>`;document.getElementById("again").onclick=again};
+
+/* ───────── the list ───────── */
+let L=null;
+async function list(){
+  L=await api("/list"); if(!L.ok) return fail(L._status===403?"Only directors can see this page.":"Couldn't load the vans. "+L.error,list);
+  const first=L.vans.filter(v=>v.first), nx=L.vans.find(v=>v.key===L.next), due=L.vans.filter(v=>v.due), done=L.vans.filter(v=>!v.first&&!v.due);
+  const q=L.quarter.replace(/(\d+)-Q(\d)/,(m,y,n)=>["January to March","April to June","July to September","October to December"][n-1]+" "+y);
+  const van=v=>`<div class="van"><div class="who"><b>${esc(v.reg)}</b> <span class="muted">${esc([v.name,v.driverName||(v.pool?"Shared van":"No driver")].filter(Boolean).join(" · "))}</span><div>
+    ${v.lastDay?`<span class="pill">Checked ${esc(fD(v.lastDay))}</span>`:""}${v.avg?`<span class="pill">${v.avg} out of 5</span>`:""}
+    ${v.below?`<span class="pill bad">Below its standard</span>`:""}${v.missing?`<span class="pill bad">${v.missing} missing</span>`:""}${v.newMarks?`<span class="pill warn">${v.newMarks} new mark${v.newMarks>1?"s":""}</span>`:""}</div></div>
+    ${v.lastId?`<a class="btn line small" href="?van=${encodeURIComponent(v.key)}">Past checks</a>`:""}
+    <button class="btn small ${v.draftId||v.first?"":"line"}" data-start="${esc(v.reg)}">${v.draftId?"Carry on":v.first?"Start":"Check now"}</button></div>`;
+  app.innerHTML=
+   (nx?`<div class="card next"><h2>Next surprise check: ${esc(nx.reg)}</h2><p class="muted">${esc([nx.name,nx.driverName||"No driver"].filter(Boolean).join(" · "))}. ${due.length} van${due.length>1?"s":""} still to check for ${esc(q)}. Only directors can see this.</p><div class="row"><button class="btn" data-start="${esc(nx.reg)}">${nx.draftId?"Carry on":"Start the check"}</button>${due.length>1?'<button class="btn line" id="other">Pick a different van</button>':""}</div></div>`:"")+
+   (first.length?`<div class="card"><h2>First check (${first.length} to do)</h2><p class="muted">Announced, so they can get the van right. It records the marks already on it and sets the standard it's judged against from then on.</p><div class="row" style="margin-bottom:6px"><button class="btn line small" id="tell">Tell the drivers</button><span class="muted">${L.notice?`Told ${L.notice.to.length} driver${L.notice.to.length===1?"":"s"} on ${esc(fD(L.notice.at))}: check on ${esc(fDD(L.notice.date))}`:"Not told yet"}</span></div><div id="tellBox" hidden></div>${first.map(van).join("")}</div>`:"")+
+   (due.length?`<div class="card"><h2>Still to check, ${esc(q)}</h2>${due.map(van).join("")}</div>`:"")+
+   (done.length?`<div class="card"><h2>Done, ${esc(q)}</h2>${done.map(van).join("")}</div>`:"")+
+   (!L.vans.length?'<div class="card">No active vans. Add them on the Vehicles page.</div>':"");
+  app.querySelectorAll("[data-start]").forEach(b=>b.onclick=async()=>{b.disabled=true;const r=await api("/start",{json:{reg:b.dataset.start}});if(!r.ok){alert(r.error);b.disabled=false;return}location.href="?check="+encodeURIComponent(r.id)});
+  const o=document.getElementById("other");if(o)o.onclick=async()=>{const r=await api("/pick",{json:{}});if(!r.ok)alert(r.error);list()};
+  const t=document.getElementById("tell");if(t)t.onclick=tell;
+}
+function tell(){
+  const box=document.getElementById("tellBox"),d=new Date();d.setDate(d.getDate()+7);const day=d.toLocaleDateString("en-CA");
+  const text=x=>`I'll be looking over every van at the office on ${fDD(x)}, inside and out. Have yours how it should always be: clean, tidy, tools and stock stored properly, and all the kit on board. Tell me about any damage before then. That's the standard I'll expect from now on, and later checks won't be announced.`;
+  box.hidden=!box.hidden;if(box.hidden)return;
+  box.innerHTML=`<label class="f" for="nd">Day of the check</label><input type="date" id="nd" value="${day}"><label class="f" for="nm">Message</label><textarea id="nm" rows="6" maxlength="600">${esc(text(day))}</textarea><p class="muted">Goes to the phone of everyone who has a van. Shared vans have nobody to tell.</p><div class="row" style="margin-bottom:10px"><button class="btn small" id="ns">Send to the drivers</button></div>`;
+  const nd=document.getElementById("nd"),nm=document.getElementById("nm");let auto=nm.value;
+  nd.onchange=()=>{if(nm.value===auto&&nd.value){nm.value=auto=text(nd.value)}};
+  document.getElementById("ns").onclick=async e=>{if(!await ask("Send this to everyone who has a van?",{title:"Tell the drivers",okLabel:"Send"}))return;e.target.disabled=true;const r=await api("/notice",{json:{date:nd.value,message:nm.value}});if(!r.ok){alert(r.error);e.target.disabled=false;return}alert("Sent to "+r.notice.to.join(", "));list()};
+}
+
+/* ───────── what drivers said before ───────── */
+const SRC={weekly:"weekly check","one-off":"one-off check",handover:"van handover"};
+const hrow=h=>`<div class="h"><span class="d">${esc(fD(h.at))}</span><span class="x"><b>${esc(h.by)}</b>${h.word?`: <span class="${h.issue?"err":""}">${esc(h.word)}</span>`:""}${h.note?` <span>“${esc(h.note)}”</span>`:""} <span class="muted">${esc(SRC[h.src]||"")}</span></span>${h.photo?`<img loading="lazy" alt="Their photo" src="${esc(asset(h.photo,1))}" data-zoom="${esc(asset(h.photo))}">`:""}</div>`;
+const pastBox=(hist,label)=>hist.length?`<details class="past"><summary>${esc(label||"Previous checks")} (${hist.length})</summary>${hist.slice(0,60).map(hrow).join("")}</details>`:`<div class="muted" style="margin-top:6px">No previous answers for this van.</div>`;
+
+/* ───────── doing a check ───────── */
+let C=null,D=null,PAST=null,timer=null,saving=null,dirty=false,upN=0;
+const st=(t,bad)=>{const e=document.getElementById("saved");if(e){e.textContent=t;e.className=bad?"err":"muted"}};
+function touch(){dirty=true;st("Saving…");clearTimeout(timer);timer=setTimeout(save,700)}
+async function save(){clearTimeout(timer);if(saving)await saving;if(!dirty)return true;dirty=false;
+  saving=api("/save",{json:{id:C.check.id,data:D}});const r=await saving;saving=null;
+  if(!r.ok){dirty=true;st("Not saved: "+r.error,1);if(!r._status||r._status>=500)timer=setTimeout(save,6000);return false}
+  if(!dirty)st("Saved ✓");return true}
+addEventListener("pagehide",()=>{if(dirty&&C)fetch(API+"/van-condition/save",{method:"POST",keepalive:true,headers:{Authorization:"Bearer "+localStorage.getItem("mostlaneToken"),"Content-Type":"application/json"},body:JSON.stringify({id:C.check.id,data:D})}).catch(()=>{})});
+function shrink(f){return new Promise(res=>{const u=URL.createObjectURL(f),i=new Image();let end=false;const fin=b=>{if(end)return;end=true;clearTimeout(t);URL.revokeObjectURL(u);res(b||f)};const t=setTimeout(()=>fin(null),8000);
+  i.onload=()=>{try{const s=Math.min(1,1800/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement("canvas");c.width=Math.round(i.naturalWidth*s);c.height=Math.round(i.naturalHeight*s);c.getContext("2d").drawImage(i,0,0,c.width,c.height);c.toBlob(b=>fin(b),"image/jpeg",.82)}catch(e){fin(null)}};i.onerror=()=>fin(null);i.src=u})}
+function pick(cb){const i=document.createElement("input");i.type="file";i.accept="image/*";i.setAttribute("capture","environment");i.style.display="none";document.body.appendChild(i);i.onchange=()=>{const f=i.files[0];i.remove();if(f)cb(f)};i.click()}
+async function upload(file,slot,btn,ok){
+  btn.disabled=true;btn.innerHTML="<span>Sending…</span>";upN++;const b=await shrink(file);const go=async()=>{const fd=new FormData();fd.append("id",C.check.id);if(slot)fd.append("slot",slot);fd.append("file",b,"photo.jpg");return api("/upload",{method:"POST",body:fd})};
+  let r=await go();if(!r.ok&&!r._status){await new Promise(z=>setTimeout(z,2500));r=await go()}upN--;
+  btn.disabled=false;if(!r.ok){btn.innerHTML="<span class='err'>Didn't send. Tap to retake</span>";alert("That photo didn't send: "+r.error);return}ok(r)}
+
+async function check(id){
+  C=await api("/one?id="+encodeURIComponent(id));if(!C.ok)return fail("Couldn't open the check. "+C.error,()=>check(id));
+  document.getElementById("back").href="/van-condition.html";
+  if(C.check.status==="done")return view();
+  const k=C.check;D={mileage:k.mileage,note:k.note,scores:k.scores,items:k.items,marks:k.marks,driverPresent:k.driverPresent,signature:k.signature};
+  document.getElementById("title").textContent=C.reg;
+  const std=C.first,last=C.prev||C.first;
+  app.innerHTML=`<div class="card"><h2>${esc(C.reg)} ${k.kind==="first"?"first check":"condition check"}</h2><p class="muted">${esc([C.van,k.driverName||"No driver"].filter(Boolean).join(" · "))}${last?`. Last checked ${esc(fD(last.day))}${C.driversSince.length?`, driven since by ${esc(C.driversSince.join(", "))}`:""}`:". This one sets the standard, so score it honestly."}</p>
+    <label class="f" for="mi">Mileage (optional)</label><input id="mi" inputmode="numeric" value="${esc(D.mileage)}"></div>
+   <div class="card"><h2>Photos</h2><p class="muted">${last?"Take each one from the same spot as the old photo beside it. The outside is next to last time, the inside next to the first check.":"Stand back far enough to get the whole side in. Later checks are lined up against these."}</p><div class="shots" id="shots"></div></div>
+   <div class="card"><h2>Kit on board</h2><p class="muted">Open "Previous checks" on any item to see who said it was there, and when.</p><div id="eq">Loading previous checks…</div></div>
+   <div class="card"><h2>Dents, scratches and other marks</h2><p class="muted">${k.kind==="first"?"Record everything already on it, so nobody gets blamed for old damage.":"Marks from last time are listed. Tick any that have been repaired, and add anything new."}</p><div id="marks"></div><div style="margin-top:10px"><button class="btn line" id="addM">+ Add a mark</button></div><div id="bodyPast"></div></div>
+   <div class="card"><h2>How it's kept</h2><div id="scores"></div></div>
+   <div class="card"><h2>Notes</h2><textarea id="note" aria-label="Notes" placeholder="Anything you agreed with the driver">${esc(D.note)}</textarea>
+    <label class="f" style="display:flex;gap:9px;align-items:center"><input type="checkbox" id="dp" style="width:20px;height:20px" ${D.driverPresent?"checked":""}> The driver was with me</label>
+    <div id="sigBox" ${D.driverPresent?"":"hidden"}><p class="muted">They can sign to agree this is how the van was (optional).</p><canvas id="sig"></canvas><button class="btn line small" id="sigC" style="margin-top:6px">Clear</button></div></div>
+   <div class="card" id="oth"><h2>All previous answers</h2><p class="muted">Every question drivers have answered about this van.</p><div id="othB">Loading previous checks…</div></div>
+   <div id="needBox"></div>
+   <div id="bar"><button class="btn" id="fin">Finish the check</button><span id="saved" class="muted" style="flex:1">Saves as you go</span><button class="btn red small" id="del">Delete</button></div>`;
+  shots(std,last);scores(std);marks();sign();
+  const bind=(i,f)=>document.getElementById(i).oninput=e=>{D[f]=e.target.value;touch()};bind("mi","mileage");bind("note","note");
+  document.getElementById("dp").onchange=e=>{D.driverPresent=e.target.checked;document.getElementById("sigBox").hidden=!e.target.checked;if(e.target.checked)sign();touch()};
+  document.getElementById("addM").onclick=()=>{D.marks.push({id:"m"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),where:"",note:"",photo:""});marks();touch();const w=document.querySelectorAll("#marks select");w[w.length-1].focus()};
+  document.getElementById("del").onclick=async()=>{if(!await ask("Delete this unfinished check and its photos? This can't be undone.",{title:"Delete check",okLabel:"Delete",danger:true}))return;dirty=false;clearTimeout(timer);const r=await api("/delete",{json:{id:k.id}});if(!r.ok)return alert(r.error);location.href="/van-condition.html"};
+  document.getElementById("fin").onclick=finish;
+  loadPast();
+}
+async function loadPast(){
+  PAST=await api("/past?id="+encodeURIComponent(C.check.id));
+  if(!PAST.ok){document.getElementById("eq").innerHTML='<p class="err">Couldn\'t load the previous checks.</p><button class="btn line small" id="pr">Try again</button>';document.getElementById("pr").onclick=loadPast;return}
+  equip();
+  const body=PAST.items.filter(i=>/bodywork|exterior/i.test(i.label)),bh=body.flatMap(i=>i.hist).sort((a,b)=>b.at.localeCompare(a.at));
+  document.getElementById("bodyPast").innerHTML=(bh.length?pastBox(bh,"What drivers said about the bodywork"):"")+(PAST.damage.length?pastBox(PAST.damage,"Damage reported at handover"):"");
+  for(const [id,re] of [["cab",/interior|inside cab/i],["load",/load area/i]]){const h=PAST.items.filter(i=>re.test(i.label)).flatMap(i=>i.hist).sort((a,b)=>b.at.localeCompare(a.at));const e=document.getElementById("sp-"+id);if(e&&h.length)e.innerHTML=pastBox(h,"What drivers said")}
+  const o=PAST.items.filter(i=>!i.equip);document.getElementById("othB").innerHTML=o.length?o.map(i=>`<details class="past"><summary>${esc(i.label)} (${i.hist.length})${i.hist.some(h=>h.issue)?' <span class="pill bad">has had a problem</span>':""}</summary>${i.hist.slice(0,60).map(hrow).join("")}</details>`).join(""):'<p class="muted">No previous checks on this van.</p>';
+}
+function equip(){
+  const eq=PAST.items.filter(i=>i.equip),box=document.getElementById("eq");
+  if(!eq.length){box.innerHTML='<p class="muted">No kit list set up. Add it in Van Checks settings.</p>';return}
+  const open=new Set([...box.querySelectorAll("details[open]")].map(d=>d.closest(".eq").dataset.id));
+  box.innerHTML=eq.map(i=>{const m=D.items[i.id]||{},l=i.hist.find(h=>h.had),b=(v,t,c)=>`<button data-v="${v}" class="${m.a===v?c:""}" aria-pressed="${m.a===v}">${t}</button>`;
+    return `<div class="eq" data-id="${esc(i.id)}"><div class="top"><b>${esc(i.label)}</b><span class="seg">${b("here","Here","g")}${b("missing","Missing","r")}${b("na","Not needed","n")}</span></div>
+    ${m.a==="missing"?`<div class="said">${l?`<b>${esc(l.by)}</b> said it was there on <b>${esc(fDD(l.at))}</b> (${esc(SRC[l.src])}).`:"Nobody has ever said this was on the van."}</div><input style="margin-top:7px" data-n placeholder="Note (optional)" aria-label="Note" value="${esc(m.note||"")}">`:""}${pastBox(i.hist)}</div>`}).join("");
+  box.querySelectorAll(".eq").forEach(e=>{const id=e.dataset.id;if(open.has(id)){const d=e.querySelector("details");if(d)d.open=true}
+    e.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{const m=D.items[id]=D.items[id]||{note:""};m.a=m.a===b.dataset.v?"":b.dataset.v;equip();touch()});
+    const n=e.querySelector("[data-n]");if(n)n.oninput=()=>{D.items[id].note=n.value;touch()}});
+}
+function shots(std,last){
+  const box=document.getElementById("shots"),k=C.check;
+  box.innerHTML=C.slots.map(s=>{const o=s.std?std:last,u=o&&o.photos[s.id],n=k.photos[s.id];return `<div class="shot"><div class="t"><span>${esc(s.label)}</span>${s.req?"":'<span class="muted">Optional</span>'}</div><div class="pair ${u?"":"one"}">
+   ${u?`<div><button class="ph" data-zoom="${esc(u)}"><img src="${esc(u)}" alt="${esc(s.label)} before"></button><div class="cap">${esc(fD(o.day))}</div></div>`:""}
+   <div><button class="ph take" data-slot="${esc(s.id)}">${n?`<img src="${esc(n)}" alt="${esc(s.label)} now">`:"📷 Take photo"}</button><div class="cap">${n?"Today. Tap to retake":"Today"}</div></div></div></div>`}).join("");
+  box.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>pick(f=>upload(f,b.dataset.slot,b,r=>{k.photos[b.dataset.slot]=r.url;b.innerHTML="";const i=new Image();i.src=r.url;i.alt="Photo now";b.appendChild(i);b.nextElementSibling.textContent="Today. Tap to retake"})));
+}
+function scores(std){
+  const box=document.getElementById("scores");
+  box.innerHTML=C.scoreDefs.map(s=>{const m=D.scores[s.id]||{},f=std&&std.scores[s.id]&&std.scores[s.id].s;return `<div class="score" data-s="${s.id}"><b>${esc(s.label)}</b>${f?` <span class="pill">Standard: ${f}</span>`:""}${f&&m.s&&m.s<f?' <span class="pill bad">Below its standard</span>':""}
+   <div class="five" role="group" aria-label="${esc(s.label)}">${[1,2,3,4,5].map(n=>`<button data-n="${n}" class="${m.s===n?"on":""}" aria-pressed="${m.s===n}">${n}</button>`).join("")}</div><div class="ends"><span>${esc(s.low)}</span><span>${esc(s.high)}</span></div>
+   ${m.s?`<input style="margin-top:7px" data-note placeholder="Note (optional)" aria-label="Note" value="${esc(m.note||"")}">`:""}<div id="sp-${s.id}"></div></div>`}).join("");
+  const keep={};box.querySelectorAll(".score").forEach(e=>{const id=e.dataset.s;
+    e.querySelectorAll("[data-n]").forEach(b=>b.onclick=()=>{D.scores[id]=Object.assign({note:""},D.scores[id],{s:Number(b.dataset.n)});["cab","load"].forEach(i=>keep[i]=document.getElementById("sp-"+i));scores(std);["cab","load"].forEach(i=>document.getElementById("sp-"+i).replaceWith(keep[i]));touch()});
+    const n=e.querySelector("[data-note]");if(n)n.oninput=()=>{D.scores[id].note=n.value;touch()}});
+}
+const WHERE=["Front","Passenger side","Back","Driver side","Roof","Wheels","Windscreen or glass","Cab","Load area"];
+function marks(){
+  const box=document.getElementById("marks");
+  box.innerHTML=D.marks.map((m,i)=>m.foundIn?`<div class="mark ${m.repaired?"fixed":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img src="${esc(m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.first?"Already there at the first check":"Found"} ${esc(fD(m.foundDay))}</div><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-fix="${i}" style="width:20px;height:20px" ${m.repaired?"checked":""}> Repaired</label></div></div>`
+   :`<div class="mark new"><button class="ph take" data-mp="${i}">${m.url?`<img src="${esc(m.url)}" alt="Mark">`:"📷 Photo"}</button><div class="b"><select data-w="${i}" aria-label="Where"><option value="">Where is it?</option>${WHERE.map(w=>`<option ${m.where===w?"selected":""}>${w}</option>`).join("")}</select><input style="margin-top:6px" data-t="${i}" aria-label="What is it" placeholder="Dent above the wheel arch" value="${esc(m.note)}"><button class="btn red small" style="margin-top:6px" data-rm="${i}">Remove</button></div></div>`).join("")||'<p class="muted">None recorded.</p>';
+  const on=(a,ev,f)=>box.querySelectorAll("["+a+"]").forEach(e=>e[ev]=()=>f(D.marks[Number(e.getAttribute(a))],e,Number(e.getAttribute(a))));
+  on("data-fix","onchange",(m,e)=>{m.repaired=e.checked;marks();touch()});on("data-w","onchange",(m,e)=>{m.where=e.value;touch()});on("data-t","oninput",(m,e)=>{m.note=e.value;touch()});
+  on("data-rm","onclick",(m,e,i)=>{D.marks.splice(i,1);marks();touch()});
+  on("data-mp","onclick",(m,e)=>pick(f=>upload(f,"",e,r=>{m.photo=r.key;m.url=r.url;marks();touch()})));
+}
+function sign(){
+  const c=document.getElementById("sig");if(!c||!c.clientWidth||c._on)return;c._on=1;c.width=c.clientWidth;c.height=150;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,150);x.lineWidth=2.2;x.lineCap="round";
+  if(D.signature){const i=new Image();i.onload=()=>x.drawImage(i,0,0,c.width,150);i.src=D.signature}
+  let d=false;const p=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  c.onpointerdown=e=>{d=true;c.setPointerCapture(e.pointerId);x.beginPath();x.moveTo(...p(e))};c.onpointermove=e=>{if(d){x.lineTo(...p(e));x.stroke()}};c.onpointerup=c.onpointercancel=()=>{if(d){d=false;D.signature=c.toDataURL("image/jpeg",.8);touch()}};
+  document.getElementById("sigC").onclick=()=>{x.fillRect(0,0,c.width,150);D.signature="";touch()};
+}
+async function finish(){
+  if(upN)return alert("A photo is still sending. Give it a moment.");
+  const b=document.getElementById("fin");b.disabled=true;clearTimeout(timer);if(saving)await saving;dirty=false;
+  const r=await api("/finish",{json:{id:C.check.id,data:D}});b.disabled=false;
+  const n=document.getElementById("needBox");
+  if(!r.ok){dirty=true;save();n.innerHTML=`<div class="card" style="border-color:#e5b8b4"><h2 class="err">${r.missing?"Still to do":"Couldn't finish"}</h2>${r.missing?`<ul class="need">${r.missing.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:`<p>${esc(r.error)}</p>`}</div>`;n.scrollIntoView({behavior:"smooth",block:"center"});return}
+  location.reload();
+}
+
+/* ───────── a finished check, and a van's history ───────── */
+const card=(k,defs,slots,std)=>`<div class="card"><h2>${esc(fD(k.day))} ${k.kind==="first"?'<span class="pill ok">First check, sets the standard</span>':""}</h2><p class="muted">${esc([k.driverName||"No driver","checked by "+k.by,k.mileage?Number(k.mileage).toLocaleString()+" miles":""].filter(Boolean).join(" · "))}</p>
+  <div>${defs.map(s=>{const x=k.scores[s.id]||{};return `<div class="h"><span class="x">${esc(s.label)}${x.note?` <span class="muted">${esc(x.note)}</span>`:""}</span><span class="pill ${k.below.includes(s.id)?"bad":""}">${x.s||"–"} / 5${k.below.includes(s.id)&&std?` (standard ${std.scores[s.id].s})`:""}</span></div>`}).join("")}</div>
+  <h2 style="margin-top:14px">Kit on board</h2>${Object.values(k.items).map(i=>`<div class="h"><span class="x">${esc(i.label)}${i.note?` <span class="muted">${esc(i.note)}</span>`:""}${i.lastHad?`<div class="err">${esc(i.lastHad.by)} said it was there on ${esc(fDD(i.lastHad.at))} (${esc(SRC[i.lastHad.src])})</div>`:""}</span><span class="pill ${i.a==="missing"?"bad":i.a==="here"?"ok":""}">${i.a==="missing"?"Missing":i.a==="here"?"Here":"Not needed"}</span></div>`).join("")||'<p class="muted">Not recorded.</p>'}
+  <h2 style="margin-top:14px">Marks</h2>${k.marks.map(m=>`<div class="mark ${m.repaired?"fixed":m.foundIn===k.id&&!m.first?"new":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img loading="lazy" src="${esc(m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.repaired?"Repaired":m.first?"Already there at the first check":m.foundIn===k.id?"New. Van driven since the last check by "+esc(m.driverNames.join(", ")||"nobody on record"):"Found "+esc(fD(m.foundDay))}</div></div></div>`).join("")||'<p class="muted">None.</p>'}
+  <h2 style="margin:14px 0 8px">Photos</h2><div class="shots">${slots.filter(s=>k.photos[s.id]).map(s=>`<div><button class="ph" data-zoom="${esc(k.photos[s.id])}"><img loading="lazy" src="${esc(k.photos[s.id])}" alt="${esc(s.label)}"></button><div class="cap">${esc(s.label)}</div></div>`).join("")}</div>
+  ${k.note?`<h2 style="margin-top:14px">Notes</h2><p style="white-space:pre-wrap">${esc(k.note)}</p>`:""}${k.driverPresent?`<p class="muted">The driver was there${k.signature?" and signed:":"."}</p>${k.signature?`<img alt="Driver's signature" style="max-width:260px;border:1px solid var(--line);border-radius:8px" src="${esc(k.signature)}">`:""}`:""}</div>`;
+function view(){
+  document.getElementById("title").textContent=C.reg;
+  app.innerHTML=`<div class="card"><div class="row"><b style="flex:1">${esc(C.reg)}: check finished</b><a class="btn small" href="/van-condition.html">All vans</a><a class="btn line small" href="?van=${encodeURIComponent(C.check.reg)}">Past checks</a>${C.newest?'<button class="btn line small" id="re">Reopen to change it</button>':""}</div></div>`+card(C.check,C.scoreDefs,C.slots,C.first);
+  const r=document.getElementById("re");if(r)r.onclick=async()=>{const x=await api("/reopen",{json:{id:C.check.id}});if(!x.ok)return alert(x.error);location.reload()};
+}
+async function history_(reg){
+  const h=await api("/history?reg="+encodeURIComponent(reg));if(!h.ok)return fail("Couldn't load the past checks. "+h.error,()=>history_(reg));
+  document.getElementById("back").href="/van-condition.html";document.getElementById("title").textContent=reg+" past checks";
+  const std=h.checks[h.checks.length-1];app.innerHTML=h.checks.map(k=>card(k,h.scoreDefs,h.slots,std)).join("")||'<div class="card">No finished checks on this van yet.</div>';
+}
+P.get("check")?check(P.get("check")):P.get("van")?history_(P.get("van")):list();
+</script>
+</body>
+</html>
