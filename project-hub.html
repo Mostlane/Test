@@ -194,6 +194,7 @@
         + docsCard()
         + siteFormsCard()
         + (FIELD ? "" : sitelogCard())
+        + (FIELD ? "" : teamCard())
         + (CAN ? visibilityCard() : "")
         + (CAN ? requiredCard() : "")
         + jobsVisitsCard();   // Jobs & site visits = last on the page, collapsed by default
@@ -201,6 +202,7 @@
       wireCollapse();
       if (CAN) loadCosting();
       if (CAN) loadVisibility();
+      if (!FIELD) loadTeam();
       loadJobsVisits();
       loadDocs();
       loadDocRefs();
@@ -400,6 +402,44 @@
         </div>
         <div style="margin-top:10px;"><button class="btn small" id="visSave">Save</button> <span class="msg" id="visMsg" style="display:inline;"></span></div>`;
       return sectCard("visibility", "👥 Who can see this project", body, false);
+    }
+
+    // ── Team: which engineers see this project in "My projects" and may raise a
+    // PO against it. Automatic for anyone who has had a job here or is set to stay
+    // here in Tomorrow; the office can add or take off anyone else. ──
+    function teamCard() {
+      return sectCard("team", "👷 Team — who can raise a PO for this project", `<div id="teamBody"><p class="muted" style="margin:0;">Loading…</p></div>`, false);
+    }
+    const TEAM_HOW = { job: "has had a job here", tomorrow: "set to stay here (Tomorrow)", added: "added by the office" };
+    async function loadTeam() {
+      const box = document.getElementById("teamBody"); if (!box) return;
+      let d = null;
+      try { const r = await authFetch("/tomorrow/team?project=" + encodeURIComponent(PID)); d = await r.json(); if (!r.ok) throw new Error(d && d.error || "HTTP " + r.status); }
+      catch (e) {
+        // Not an office user → the card is simply not for them.
+        const card = box.closest("details"); if (card) card.remove();
+        return;
+      }
+      const live = d.live !== false;
+      const rows = (d.members || []).map(m => `<div class="frow" style="align-items:center;gap:8px;"><span style="flex:1;min-width:0;"><b>${esc(m.name)}</b> <span class="muted" style="font-size:12px;">— ${esc(TEAM_HOW[m.how] || m.how)}</span></span>
+        <button class="btn small ghost" data-teamoff="${esc(m.username)}" title="Take off the team">Take off</button></div>`).join("");
+      const opts = (d.others || []).map(o => `<option value="${esc(o.username)}">${esc(o.name)}${o.removed ? " (taken off)" : ""}</option>`).join("");
+      box.innerHTML = `<p class="muted" style="font-size:12.5px;margin:0 0 8px;">Engineers on the team see this project under <b>My projects</b> on their phone and can raise a purchase order against it on any day, without needing a job that day. Anyone who has a job here joins by themselves.${live ? "" : " <b>This project isn't live, so nobody can raise a PO against it.</b>"}</p>
+        ${rows || `<p class="muted" style="margin:6px 0;">Nobody yet.</p>`}
+        <div class="editrow" style="margin-top:10px;gap:8px;"><select id="teamAddSel" style="flex:1;min-width:0;"><option value="">Add someone…</option>${opts}</select><button class="btn small" id="teamAddBtn">Add</button></div>
+        <span class="msg" id="teamMsg" style="display:inline;"></span>`;
+      box.querySelectorAll("[data-teamoff]").forEach(b => b.onclick = () => setTeam(b.dataset.teamoff, false));
+      const add = document.getElementById("teamAddBtn");
+      if (add) add.onclick = () => { const v = document.getElementById("teamAddSel").value; if (v) setTeam(v, true); };
+    }
+    async function setTeam(username, on) {
+      const msg = document.getElementById("teamMsg");
+      try {
+        const r = await authFetch("/tomorrow/team", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project: PID, username, on }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+        await loadTeam();
+      } catch (e) { if (msg) { msg.textContent = "Couldn't save — " + e.message; msg.className = "msg err"; } }
     }
 
     function requiredCard() {

@@ -24,6 +24,10 @@ async function ensurePoInvoiceCols__raw(db) {
   for (const ddl of [
     `ALTER TABLE po_log ADD COLUMN invoice_key TEXT`,
     `ALTER TABLE po_log ADD COLUMN invoice_meta TEXT`,
+    // The portal PROJECT a PO belongs to (its id, not a typed name) — set when the
+    // PO is raised against a live project, so it lands on that project in Job costs
+    // however the site is spelt.
+    `ALTER TABLE po_log ADD COLUMN project_id TEXT`,
   ]) { try { await db.prepare(ddl).run(); } catch { /* column already exists */ } }
   // Log of "materials invoice with NO PO from a normal supplier" — someone bought
   // without raising a PO. Each entry keeps a COPY of the invoice (R2 invoice_key)
@@ -227,8 +231,16 @@ async function isLiveProjectSite(env, name) {
 // "site") + all vehicles, with the caller's own assigned van flagged `mine` so
 // the front-end can surface it first. Reactive-maintenance jobs are deliberately
 // NOT here — those POs are raised from the job card so they tie to a job.
-async function getRaiseOptions(env, username) {
-  const projects = (await liveProjectNames(env)).map(name => ({ name }));
+async function getRaiseOptions(env, username, opts = {}) {
+  // An engineer is offered ONLY the live projects they are on the team of (they
+  // have had a job there, are parked there in Tomorrow, or the office ticked them
+  // on the project page). The office is offered every live project.
+  let projects = [];
+  try {
+    const tm = await import("./tomorrow.js");
+    if (opts.office) projects = (await tm.loadProjects(env, opts.tenantId || 1)).filter(p => p.live).map(p => ({ id: p.id, number: p.number, name: p.name })).sort((a, b) => a.name.localeCompare(b.name));
+    else projects = (await tm.teamProjectsFor(env, opts.tenantId || 1, username)).map(p => ({ id: p.id, number: p.number, name: p.name }));
+  } catch (e) { console.error("PO raise-options projects:", e && e.message); projects = opts.office ? (await liveProjectNames(env)).map(name => ({ name })) : []; }
   let mineReg = "";
   try {
     const u = await env.DB.prepare(
@@ -285,7 +297,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (path === "/api/engineers" && method === "GET") return jr(await getPortalEngineers(env, sess.tenantId));
     if (path === "/api/office-users" && method === "GET") return jr(await getOfficeUsers(db));
     if (path === "/api/vehicles" && method === "GET") return jr(await getVehicles(env));
-    if (path === "/api/raise-options" && method === "GET") return jr(await getRaiseOptions(env, sess.user.username));
+    if (path === "/api/raise-options" && method === "GET") return jr(await getRaiseOptions(env, sess.user.username, { office, tenantId: sess.tenantId }));
     if (path === "/api/closures" && method === "GET") return jr(await getClosures(db));
     if (path === "/api/jobs/search" && method === "GET") return jr(await searchJobs(db, q));
 
@@ -301,6 +313,7 @@ export async function handle(request, env, ctx, url, sess) {
         b.engineer_slug = userSlug(sess); b.engineer_name = userName(sess);
         b.cost_category = "materials"; // engineers never raise subcontractor POs
       }
+      b.__user = sess.user.username; b.__tid = sess.tenantId;     // who is raising it — for the project-team check
       const res = await issuePO(db, b, env);
       return jr(res, res.error ? 400 : 200);
     }
@@ -703,6 +716,18 @@ async function getSites(db, env) {
       }
     }
   } catch { /* portal merge is best-effort */ }
+  // …PLUS every live PROJECT by its own name (a project on an existing site has no
+  // site row of its own) — picking it ties the PO to the project itself.
+  try {
+    if (env && env.DB) {
+      for (const name of await liveProjectNames(env)) {
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ name, client: "projects", portal: 1, project: 1 });
+      }
+    }
+  } catch { /* best-effort */ }
   out.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
   return out;
 }
@@ -1462,6 +1487,17 @@ async function nextPoNumber(db) {
   return row.next;
 }
 
+// The live portal project a PO is for: by its id, else by the site typed exactly as
+// the project's name. null = not a live project (or the portal DB isn't bound).
+async function poProject(env, body) {
+  if (!env || !env.DB) return null;
+  try {
+    const tm = await import("./tomorrow.js");
+    if (body.project_id) return await tm.liveProject(env, body.__tid || 1, { id: String(body.project_id) });
+    if (body.site && String(body.site).trim()) return await tm.liveProject(env, body.__tid || 1, { name: String(body.site).trim() });
+  } catch { /* fall through */ }
+  return null;
+}
 async function issuePO(db, body, env) {
   const status = await getSystemStatus(db);
   if (status.mode === "disabled") return { error: status.message };
@@ -1493,18 +1529,32 @@ async function issuePO(db, body, env) {
     // job costing stays clean.
     const hasVehicle = body.vehicle_reg && String(body.vehicle_reg).trim();
     const hasJob = body.job_id && String(body.job_id).trim();
-    if (hasSite && !hasVehicle && !hasJob) {
-      if (!(env && await isLiveProjectSite(env, body.site.trim()))) {
-        return { error: "Engineers can only raise POs against a live project or your vehicle. For a reactive job, use “Raise PO for this job” inside the job card." };
+    if ((hasSite || body.project_id) && !hasVehicle && !hasJob) {
+      const pr = await poProject(env, body);
+      if (!pr) {
+        return { error: body.project_id ? "That project isn't live any more. Ask the office." : "Engineers can only raise POs against a live project or your vehicle. For a reactive job, use “Raise PO for this job” inside the job card." };
       }
+      // …and only a project they are ON: had a job there, parked there in Tomorrow,
+      // or ticked on to its team by the office.
+      let onTeam = false;
+      try { const tm = await import("./tomorrow.js"); onTeam = (await tm.teamProjectsFor(env, body.__tid || 1, body.__user || body.engineer_name || "")).some(p => p.id === pr.id); } catch { onTeam = false; }
+      if (!onTeam) return { error: `You're not on the team for ${pr.name}. Ask the office to add you to it, or raise the PO from a job.` };
     }
+  }
+  // A PO for a live project carries the PROJECT (not just a typed name): picked
+  // from the list, or — for the office — a site typed exactly as the project's name.
+  let projectId = null;
+  if (!(body.vehicle_reg && String(body.vehicle_reg).trim())) {
+    const pr = await poProject(env, body);
+    if (body.project_id && !pr) return { error: "That project isn't live any more." };
+    if (pr) { projectId = pr.id; body.site = pr.name; }
   }
   const issuedAt = (/* @__PURE__ */ new Date()).toISOString();
   let poNumber;
   for (let attempt = 0; attempt < 6; attempt++) {
     poNumber = await nextPoNumber(db);
     try {
-      await db.prepare(`INSERT INTO po_log (po_number, engineer_slug, engineer_name, issued_at, source, site, incident_no, supplier, description, needs_review, office_user_slug, office_user_name, cost_category, trade, job_id, job_ref, vehicle_reg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      await db.prepare(`INSERT INTO po_log (po_number, engineer_slug, engineer_name, issued_at, source, site, incident_no, supplier, description, needs_review, office_user_slug, office_user_name, cost_category, trade, job_id, job_ref, vehicle_reg, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
         poNumber,
         body.engineer_slug || null,
         body.engineer_name || null,
@@ -1523,9 +1573,10 @@ async function issuePO(db, body, env) {
         (body.job_id || "").trim() || null,
         (body.job_ref || "").trim() || null,
         // Uppercase so the portal's UPPER(REPLACE(reg,' ','')) match always lines up
-        (body.vehicle_reg || "").trim().toUpperCase() || null
+        (body.vehicle_reg || "").trim().toUpperCase() || null,
+        projectId
       ).run();
-      return { success: true, po_number: poNumber, issued_at: issuedAt };
+      return { success: true, po_number: poNumber, issued_at: issuedAt, project_id: projectId || undefined };
     } catch (e) {
       if (!/UNIQUE|constraint|PRIMARY/i.test(e.message)) throw e;
     }

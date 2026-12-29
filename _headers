@@ -129,6 +129,10 @@
   Cache-Control: no-cache
 /van-condition.html
   Cache-Control: no-cache
+/tomorrow.html
+  Cache-Control: no-cache
+/my-projects.html
+  Cache-Control: no-cache
 /van-handover.html
   Cache-Control: no-cache
 /projects-live.html

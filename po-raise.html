@@ -187,7 +187,7 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; 
             <button type="button" id="browseBtn" onclick="toggleBrowse(event)" title="Show all" style="flex:0 0 auto;width:auto;padding:0 14px;background:#eef2f7;color:#003366;border:1px solid #c9d2dd;border-radius:10px;font-weight:700">▾ All</button>
           </div>
           <div id="site-dropdown" class="ac-dropdown" style="display:none"></div>
-          <input id="vehicle_reg" type="hidden">
+          <input id="vehicle_reg" type="hidden"><input id="project_id" type="hidden">
         </div>
         <div class="field" id="incident-field" style="display:none">
           <label>Job reference <span style="font-weight:400;color:#5a6677">(from the job card)</span></label>
@@ -237,6 +237,19 @@ function poJobIdFromHash(){
     var d = JSON.parse(json); return d && d.jobId ? String(d.jobId) : "";
   }catch(e){ return ""; }
 }
+// …or a PROJECT, from "My projects" — the other sanctioned way in: the PO is tied
+// to that project itself (and the portal checks the engineer is on its team).
+function poLinkFromHash(){
+  try{
+    var m = location.hash.match(/mlpo=([^&]+)/); if(!m) return null;
+    var raw = m[1].replace(/-/g,'+').replace(/_/g,'/'); while(raw.length%4) raw+='=';
+    var bin = atob(raw); var json;
+    try{ json = new TextDecoder().decode(Uint8Array.from(bin, function(c){ return c.charCodeAt(0); })); }
+    catch(e){ json = decodeURIComponent(escape(bin)); }
+    var d = JSON.parse(json); return (d && typeof d === "object") ? d : null;
+  }catch(e){ return null; }
+}
+function poProjectIdFromHash(){ var d = poLinkFromHash(); return d && d.projectId ? String(d.projectId) : ""; }
 async function boot(){
   var u = {}, perms = {};
   try{
@@ -256,11 +269,12 @@ async function boot(){
   // Office / admin (FullAccess, or PurchaseOrders on a non-field account) can also
   // pick a SUBCONTRACTOR as the supplier on a job PO — mirrors the server's `office`.
   IS_OFFICE = full || st === "office" || (yes(perms.PurchaseOrders) && st !== "field");
-  if(isField && !poJobIdFromHash()){
+  if(isField && !poJobIdFromHash() && !poProjectIdFromHash()){
     document.getElementById("poGate").innerHTML =
       '<div style="max-width:420px;margin:40px auto 0;text-align:center">'
       + '<div style="font-size:42px;margin-bottom:10px">🧾</div>'
       + '<h2 style="color:#003366;margin:0 0 10px">Raise a PO from the job</h2>'
+      + '<p style="color:#5b6b78;font-size:15px;line-height:1.5">For a <b>project</b>, open <a href="my-projects.html" style="color:#0066cc;font-weight:700;text-decoration:none">My projects</a> and tap <b>Raise PO</b> on the project.</p>'
       + '<p style="color:#5b6b78;font-size:15px;line-height:1.5">Open the job you’re working on and tap <b>“Raise PO for this job”</b>. That ties the purchase order to the job so it’s costed correctly.</p>'
       + '<p style="margin-top:18px"><a href="route.html" style="color:#0066cc;font-weight:700;text-decoration:none">Go to my jobs →</a></p>'
       + '</div>';
@@ -356,6 +370,23 @@ function prefillFromJobLink() {
     // reference so the engineer sees what it's tied to. Fresh manual opens keep
     // it hidden (reactive POs must come from the job card).
     if (d.jobId) { const f = document.getElementById('incident-field'); if (f) f.style.display = 'block'; }
+    // From "My projects": the project is fixed — filled in and locked, so the PO
+    // can only go against that project.
+    if (d.projectId && !d.jobId) {
+      const pr = PROJECTS.find(p => String(p.id || '') === String(d.projectId));
+      const note = document.getElementById('prefill-note');
+      if (!pr) {
+        if (note) { note.textContent = 'You are not on the team for that project — ask the office to add you. Pick another project or your vehicle below.'; note.style.display = 'block'; note.style.color = '#b42318'; }
+        return;
+      }
+      siteField.value = pr.name; siteField.readOnly = true; siteField.style.background = '#f4f6f9';
+      siteField.removeAttribute('oninput'); siteField.removeAttribute('onfocus');
+      const pid = document.getElementById('project_id'); if (pid) pid.value = String(pr.id);
+      const bb = document.getElementById('browseBtn'); if (bb) bb.style.display = 'none';
+      LOCKED_PROJECT = String(pr.id);
+      if (note) { note.textContent = '✓ For project ' + (pr.number ? pr.number + ' — ' : '') + pr.name; note.style.display = 'block'; }
+      return;
+    }
     if (filled) {
       const note = document.getElementById('prefill-note');
       if (note) {
@@ -369,8 +400,14 @@ function prefillFromJobLink() {
 // Typing by hand clears any vehicle tag, so a PO can't keep a stale van
 // attached after the engineer edits the box.
 let pickedVehicleLabel = null;
+let LOCKED_PROJECT = '';     // set when the page was opened for one project (My projects)
 function onSiteInput() {
   const input = document.getElementById('site');
+  if (LOCKED_PROJECT) return;
+  // Typing over a picked project drops the link to it (it is re-made on submit if
+  // what is typed is exactly a project's name).
+  const pidEl = document.getElementById('project_id');
+  if (pidEl && pidEl.value) { const pr = PROJECTS.find(p => String(p.id || '') === pidEl.value); if (!pr || pr.name !== input.value) pidEl.value = ''; }
   if (pickedVehicleLabel && input.value !== pickedVehicleLabel) {
     document.getElementById('vehicle_reg').value = '';
     pickedVehicleLabel = null;
@@ -391,7 +428,7 @@ function renderOptions(showAll) {
   const vehicles = VEHICLES.filter(vehMatch).slice().sort((a, b) => (b.mine ? 1 : 0) - (a.mine ? 1 : 0));
   if (!projects.length && !vehicles.length) {
     dd.innerHTML = '<div class="ac-empty">' + (PROJECTS.length || VEHICLES.length
-      ? 'No match. Reactive jobs: raise the PO from the job card instead.'
+      ? 'No match. You only see the projects you are on — ask the office to add you to another. Reactive jobs: raise the PO from the job card.'
       : 'No live projects or vehicles available.') + '</div>';
     dd.style.display = 'block';
     return;
@@ -400,7 +437,7 @@ function renderOptions(showAll) {
   let html = '';
   if (projects.length) {
     html += hdr('Live projects');
-    html += projects.map(p => '<div class="ac-item" onmousedown="pickSite(' + escapeHtml(JSON.stringify(String(p.name))) + ')">📁 ' + (q ? highlight(p.name, q) : escapeHtml(p.name)) + '</div>').join('');
+    html += projects.map(p => '<div class="ac-item" onmousedown="pickSite(' + escapeHtml(JSON.stringify(String(p.name))) + ')">📁 ' + (q ? highlight(p.name, q) : escapeHtml(p.name)) + (p.number ? ' <span class="muted">— ' + escapeHtml(p.number) + '</span>' : '') + '</div>').join('');
   }
   // Your assigned van first, then shared/pool vehicles (e.g. the tippers).
   const mine = vehicles.filter(v => v.mine);
@@ -428,10 +465,16 @@ function pickVehicle(reg, desc) {
   const label = 'Vehicle ' + reg + (desc ? ' (' + desc + ')' : '');
   document.getElementById('site').value = label;
   document.getElementById('vehicle_reg').value = reg;
+  const pidEl = document.getElementById('project_id'); if (pidEl) pidEl.value = '';
   pickedVehicleLabel = label;
   hideSites();
 }
-function pickSite(name) { document.getElementById('site').value = name; document.getElementById('vehicle_reg').value = ''; pickedVehicleLabel = null; hideSites(); }
+function pickSite(name) {
+  document.getElementById('site').value = name; document.getElementById('vehicle_reg').value = ''; pickedVehicleLabel = null;
+  const pr = PROJECTS.find(p => p.name === name); const pidEl = document.getElementById('project_id');
+  if (pidEl) pidEl.value = pr && pr.id ? String(pr.id) : '';
+  hideSites();
+}
 function hideSites() { const dd = document.getElementById('site-dropdown'); dd.style.display = 'none'; dd.dataset.all = ''; }
 // Office/admin see subcontractors in the same box (tagged), alongside suppliers.
 function filterSuppliers() {
@@ -513,6 +556,10 @@ async function submitPO(btn) {
   const description = document.getElementById('description').value.trim();
   const vehicleReg = (document.getElementById('vehicle_reg') || {}).value || '';
   const jobId = (document.getElementById('job_id') || {}).value || '';
+  // The project the PO is for: the one this page was opened for, the one picked
+  // from the list, or the one whose name is in the box.
+  const byName = PROJECTS.find(p => p.name === site);
+  const projectId = vehicleReg ? '' : (LOCKED_PROJECT || (document.getElementById('project_id') || {}).value || (byName && byName.id ? String(byName.id) : ''));
   // Office/admin may raise a SUBCONTRACTOR PO — via the PO-type toggle (pick a
   // subcontractor + trade) or by typing a known subcontractor name. The server
   // categorises it for job costing.
@@ -545,7 +592,8 @@ async function submitPO(btn) {
         trade: isSub ? trade : null,
         job_id: (document.getElementById('job_id') || {}).value || null,
         job_ref: (document.getElementById('job_ref') || {}).value || null,
-        vehicle_reg: (document.getElementById('vehicle_reg') || {}).value || null }) }).then(r => r.json());
+        vehicle_reg: (document.getElementById('vehicle_reg') || {}).value || null,
+        project_id: projectId || null }) }).then(r => r.json());
     if (res.error) { alert(res.error); if (btn) { btn.disabled = false; btn.textContent = 'Issue PO Number'; } submittingEngineerPO = false; return; }
     document.getElementById('form-area').style.display = 'none';
     document.getElementById('result-area').style.display = 'block';
@@ -558,6 +606,7 @@ async function submitPO(btn) {
           ${escapeHtml(supplier)}${isSub ? ' <span style="color:#7a4ca0;font-weight:600">👷 ' + escapeHtml(trade || 'Subcontractor') + '</span>' : ''}<br><span style="font-size:13px">${escapeHtml(description)}</span>
         </div>
         <button class="ghost" onclick="location.reload()">Raise Another</button>
+        ${LOCKED_PROJECT ? '<p style="margin-top:14px"><a href="my-projects.html" style="color:#0066cc;font-weight:700;text-decoration:none">‹ Back to My projects</a></p>' : ''}
       </div>`;
   } catch (err) { alert('Error: ' + err.message); if (btn) { btn.disabled = false; btn.textContent = 'Issue PO Number'; } submittingEngineerPO = false; }
 }

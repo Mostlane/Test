@@ -177,7 +177,7 @@ export async function handle(request, env, ctx, url, sess) {
             assignedTo: engs.join(", "), audit: Array.isArray(j.auditItems) && j.auditItems.length > 0 };
         })
         .sort((a, b) => String(a.ref).localeCompare(String(b.ref)));
-      return jsonResponse({ ok: true, config: await getFallbacks(env, tenantId), projects, templates, allJobs }, headers);
+      return jsonResponse({ ok: true, config: await getFallbacks(env, tenantId), projects, templates, allJobs, tomorrowOn: await tomorrowIsOn(env, tenantId) }, headers);
     }
     if (method === "POST") return jsonResponse({ ok: true, config: await setFallbacks(env, tenantId, await readJson(request)) }, headers);
   }
@@ -3002,6 +3002,9 @@ export async function handle(request, env, ctx, url, sess) {
         // Remove any unverified (draft/submitted) EM/PAT certificates this job made;
         // finalised ones stay filed on the compliance chart.
         await purgeUnverifiedCertsForJob(env, tenantId, t.id);
+        // A day job made by "Tomorrow", deleted by hand: remember it, so the timer
+        // doesn't simply make it again for that person and day.
+        if (String(t.id).startsWith("tm:")) { try { const tm = await import("./tomorrow.js"); await tm.noteDeleted(env, tenantId, t.id, sess.user.username); } catch {} }
       }
       return jsonResponse({ ok: true, deleted: id, count: deletedCount,
         series: (delScope === "series" && job.seriesId) ? job.seriesId : null,
@@ -3069,7 +3072,11 @@ export async function handle(request, env, ctx, url, sess) {
           let missing = [];
           if (target === "Complete")      missing = completionMissing(before, body, await jobPhotoCount(env, id, "After"));
           else if (target === "Quote")    missing = quoteMissing(before, body, await jobPhotoCount(env, id));
-          else if (target === "In Progress") missing = raMissing(body, before);
+          // A job that doesn't need a risk assessment (a project day, or one the
+          // office switched it off for) starts without one — the same rule the
+          // job page uses. Before this the server asked for one regardless, so
+          // "In Progress" could never be set on a project job.
+          else if (target === "In Progress") missing = raRequiredFor(before) ? raMissing(body, before) : [];
           else if (target === "On Hold")  missing = holdMissing(body, before);
           if (missing.length)
             return jsonResponse({ error: `Can't set ${target} yet — still needs ${humanList(missing)}.`, missing, needs: target }, headers, 422);
@@ -3120,7 +3127,14 @@ export async function handle(request, env, ctx, url, sess) {
           }
         })());
       }
-      if (updated) ctx?.waitUntil(trackJobTime(env, tenantId, sess?.user?.username, before, updated));
+      // On a shared job the engineer's time follows THEIR side of it (their own
+      // status), not the whole job's rollup — which doesn't move when a second
+      // engineer starts a job the first is already on.
+      if (updated && body.__engActor && isMultiEng(updated)) ctx?.waitUntil(trackJobTime(env, tenantId, sess?.user?.username,
+        before ? { ...before, status: effStatus(before, body.__engActor) } : before,
+        { ...updated, status: effStatus(updated, body.__engActor) }));
+      else if (updated) ctx?.waitUntil(trackJobTime(env, tenantId, sess?.user?.username, before, updated));
+      if (updated && body.__engActor) ctx?.waitUntil(trackPairTime(env, tenantId, body.__engActor, before, updated).catch(() => {}));
       if (updated) ctx?.waitUntil(maybeReissueAfterRemedial(env, tenantId, before, updated).catch(() => {}));
     if (updated) ctx?.waitUntil(maybeOpenFiveYearRemedial(env, tenantId, before, updated).catch(() => {}));
       if (updated && autoStart) ctx?.waitUntil(ensureClockOn(env, tenantId, autoStart.user, autoStart.gps, autoStart.date));
@@ -3999,6 +4013,11 @@ function holdMissing(patch, job) {
   return miss;
 }
 
+// Does this job need the pre-start risk assessment? The job's own setting, else
+// every job except a project's (mirrors signature/photo/note below).
+function raRequiredFor(job) {
+  return (job && job.requiresRA !== undefined) ? !!job.requiresRA : !jobIsProject(job);
+}
 // In Progress = the pre-start risk assessment ticked "safe to proceed".
 function raMissing(patch, job) {
   const ra = (patch.riskAssessment && typeof patch.riskAssessment === "object") ? patch.riskAssessment : (job.riskAssessment || {});
@@ -4223,6 +4242,141 @@ function seedEngStatus(job, prevEngs, prevStatus, now) {
   }
 }
 
+/* ===== Pairs ("works with") =====
+   job.mateOf = { <mate normId>: <lead username> } — the mate is on this job only
+   because they work with the lead that day (set by routes/tomorrow.js). The two
+   move as one: either of them changing their status changes the other's too. */
+function pruneMateOf(raw, engineers) {
+  if (!raw || typeof raw !== "object") return undefined;
+  const on = new Set((engineers || []).map(normId));
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const m = normId(k), lead = String(v || "").trim();
+    // Kept while the MATE is on the job, even if the lead has since been taken off
+    // it — that is how tomorrow.js knows to take the mate off as well.
+    if (!lead || !on.has(m) || m === normId(lead)) continue;
+    out[m] = lead;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+// Everyone paired with `engNorm` on this job: the lead they work with, and anyone
+// who works with them. Only people still on the job.
+function pairPartners(job, engNorm) {
+  const m = job && job.mateOf; if (!m || !engNorm) return [];
+  const on = new Set(assignedList(job).map(normId));
+  const out = new Set();
+  if (m[engNorm]) out.add(normId(m[engNorm]));
+  for (const [mate, lead] of Object.entries(m)) if (normId(lead) === engNorm) out.add(normId(mate));
+  out.delete(engNorm);
+  return [...out].filter(e => on.has(e));
+}
+// The partner's job time is recorded too — but only on a day they have started
+// their own day (pressed Start my day, or tapped a job themselves) and not yet
+// ended it. So a mate who is off never collects time on the lead's jobs.
+async function trackPairTime(env, tenantId, actorNorm, before, updated) {
+  const partners = pairPartners(updated, actorNorm);
+  if (!partners.length) return;
+  const today = londonNow().date;
+  for (const p of partners) {
+    const username = assignedList(updated).find(a => normId(a) === p);
+    if (!username) continue;
+    let on = null;
+    try { on = await env.DB.prepare("SELECT clock_on_at, clock_off_at FROM shifts WHERE tenant_id=? AND username=? AND date=?").bind(tenantId, username, today).first(); } catch {}
+    if (!on || !on.clock_on_at || on.clock_off_at) continue;
+    // Their OWN side of the job, before and after — not the whole job's rollup.
+    await trackJobTime(env, tenantId, username,
+      before ? { ...before, status: effStatus(before, p) } : before,
+      { ...updated, status: effStatus(updated, p) });
+  }
+}
+// Write a job back ONLY if nobody else changed it since it was read (the engineers
+// may be working it right now). False = somebody did; the caller tries again later.
+async function casSaveJob(env, tenantId, rawBefore, job) {
+  const r = await tenantDB(env, tenantId).prepare(
+    "UPDATE sla_jobs SET data=?, assigned_to=?, status=?, updated_at=? WHERE tenant_id=? AND id=? AND data=?"
+  ).bind(JSON.stringify(job), job.assignedTo || null, job.status || null, job.updatedAt || null, tenantId, job.id, rawBefore).run();
+  return !!(r && r.meta && r.meta.changes);
+}
+async function rawJob(env, tenantId, id) {
+  const row = await tenantDB(env, tenantId).prepare("SELECT data FROM sla_jobs WHERE tenant_id = ? AND id = ?").bind(tenantId, id).first();
+  if (!row) return null;
+  try { return { raw: row.data, job: JSON.parse(row.data) }; } catch { return null; }
+}
+// Put one more engineer on a job (a mate joining their lead's job). Their side
+// starts in step with `follow` (the lead), carries the lead's own time slot, and
+// with `quiet` is marked as already told — a mate gets ONE "you're with X" message
+// for the day, not a push per job. Returns the saved job, or null if nothing
+// changed (or the job was being changed by someone else — tried again next time).
+export async function addEngineerToJob(env, tenantId, jobId, username, opts = {}) {
+  const got = await rawJob(env, tenantId, jobId);
+  if (!got) return null;
+  const job = got.job, me = normId(username);
+  const prev = assignedList(job);
+  const now = new Date().toISOString();
+  if (prev.some(a => normId(a) === me)) {
+    if (!opts.follow || (job.mateOf && job.mateOf[me] === opts.follow)) return null;
+    if (!(job.mateOf && job.mateOf[me])) return null;          // on the job in their own right — leave alone
+    job.mateOf = pruneMateOf(Object.assign({}, job.mateOf, { [me]: opts.follow }), prev);
+    job.updatedAt = now;
+    return (await casSaveJob(env, tenantId, got.raw, job)) ? job : null;
+  }
+  if (job.releaseNotified && !job.releaseNotifiedBy) { job.releaseNotifiedBy = {}; for (const e of prev) job.releaseNotifiedBy[normId(e)] = true; }
+  job.assignedEngineers = prev.concat([username]);
+  job.assignedTo = job.assignedEngineers[0] || "";
+  seedEngStatus(job, prev, job.status, now);
+  const lead = opts.follow ? normId(opts.follow) : "";
+  if (lead && prev.some(a => normId(a) === lead)) {
+    job.engStatus = job.engStatus || {};
+    job.engStatus[me] = { status: effStatus(job, lead), at: now, by: "works with " + opts.follow, pair: true };
+    if (job.engSchedule && job.engSchedule[lead]) job.engSchedule[me] = { ...job.engSchedule[lead] };
+    if (job.engRelease && job.engRelease[lead]) job.engRelease[me] = { ...job.engRelease[lead] };
+    job.mateOf = pruneMateOf(Object.assign({}, job.mateOf, { [me]: opts.follow }), job.assignedEngineers);
+  }
+  if (opts.quiet) { job.releaseNotifiedBy = job.releaseNotifiedBy || {}; job.releaseNotifiedBy[me] = true; }
+  job.status = rollupStatus(job);
+  if (opts.note) (job.events ||= []).push({ at: now, by: "system", type: "note", note: String(opts.note).slice(0, 300) });
+  job.updatedAt = now;
+  return (await casSaveJob(env, tenantId, got.raw, job)) ? job : null;
+}
+// Take an engineer back off a job. With `onlyIfNotStarted`, someone who has
+// already started (or finished) it stays — their record is real.
+export async function removeEngineerFromJob(env, tenantId, jobId, username, opts = {}) {
+  const got = await rawJob(env, tenantId, jobId);
+  if (!got) return null;
+  const job = got.job, me = normId(username);
+  const prev = assignedList(job);
+  if (!prev.some(a => normId(a) === me)) return null;
+  const now = new Date().toISOString();
+  // "Started" here means by THEM: a side that only followed their lead's taps
+  // (pair) is not their own work, unless the job is already finished.
+  const sl = job.engStatus && job.engStatus[me];
+  const startedByThem = sl ? ((!sl.pair && autoJobStarted(job, me)) || DONE_STATES.has(String(sl.status || "").toLowerCase())) : autoJobStarted(job, me);
+  if (opts.onlyIfNotStarted && startedByThem) {
+    // They stay, in their own right: drop the "with" link so nothing tries again.
+    if (!(job.mateOf && job.mateOf[me])) return null;
+    const m = Object.assign({}, job.mateOf); delete m[me];
+    job.mateOf = pruneMateOf(m, prev); job.updatedAt = now;
+    return (await casSaveJob(env, tenantId, got.raw, job)) ? job : null;
+  }
+  job.assignedEngineers = prev.filter(a => normId(a) !== me);
+  job.assignedTo = job.assignedEngineers[0] || "";
+  if (job.engStatus) delete job.engStatus[me];
+  if (job.engSchedule) delete job.engSchedule[me];
+  if (job.engRelease) { delete job.engRelease[me]; if (!Object.keys(job.engRelease).length) job.engRelease = undefined; }
+  if (job.releaseNotifiedBy) delete job.releaseNotifiedBy[me];
+  pruneEngSchedule(job);
+  job.mateOf = pruneMateOf(job.mateOf, job.assignedEngineers);
+  if (job.assignedEngineers.length < 2) {
+    // Back to one engineer: the plain top-level status is theirs again.
+    const only = job.assignedEngineers[0] ? normId(job.assignedEngineers[0]) : "";
+    if (only && job.engStatus && job.engStatus[only]) job.status = job.engStatus[only].status;
+    job.engStatus = undefined;
+  } else job.status = rollupStatus(job);
+  if (opts.note) (job.events ||= []).push({ at: now, by: "system", type: "note", note: String(opts.note).slice(0, 300) });
+  job.updatedAt = now;
+  return (await casSaveJob(env, tenantId, got.raw, job)) ? job : null;
+}
+
 /* ================= JOB RELEASE (visibility scheduling) =================
    A job can carry a `release` object controlling WHEN its assigned engineers
    first see it (and get the assignment push):
@@ -4265,21 +4419,33 @@ function releaseInstant(job) {
 // auto-SKIPPED (dropped) if the engineer picked up another REAL job that same day,
 // so it never double-books. For a series job, its own same-series siblings don't
 // count; for a fallback, other fallbacks don't count — anything else that day does.
-function engineerHasOtherJobThatDay(job, allJobs) {
+// `onlyEng` (a normId) asks the question for ONE engineer on the job — used by the
+// per-engineer view, so a mate's own clash never hides the job from the lead.
+// A day that has been STARTED (Travelling / In Progress / finished) never steps
+// aside: a job the engineer is working must not vanish from their list.
+function autoJobStarted(job, engNorm) {
+  const s = String(engNorm ? effStatus(job, engNorm) : (job && job.status) || "").toLowerCase();
+  return s === "travelling" || s === "in progress" || DONE_STATES.has(s);
+}
+function engineerHasOtherJobThatDay(job, allJobs, onlyEng) {
   if (!job || !job.scheduledAt) return false;
   const isSeries = !!job.seriesId, isFallback = !!job.fallback;
   if (!isSeries && !isFallback) return false;   // only auto jobs get auto-dropped
   const day = new Date(job.scheduledAt).toISOString().slice(0, 10);
-  const engs = new Set(assignedList(job).map(normId));
-  if (!engs.size) return false;
-  return (allJobs || []).some(o => o.id !== job.id
+  const all = assignedList(job).map(normId);
+  if (!all.length) return false;
+  const clashFor = e => !autoJobStarted(job, e) && (allJobs || []).some(o => o.id !== job.id
     && !o.seriesSkipped
     && String(o.status || "").toLowerCase() !== "cancelled"
     && o.scheduledAt && new Date(o.scheduledAt).toISOString().slice(0, 10) === day
-    && assignedList(o).some(a => engs.has(normId(a)))
+    && assignedList(o).some(a => normId(a) === e)
     // Don't let an auto job be dropped by another job of its OWN auto set.
     && !(isSeries && o.seriesId === job.seriesId)
     && !(isFallback && o.fallback));
+  // One engineer's view: their own clash. The whole job: only when EVERYONE on it
+  // has other work that day (one person's clash never drops the day for the rest).
+  if (onlyEng) return all.includes(onlyEng) ? clashFor(onlyEng) : false;
+  return all.every(clashFor);
 }
 const RELEASE_DONE = new Set(["complete", "closed jobs", "closed", "invoiced", "cancelled"]);
 function jobIsFinished(job) { return RELEASE_DONE.has(String(job.status || "").toLowerCase()); }
@@ -4338,7 +4504,7 @@ function releaseInstantFor(job, r) {
 }
 function releaseVisibleNowFor(job, eng, allJobs) {
   if (job && job.seriesSkipped) return false;
-  if (job && (job.seriesId || job.fallback) && engineerHasOtherJobThatDay(job, allJobs || [])) return false;
+  if (job && (job.seriesId || job.fallback) && engineerHasOtherJobThatDay(job, allJobs || [], normId(eng))) return false;
   const r = releaseForEng(job, eng);
   if (!r || !r.mode || r.mode === "now") return true;
   if (r.mode === "at" || r.mode === "dayBefore") { const t = releaseInstantFor(job, r); return t == null || t <= Date.now(); }
@@ -5812,6 +5978,12 @@ export async function createOrUpdateJobFromPayload(env, tenantId, body) {
     // where the person is. Never a client job — see isCollegeJob(). Preserved.
     college: body.college !== undefined ? !!body.college : (existing?.college || false),
     collegeFor: body.collegeFor !== undefined ? (String(body.collegeFor || "") || null) : (existing?.collegeFor ?? null),
+    // "Tomorrow" (routes/tomorrow.js): `tomorrow` marks a day job the portal made
+    // itself for someone with nothing booked ({day, kind, for}); `mateOf` marks an
+    // engineer who is on this job because they WORK WITH another engineer on it
+    // ({<mate normId>: <lead username>}) — the two move as one. Both preserved.
+    tomorrow: body.tomorrow !== undefined ? (body.tomorrow || null) : (existing?.tomorrow ?? null),
+    mateOf: pruneMateOf(body.mateOf !== undefined ? body.mateOf : existing?.mateOf, assignedEngineers),
     // Set when a historical archive job is pulled back onto the live board.
     reopenedFromArchive: body.reopenedFromArchive !== undefined ? (String(body.reopenedFromArchive || "") || null) : (existing?.reopenedFromArchive ?? null),
     createdAt: existing?.createdAt || now,
@@ -5885,6 +6057,7 @@ async function patchJob(env, tenantId, id, patch, ctx) {
   if (patch.assignedEngineers !== undefined || patch.assignedTo !== undefined) {
     seedEngStatus(job, prevEngs, prevStatus, now);
     pruneEngSchedule(job);   // clear per-engineer times for anyone dropped
+    job.mateOf = pruneMateOf(job.mateOf, assignedList(job));   // a pair needs both people on the job
     // If the job was announced under the legacy whole-job flag, freeze the PRIOR
     // engineers as notified so a newly-added engineer isn't falsely "notified"
     // (they then get their own push at their own release time).
@@ -6087,6 +6260,15 @@ async function patchJob(env, tenantId, id, patch, ctx) {
       const entry = { status: s, at: now, by: patch.changedBy || "system", eng: patch.__engActor };
       if (patch.gps) entry.gps = String(patch.gps).slice(0, 40);
       job.statusHistory.push(entry);
+    }
+    // A PAIR (someone set to work with this engineer, or the engineer they work
+    // with — job.mateOf) moves as one: whichever of them taps, the other's side
+    // follows, so the job is never left half-finished by the one who didn't tap.
+    for (const p of pairPartners(job, patch.__engActor)) {
+      const cur = job.engStatus[p] && job.engStatus[p].status;
+      if (cur === s) continue;
+      job.engStatus[p] = { status: s, at: now, by: patch.changedBy || patch.__engActor, pair: true };
+      job.statusHistory.push({ status: s, at: now, by: patch.changedBy || "system", eng: p, pair: patch.__engActor });
     }
     const wasCancelled = isCancelledStatus(job.status);
     job.status = rollupStatus(job);
@@ -6851,7 +7033,7 @@ export async function optimiseEmDay(env, tenantId, body) {
    in the job's work area (soft) and respecting a per-day capacity. Deterministic —
    Google Distance Matrix (or haversine estimate) only, NO Claude — so it's cheap.
    Returns a PREVIEW; the client PATCHes assignments/times on Apply. */
-async function autoScheduleDay(env, tenantId, body) {
+export async function autoScheduleDay(env, tenantId, body) {
   const dayStart = /^\d{1,2}:\d{2}$/.test(body.dayStart || "") ? body.dayStart : "08:00";
   const lunch = Math.max(0, Math.min(120, Math.round(Number(body.lunchMinutes)) || 30));
   // Door-to-door day target ~9h (8-10h band). cap = travel + on-site minutes.
@@ -7162,7 +7344,7 @@ async function estimateJobDurations(env, tid) {
 // job in app_config `sla:aidur:<tid>` so a job is only ever estimated once (until
 // re-estimated). Fails soft — no key / API error → returns nothing and the caller
 // falls back to the learned historical typical.
-async function loadAiDurCache(env, tid) {
+export async function loadAiDurCache(env, tid) {
   try { const row = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "sla:aidur:" + tid).first(); return row ? JSON.parse(row.value) : {}; }
   catch { return {}; }
 }
@@ -8485,9 +8667,18 @@ async function notifyFallbackAdmins(env, tid, payload) {
     await sendToUser(env, tid, u, payload).catch(() => {});
   }
 }
+// Is "Tomorrow" (routes/tomorrow.js) switched on? It replaces this whole section:
+// once on, the old fallback run and its warnings stop.
+export async function tomorrowIsOn(env, tid) {
+  try {
+    const r = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "sla:tomorrow:" + tid).first();
+    return !!(r && r.value && JSON.parse(r.value).enabled);
+  } catch { return false; }
+}
 export async function sweepFallbacks(env, tid = 1) {
   const cfg = await getFallbacks(env, tid);
   if (!cfg.enabled) return;
+  if (await tomorrowIsOn(env, tid)) return;
   const now = londonNow();
   if (now.dow === 0 || now.dow === 6) return;          // Sat/Sun: nothing (Fri covered Mon)
   // Which slot are we in? Match a 5-min tick window on the half/hour.
@@ -9299,3 +9490,12 @@ async function saveFsMaterials(env, tenantId, mats) {
     .bind(tenantId, JSON.stringify(mats)).run();
   return mats;
 }
+
+// A small kit of this module's internals for routes/tomorrow.js (who is where
+// tomorrow, project teams) — one place, so the two files can't drift apart.
+export {
+  normId, assignedList, effStatus, effSchedule, DONE_STATES, jobIsProject, saveJob,
+  londonNow, londonInstant, nextWorkingDay, fallbackHolidaySet, getSlaBlocks, blocksOnDate,
+  engineerHome, haversineMi, geocodePcBulk, engNotified, releaseGatedForEng, releaseVisibleNowFor,
+  autoJobStarted, pairPartners, engineerHasOtherJobThatDay, patchJob, FALLBACK_NOTIFY,
+};

@@ -388,6 +388,22 @@
           ["Jobs with nobody on them show <b>Not Allocated</b> in red. Tick several rows and use <b>Mark selected as…</b> for bulk status changes."],
           ["Top buttons: <b>🗓️ Scheduler</b> (drag-and-drop day plan), <b>🗺️ Map</b> (all open jobs as pins — tap a pin for the job summary), <b>＋ Add Job</b>, <b>⚙️ Settings</b>."],
         ]},
+        { icon: "📅", title: "Tomorrow — who is where on the next working day", perms: ["SLAAdmin"], intro: "Replaces the old Fallback. Set each person once; the portal then makes sure everyone has a job to go to, with as little pressing as possible. Open it from the scheduler: 🛠 Tools → 📅 Tomorrow.", steps: [
+          ["<b>Each person's setting</b> (set once, used every working day): <b>Stays on a project until I change it</b> · <b>Carries on wherever they were last</b> · <b>Reactive</b> (suggests a day of unbooked jobs near them) · <b>Works with someone</b> · <b>Left out</b>. Changes save as you make them."],
+          ["<b>3:30pm</b>: the directors get one message naming only the people who need a decision, each with a first choice. Everyone carrying on, already booked or off is just listed underneath."],
+          ["On the <b>Tomorrow</b> screen, one tap on a suggestion books it. <b>Something else</b> puts them on a different project, the yard, or takes you to the scheduler. <b>Not in</b> marks them off for that day. A choice here is for that one day — their usual setting is not changed."],
+          ["<b>5pm</b>: anyone still without a job gets theirs made — their project, or their first suggestion if nobody chose. It shows on the scheduler and appears on their phone at 5pm (Friday's appears on Sunday at 5pm)."],
+          ["The day's job is a new job each day and closes itself that evening. If you book the person on real work that day, the day job steps aside by itself; take the work away and it comes back."],
+          ["If a project is marked complete, anyone parked on it comes back onto the 3:30 list. Someone with <b>no setting yet</b> is listed, but nothing is made for them."],
+          ["Only a director can switch Tomorrow on or off. While it is off the screen is a preview — nothing is made and nobody is told."],
+        ]},
+        { icon: "👥", title: "Someone who works with a lead (an apprentice)", perms: ["SLAAdmin"], intro: "For a person who goes wherever their lead goes. Set them to Works with someone on the Tomorrow screen.", steps: [
+          ["They are put on <b>every job their lead has</b> that day — including jobs added during the day — and see each one when the lead does. College days and holidays are never copied."],
+          ["When <b>either of them</b> changes a job's status, it changes for both. Notes, photos, the risk assessment and the signature are shared, so nothing is done twice and a job is never left open on one phone."],
+          ["Their <b>time and cost stay their own</b>. Time on the job is recorded for them once they have pressed <b>Start my day</b>. In Daily Labour their card says who they were with — once the lead's day is confirmed, one tap fills theirs from it at their own rate, with no second fuel."],
+          ["<b>Change</b> on the Tomorrow screen switches them to their other lead — for that day, or until you change it back. If their lead is off, they appear on the 3:30 list with the other lead as first choice."],
+          ["This only applies to someone set to <b>Works with</b>. Ordinary two-person jobs are unchanged — each engineer still has their own status."],
+        ]},
         { icon: "🗓️", title: "The SLA scheduler & map", perms: ["SLAAdmin"], steps: [
           ["The scheduler shows every engineer's day. <b>Drag a job</b> anywhere — the drop time updates for <b>everyone assigned to that job</b>. A double border means several engineers share it."],
           ["Jobs with no time or no engineer sit in the <b>Needs scheduling</b> tray — drag one onto an engineer's row to book it in."],
@@ -466,10 +482,18 @@
           ["Tap a project to open its file list, then tap a file to view or download it on site."],
           ["<b>Projects Admin</b> (separate permission) is where the office creates projects and uploads or replaces the files."],
         ]},
-        { icon: "🧾", title: "Raise a purchase order", perms: ["PurchaseOrders"], steps: [
-          ["Tap <b>PO System</b> on the menu — it opens on your personal link, so your orders are already under your name."],
+        { icon: "🧾", title: "Raise a purchase order", perms: "always", steps: [
+          ["<b>For a job</b>: open the job and tap <b>Raise PO for this job</b>, so the cost lands on that job."],
+          ["<b>For a project</b>: tap <b>📁 My projects</b> on the menu (or at the top of your jobs list), then <b>Raise PO</b> next to the project. It works on any day — you don't need a job on the project that day. The project is filled in for you."],
+          ["<b>For your van</b>: open <b>Raise a PO</b> and pick your vehicle."],
           ["Raise the PO <b>before</b> you buy; the office sees it immediately."],
-          ["Use the <b>🏠 button</b> inside the PO system to come back to the portal."],
+          ["A project isn't in My projects? You see a project once you have had a job on it, or once the office adds you to its team — ask the office to add you."],
+        ]},
+        { icon: "👷", title: "A project's team — who can raise a PO for it", perms: ["ProjectsAdmin", "SLAAdmin"], steps: [
+          ["Open the project and find <b>👷 Team</b>. Engineers on the team see the project under <b>My projects</b> on their phone and can raise a purchase order against it on any day."],
+          ["People join <b>by themselves</b> when they have a job on the project, or when they are set to stay on it in <b>Tomorrow</b>. Use <b>Add someone</b> for a person who is being sent there before any job is booked, and <b>Take off</b> to remove someone."],
+          ["An engineer can't raise a PO for a project they are not on, and a project marked complete takes no more POs. The office can still raise a PO against any project or site."],
+          ["A project PO is tied to the project itself, so it lands on that project in <b>Job costs</b> whatever name was typed."],
         ]},
         { icon: "🦺", title: "H&S plans", perms: ["HSPlan"], steps: [
           ["Tap <b>H&amp;S Plans</b> on the menu — it signs you straight into the planner.", "hsplan.png"],
@@ -648,7 +672,7 @@
       { id:"vancheck", icon:"🚐", title:"Do your weekly van check", role:"field", perms:"always",
         text:"When you're reminded, open <b>Van Check</b>, walk round the van and answer each item — it only takes a minute.", page:"van-check.html" },
       { id:"po", icon:"🧾", title:"Raise a PO for materials", role:"field", perms:["PurchaseOrders"],
-        text:"Do it from the <b>job card</b> (\"Raise PO for this job\") so it ties to the right job for costing.", page:"po.html" },
+        text:"For a job, do it from the <b>job card</b> (\"Raise PO for this job\"). For a project, tap <b>My projects</b> and <b>Raise PO</b> next to it.", page:"my-projects.html" },
       { id:"ftimesheet", icon:"⏱️", title:"Check your hours", role:"field", perms:["EngTimesheet"],
         text:"The office enters your hours for you. Open <b>Timesheets</b> to check each day, and tap <b>Query this day</b> if something is wrong.", page:"engineer-timesheet.html" },
       // Office / admin
