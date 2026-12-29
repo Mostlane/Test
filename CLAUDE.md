@@ -3270,7 +3270,7 @@ that week's wages… a receipt image or document uploaded"; "if a postcode is no
 the site"; Job costs "directors only?… enter the job value… valuations… to ensure I don't take too much out". His card answers: the price
 is added by a DIRECTOR (the office only ticks Price work and never sees the figure); receipts come from the engineer AND the office).**
 Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node --no-warnings worker/tools/test-labour-extras.mjs`**
-(156 cases — the real labour + timesheets handlers on in-memory SQLite; postcode / road / place look-ups are stand-ins; made-up people).
+(170 cases — the real labour + timesheets handlers on in-memory SQLite; postcode / road / place look-ups are stand-ins; made-up people).
 - **Miles are worked out, not typed** (`cfg.autoMiles`, default on; `cfg.basePostcode` default **PO15 5RQ**; both in People → settings).
   A day's route = start → each stop in order → finish. Start/finish = the office postcode, or the person's HOME postcode when
   `cfg.milesFrom[user]==="home"` (People editor "Miles worked out from"; home postcode = `profile.homePostcode` / an Additional person's
@@ -3338,7 +3338,7 @@ Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node 
   "no pay rate" for a price job (`buildJobCosts`: `noRate` only for time paid by the hour). Page: People editor fields + chips
   ("nearly all price work · £N a job", "no hourly rate" without the ⚠), new stops for such a person start ticked, the price box says
   "their usual price", weekly table "usual" / "⚠ also priced on…". Weekly payroll notes and headings got a light backing
-  (`#wkWrap .hint/.costh`) so they read over the page background. Tests in `test-labour-extras.mjs` (156 cases).
+  (`#wkWrap .hint/.costh`) so they read over the page background. Tests in `test-labour-extras.mjs` (170 cases). **The `again` flag described here is superseded by the ONE PRICE PER JOB block below.**
 - **Van drivers head the daily list (29 Dec 2026, eleventh build — Jamie: "the guys who are allocated vans in vehicles are
   automatically the top people to enter their hours first").** `loadPeople` now reads `users.vehicle_assigned` (the field /fleet/assign
   keeps in step) → `p.van` = the registration, upper-cased, active portal users only (never an Additional person or a leaver). It rides
@@ -3406,6 +3406,37 @@ the real labour + sla handlers on in-memory SQLite, the clock set by the test; m
   person is employed or self-employed, because the reason is ticked paid); college rows only exist from the switch-over
   week; nothing is written into a week once it is approved; the dates are whatever was typed — there is no "every
   Tuesday" rule, so term breaks are simply not listed.
+
+**ONE PRICE PER JOB — price work that runs over two days (29 Dec 2026, thirteenth build — Jamie: "sometimes [a] price may span
+two days. I suppose if he has the same job across two days allocated to him, that would then split the cost? … extremely rare").**
+Where an older bullet disagrees with this block, THIS BLOCK WINS. Tests: the "ONE PRICE PER JOB" cases in `test-labour-extras.mjs`.
+- **A price the SYSTEM filled in is marked `stop.priceAuto:true`** (a typed one never is). `applyPriceDefaults(d, cfg, prior, keep)`
+  works every `priceAuto` (or unpriced) price stop out afresh on each save of a day still being entered — so a draft follows the
+  person's current usual price — via `autoPrice(s, usual, at)`. **The SAME JOB again (same `jobId`) for the same person does not take
+  the usual price twice:** later in the same day, or on another stored day within ±`PRICE_SPAN` (31) days (`pricedElsewhere(env, tid,
+  cfg, username, day)` → Map jobId → the day whose stop carries a price > 0), that visit is **£0 with `priceWith:<the day that carries
+  the price>`**. It does NOT halve the price across the days — the first visit stored keeps it (order doesn't matter: entering the
+  earlier day second gives THAT day the £0). Job cost and pay are the same either way; a director who wants it split types the two
+  figures. Only the same job RECORD is shared — two different jobs at one site (incl. the copies made by "📆 Allocate on more than
+  one day", which have their own ids) are two prices and only FLAGGED.
+- **A confirmed day is never re-priced:** `keep` (POST /day on a day whose stored status is ok/matched) leaves its `priceAuto`
+  figures alone, and the office path restores them from the stored stop. If the day that carried the price is changed afterwards, a
+  DRAFT sharing it takes the usual price itself on its next build/save; a CONFIRMED sharing day stays £0 and the weekly table flags it.
+- **Who typed it:** the page deletes `priceAuto`/`priceWith` when a director types in the price box; POST /price with an amount does
+  the same; POST /price with a blank amount goes back to what the system gives (usual price, or £0 shared). Server guard for an old
+  page: a director's posted `priceAuto` amount that isn't 0, the usual price or the stored auto figure is treated as typed. The office
+  can never change a figure (its posted price fields are ignored; a typed stored price is kept, an auto one is worked out again).
+  `cleanStop` keeps `priceAuto` (+ `priceWith` only with a £0 amount); `mateStop` strips both; `stripMoney` leaves them (no money in them).
+- **Weekly "Price work this week" (`priceList`)** rows gain `shared:<day>` (+ `orphan:true` when that day, inside the scanned range, no
+  longer carries a price for the job). `again:<day>` is now keyed on the job OR the site (it used to miss a different job id at the
+  same site) and is not raised for a shared or £0 row.
+- **Page:** the stop's price bar reads "One price for this job — it is on Thu 17 Dec, so nothing more is added here" (office: no box,
+  no figure; director: box shows 0, "Type a price to change that"); the page's own pre-fill of the usual price (tick / new stop) is
+  sent marked `priceAuto` so the server can share it; `applySaved` takes the server's figure for any price nobody typed. Weekly table:
+  "same job as Thu 17 Dec — one price, it is on that visit" · "⚠ was sharing the price on …, but that price has gone" · "⚠ price work
+  there on … too — one price or two?".
+- **Overtime (checked the same day):** it is per person in the Engineer Timesheets record (`overtimeMult` + `overtimeThresholdH`;
+  no multiplier = no overtime — there is no default). Live, only two people have it. There is NO one-off overtime for a single day.
 
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."

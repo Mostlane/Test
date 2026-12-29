@@ -11066,17 +11066,48 @@ function dayLegs(d) {
   const homeDrive = gh != null && lastTimed ? Math.max(0, gh - prev) : 0;
   return { seq, firstTimed, lastTimed, homeDrive };
 }
-function applyPriceDefaults(d, cfg) {
+function autoPrice(s, usual, at) {
+  delete s.priceAmt;
+  delete s.priceAuto;
+  delete s.priceWith;
+  if (!usual) return;
+  s.priceAuto = true;
+  if (at) {
+    s.priceAmt = 0;
+    s.priceWith = at;
+  } else s.priceAmt = usual;
+}
+function applyPriceDefaults(d, cfg, prior, keep) {
   const u = d && d.username;
   if (!u || !cfg || cfg.priceWork[u] !== true) return d;
   const always = alwaysPrice(cfg, u), usual = usualPrice(cfg, u);
   if (!always && !usual) return d;
+  const today = /* @__PURE__ */ new Map();
   for (const s of Array.isArray(d.stops) ? d.stops : []) {
     if (!s || s.kind === "supplier") continue;
     if (always && s.price == null) s.price = true;
-    if (s.price === true && !priceSet(s) && usual) s.priceAmt = usual;
+    if (s.price !== true) {
+      delete s.priceAuto;
+      delete s.priceWith;
+      continue;
+    }
+    const job = s.jobId ? String(s.jobId) : "";
+    if (s.priceAuto && !keep || !priceSet(s)) autoPrice(s, usual, job ? today.get(job) || prior && prior.get(job) || "" : "");
+    if (job && !today.has(job) && priceSet(s) && Number(s.priceAmt) > 0) today.set(job, d.day || "");
   }
   return d;
+}
+async function pricedElsewhere(env, tid, cfg, username, dayStr) {
+  if (!username || !DATE_RE2.test(dayStr || "") || !usualPrice(cfg, username)) return null;
+  const out = /* @__PURE__ */ new Map();
+  try {
+    const rows = (await tenantDB(env, tid).prepare("SELECT day, data FROM labour_days WHERE tenant_id=? AND lower(username)=? AND day>=? AND day<=? AND day<>? AND status NOT IN ('none','off') ORDER BY day").bind(tid, lc2(username), addDays3(dayStr, -PRICE_SPAN), addDays3(dayStr, PRICE_SPAN), dayStr).all()).results || [];
+    for (const r of rows) for (const s of (safeParse2(r.data) || {}).stops || []) {
+      if (isPriceStop(s) && s.jobId && priceSet(s) && Number(s.priceAmt) > 0 && !out.has(String(s.jobId))) out.set(String(s.jobId), r.day);
+    }
+  } catch {
+  }
+  return out;
 }
 function computeDay(day, payRule, eff, cfg) {
   eff = eff || NO_EFF;
@@ -11393,6 +11424,10 @@ function cleanStop(s) {
   if (o.kind === "site" && s.price === true) {
     o.price = true;
     if (priceSet(s)) o.priceAmt = r2(numIn(s.priceAmt, 0, 1e6));
+    if (s.priceAuto === true) {
+      o.priceAuto = true;
+      if (DATE_RE2.test(s.priceWith || "") && o.priceAmt === 0) o.priceWith = s.priceWith;
+    }
   } else if (o.kind === "site" && s.price === false) o.price = false;
   return o;
 }
@@ -12681,7 +12716,10 @@ async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   }
   await linker.link(days.filter((d) => d.stored).map((d) => d.stops));
   await annotateDays(env, tid, dayStr, P, linker, days);
-  for (const d of days) if (!PAID(d.status) && d.status !== "none" && d.status !== "off") applyPriceDefaults(d, cfg);
+  for (const d of days) if (!PAID(d.status) && d.status !== "none" && d.status !== "off") {
+    if (!d.day) d.day = dayStr;
+    applyPriceDefaults(d, cfg, await pricedElsewhere(env, tid, cfg, d.username, dayStr));
+  }
   try {
     await fillMiles(env, tid, cfg, P, linker, days, !!opts.money, (d) => !PAID(d.status) && d.status !== "none" && d.status !== "off");
   } catch {
@@ -14235,16 +14273,17 @@ async function weekInvoices(env, tid, weekStart) {
 }
 async function priceList(env, tid, from, to, P, money3, cfg) {
   const db = tenantDB(env, tid), out = [];
-  const back = addDays3(from, -7), seen = /* @__PURE__ */ new Map();
-  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day").bind(tid, back, to).all()).results || [];
-  for (const r of rows) {
-    if (r.status === "none" || r.status === "off") continue;
-    const d = shapeDay(r), per = P.person(d.username);
+  const back = addDays3(from, -7), seen = /* @__PURE__ */ new Map(), carry = /* @__PURE__ */ new Set();
+  const rows = ((await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day").bind(tid, back, to).all()).results || []).filter((r) => r.status !== "none" && r.status !== "off").map(shapeDay);
+  for (const d of rows) for (const st of d.stops || []) if (isPriceStop(st) && st.jobId && priceSet(st) && Number(st.priceAmt) > 0) carry.add(lc2(d.username) + "|" + st.jobId + "|" + d.day);
+  for (const d of rows) {
+    const per = P.person(d.username), who = lc2(d.username);
     (d.stops || []).forEach((st, i) => {
       if (!isPriceStop(st)) return;
-      const k = lc2(d.username) + "|" + (st.jobId ? "j:" + st.jobId : st.code ? "c:" + lc2(st.code) : "n:" + lc2(st.name || ""));
-      const first = seen.get(k);
-      if (!first) seen.set(k, d.day);
+      const kJob = st.jobId ? who + "|j:" + st.jobId : "", kSite = who + "|" + (st.code ? "c:" + lc2(st.code) : "n:" + lc2(st.name || ""));
+      const first = kJob && seen.get(kJob) || seen.get(kSite);
+      if (kJob && !seen.has(kJob)) seen.set(kJob, d.day);
+      if (!seen.has(kSite)) seen.set(kSite, d.day);
       if (d.day < from) return;
       const o = {
         day: d.day,
@@ -14257,7 +14296,10 @@ async function priceList(env, tid, from, to, P, money3, cfg) {
         confirmed: PAID(d.status),
         set: priceSet(st)
       };
-      if (first && first !== d.day) o.again = first;
+      if (st.priceWith) {
+        o.shared = st.priceWith;
+        if (st.priceWith >= back && st.priceWith <= to && st.priceWith !== d.day && !carry.has(who + "|" + st.jobId + "|" + st.priceWith)) o.orphan = true;
+      } else if (first && first !== d.day && !(priceSet(st) && Number(st.priceAmt) === 0)) o.again = first;
       if (money3) {
         o.amount = priceSet(st) ? Number(st.priceAmt) : null;
         const up = usualPrice(cfg, d.username);
@@ -14896,23 +14938,44 @@ async function handle9(request, env, ctx, url, sess) {
     const payload = cleanDay(b.day);
     {
       const before = (existing && safeParse2(existing.data) || {}).stops || [];
+      const frozen = !!existing && PAID(existing.status);
       const keyOf = (s) => s.jobId ? "j:" + s.jobId : s.code ? "c:" + lc2(s.code) : "n:" + lc2(s.name);
       const pool = before.filter(isPriceStop).map((s) => ({ k: keyOf(s), s }));
       for (const s of payload.stops) {
         if (!s.price) continue;
         const i = pool.findIndex((x) => x.k === keyOf(s)), was = i >= 0 ? pool.splice(i, 1)[0].s : null;
-        if (isDirector) continue;
+        if (isDirector) {
+          if (s.priceAuto && priceSet(s)) {
+            const gave = [0, usualPrice(cfg, username)];
+            if (was && was.priceAuto && priceSet(was)) gave.push(Number(was.priceAmt));
+            if (!gave.includes(Number(s.priceAmt))) {
+              delete s.priceAuto;
+              delete s.priceWith;
+            }
+          }
+          continue;
+        }
         if (!was && cfg.priceWork[username] !== true) {
           delete s.price;
           delete s.priceAmt;
+          delete s.priceAuto;
+          delete s.priceWith;
           continue;
         }
-        if (was && priceSet(was)) s.priceAmt = Number(was.priceAmt);
-        else delete s.priceAmt;
+        delete s.priceAuto;
+        delete s.priceWith;
+        if (was && priceSet(was) && (!was.priceAuto || frozen)) {
+          s.priceAmt = Number(was.priceAmt);
+          if (was.priceAuto) {
+            s.priceAuto = true;
+            if (was.priceWith) s.priceWith = was.priceWith;
+          }
+        } else delete s.priceAmt;
       }
       if (mode !== "none") {
         payload.username = username;
-        applyPriceDefaults(payload, cfg);
+        payload.day = dayStr;
+        applyPriceDefaults(payload, cfg, await pricedElsewhere(env, tid, cfg, username, dayStr), frozen);
       }
     }
     const payRule = ruleOfDay(payload, cfg, P, username);
@@ -15285,9 +15348,16 @@ async function handle9(request, env, ctx, url, sess) {
     const amt = clear ? null : r2(parseFloat(b.amount));
     if (!clear && !(amt >= 0 && amt <= 1e6)) return error("Enter the agreed price", 400, env, request);
     const usual = usualPrice(cfg, per.username);
-    if (!clear) st.priceAmt = amt;
-    else if (usual) st.priceAmt = usual;
-    else delete st.priceAmt;
+    if (!clear) {
+      st.priceAmt = amt;
+      delete st.priceAuto;
+      delete st.priceWith;
+    } else {
+      const job = st.jobId ? String(st.jobId) : "";
+      const earlier = job ? stops.slice(0, i).find((x) => isPriceStop(x) && String(x.jobId || "") === job && priceSet(x) && Number(x.priceAmt) > 0) : null;
+      const prior = job && !earlier ? await pricedElsewhere(env, tid, cfg, per.username, dayStr) : null;
+      autoPrice(st, usual, earlier ? dayStr : prior && prior.get(job) || "");
+    }
     const data = safeParse2(row.data) || {};
     data.stops = stops;
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -15679,7 +15749,7 @@ async function handle9(request, env, ctx, url, sess) {
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
+var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, PRICE_SPAN, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -15820,6 +15890,8 @@ var init_labour = __esm({
       delete o.price;
       delete o.priceAmt;
       delete o.priceIn;
+      delete o.priceAuto;
+      delete o.priceWith;
       return o;
     };
     isPriceStop = (s) => !!s && s.kind !== "supplier" && s.price === true;
@@ -15829,6 +15901,7 @@ var init_labour = __esm({
       return cfg && cfg.priceWork && cfg.priceWork[u] === true && n > 0 ? r2(n) : 0;
     };
     alwaysPrice = (cfg, u) => !!(cfg && cfg.priceWork && cfg.priceWork[u] === true && cfg.priceAlways && cfg.priceAlways[u] === true);
+    PRICE_SPAN = 31;
     NEED_RATE = "a pay rate for this person (or mark them as not paid by us)";
     PRICE_TIMES = "in and out times for the price-work job (the rest of the day is paid by the hour, so its hours have to be taken out)";
     hmOr = (v) => typeof v === "string" && HM_RE.test(v) ? v : "";
