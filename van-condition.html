@@ -50,6 +50,12 @@
     #bar{position:sticky;bottom:0;background:#fff;border:1px solid var(--line);border-radius:14px;padding:11px 14px;display:flex;gap:10px;align-items:center}
     .err{color:var(--bad)} .lb{position:fixed;inset:0;background:#000d;z-index:2147483100;display:flex;align-items:center;justify-content:center}.lb img{max-width:100%;max-height:100%}
     .lb button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;border:0;border-radius:99px;width:44px;height:44px;font-size:20px;background:#fff}
+    #cam{position:fixed;inset:0;z-index:2147483200;background:#000;display:flex;flex-direction:column}
+    #cam .stage{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center}#cam video,#cam canvas{max-width:100%;max-height:100%}#cam canvas,#cam.still video{display:none}#cam.still canvas{display:block}
+    #cl{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);left:0;right:0;text-align:center;color:#fff;font-weight:600;text-shadow:0 1px 4px #000;z-index:1}
+    .cbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 20px calc(env(safe-area-inset-bottom,0px) + 18px)}
+    .cbar button{border:0;border-radius:12px;padding:13px 16px;font:700 15px inherit;font-family:inherit;color:#fff;background:#3a434e;cursor:pointer}.cbar .use{background:var(--ok)}
+    .cbar .go{width:72px;height:72px;border-radius:50%;padding:0;background:#fff;border:5px solid #888;margin:0 auto}
     ul.need{margin:6px 0 0;padding-left:20px}
     @media(max-width:560px){.shots{grid-template-columns:1fr}}
   </style>
@@ -57,6 +63,8 @@
 <body>
 <header class="page"><a class="ml-back" id="back" href="/vehicles.html" title="Back">‹ Back</a><h1 id="title">Van condition checks</h1></header>
 <div class="wrap" id="app">Loading vans…</div>
+<div id="cam" hidden><div class="stage"><div id="cl"></div><video id="cv" playsinline autoplay muted></video><canvas id="cs"></canvas></div>
+<div class="cbar"><button id="cX">✕ Cancel</button><button id="cGo" class="go" aria-label="Take photo"></button><button id="cRe" hidden>↻ Retake</button><button id="cUse" class="use" hidden>✓ Use photo</button></div></div>
 <script>
 const API=window.MOSTLANE_API, app=document.getElementById("app"), P=new URLSearchParams(location.search);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -65,11 +73,12 @@ const fDD=s=>{const d=new Date(String(s).length===10?s+"T12:00:00":s);return isN
 async function api(path,opt={}){
   const o=Object.assign({},opt);o.headers=Object.assign({Authorization:"Bearer "+localStorage.getItem("mostlaneToken")},opt.headers||{});
   if(o.json!==undefined){o.method="POST";o.headers["Content-Type"]="application/json";o.body=JSON.stringify(o.json)}
+  const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),path==="/upload"?60000:25000);o.signal=ac.signal;
   try{const r=await fetch(API+"/van-condition"+path,o);const d=await r.json().catch(()=>({}));d._status=r.status;if(!r.ok){d.ok=false;d.error=d.error||("The server said "+r.status)}return d}
-  catch(e){return{ok:false,error:"No connection",_status:0}}
+  catch(e){return{ok:false,error:"No connection",_status:0}}finally{clearTimeout(tm)}
 }
 const ask=(m,o)=>window.MLUI&&MLUI.confirm?MLUI.confirm(m,o):Promise.resolve(confirm(m));
-const asset=(k,t)=>API+(t?"/asset-thumb":"/asset-image")+"?key="+encodeURIComponent(k);
+const asset=k=>API+"/asset-image?key="+encodeURIComponent(k);
 document.addEventListener("click",e=>{const z=e.target.closest("[data-zoom]");if(!z)return;const l=document.createElement("div");l.className="lb";l.innerHTML='<img alt="Photo"><button aria-label="Close">✕</button>';l.firstChild.src=z.dataset.zoom;l.onclick=()=>l.remove();document.body.appendChild(l)});
 const fail=(m,again)=>{app.innerHTML=`<div class="card"><p class="err">${esc(m)}</p><button class="btn" id="again">Try again</button></div>`;document.getElementById("again").onclick=again};
 
@@ -84,7 +93,9 @@ async function list(){
     ${v.below?`<span class="pill bad">Below its standard</span>`:""}${v.missing?`<span class="pill bad">${v.missing} missing</span>`:""}${v.newMarks?`<span class="pill warn">${v.newMarks} new mark${v.newMarks>1?"s":""}</span>`:""}</div></div>
     ${v.lastId?`<a class="btn line small" href="?van=${encodeURIComponent(v.key)}">Past checks</a>`:""}
     <button class="btn small ${v.draftId||v.first?"":"line"}" data-start="${esc(v.reg)}">${v.draftId?"Carry on":v.first?"Start":"Check now"}</button></div>`;
+  const ph=await all("p"),un=(await all("d")).filter(d=>d.id&&(d.dirty||ph.some(p=>p.check===d.id)));
   app.innerHTML=
+   un.map(d=>`<div class="card next"><h2>${esc(d.reg)}: not everything has sent</h2><p class="muted">It's safe on this phone. Open the check and it will send.</p><a class="btn small" href="?check=${encodeURIComponent(d.id)}">Open it</a></div>`).join("")+
    (nx?`<div class="card next"><h2>Next surprise check: ${esc(nx.reg)}</h2><p class="muted">${esc([nx.name,nx.driverName||"No driver"].filter(Boolean).join(" · "))}. ${due.length} van${due.length>1?"s":""} still to check for ${esc(q)}. Only directors can see this.</p><div class="row"><button class="btn" data-start="${esc(nx.reg)}">${nx.draftId?"Carry on":"Start the check"}</button>${due.length>1?'<button class="btn line" id="other">Pick a different van</button>':""}</div></div>`:"")+
    (first.length?`<div class="card"><h2>First check (${first.length} to do)</h2><p class="muted">Announced, so they can get the van right. It records the marks already on it and sets the standard it's judged against from then on.</p><div class="row" style="margin-bottom:6px"><button class="btn line small" id="tell">Tell the drivers</button><span class="muted">${L.notice?`Told ${L.notice.to.length} driver${L.notice.to.length===1?"":"s"} on ${esc(fD(L.notice.at))}: check on ${esc(fDD(L.notice.date))}`:"Not told yet"}</span></div><div id="tellBox" hidden></div>${first.map(van).join("")}</div>`:"")+
    (due.length?`<div class="card"><h2>Still to check, ${esc(q)}</h2>${due.map(van).join("")}</div>`:"")+
@@ -106,31 +117,132 @@ function tell(){
 
 /* ───────── what drivers said before ───────── */
 const SRC={weekly:"weekly check","one-off":"one-off check",handover:"van handover"};
-const hrow=h=>`<div class="h"><span class="d">${esc(fD(h.at))}</span><span class="x"><b>${esc(h.by)}</b>${h.word?`: <span class="${h.issue?"err":""}">${esc(h.word)}</span>`:""}${h.note?` <span>“${esc(h.note)}”</span>`:""} <span class="muted">${esc(SRC[h.src]||"")}</span></span>${h.photo?`<img loading="lazy" alt="Their photo" src="${esc(asset(h.photo,1))}" data-zoom="${esc(asset(h.photo))}">`:""}</div>`;
+const hrow=h=>`<div class="h"><span class="d">${esc(fD(h.at))}</span><span class="x"><b>${esc(h.by)}</b>${h.word?`: <span class="${h.issue?"err":""}">${esc(h.word)}</span>`:""}${h.note?` <span>“${esc(h.note)}”</span>`:""} <span class="muted">${esc(SRC[h.src]||"")}</span></span>${h.photo?`<button class="btn line small" data-zoom="${esc(asset(h.photo))}">📷 Photo</button>`:""}</div>`;
 const pastBox=(hist,label)=>hist.length?`<details class="past"><summary>${esc(label||"Previous checks")} (${hist.length})</summary>${hist.slice(0,60).map(hrow).join("")}</details>`:`<div class="muted" style="margin-top:6px">No previous answers for this van.</div>`;
 
 /* ───────── doing a check ───────── */
-let C=null,D=null,PAST=null,timer=null,saving=null,dirty=false,upN=0;
+let C=null,D=null,PAST=null,timer=null,saving=null,dirty=false,known=[],T={},Q=[],pumping=false,retry=null,kept=true,netBad="",keepT=null;
+const uid=()=>(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2)+"xxxx").slice(0,36);
+
+/* ON THE PHONE FIRST. Every answer and every photo is written to this phone before it is
+   sent, and only cleared once the server has it. A phone call, no signal or the phone
+   closing the page loses nothing: opening the check again puts it all back and carries on
+   sending. Photos show as small copies only, and the camera runs inside the page, because
+   opening the phone's own camera app is what made it kill the weekly check. */
+const ME=(localStorage.getItem("mostlaneUsername")||localStorage.getItem("mostlaneUser")||"me").toLowerCase();
+let dbP=null;
+const db=()=>dbP=dbP||new Promise((ok,no)=>{const r=indexedDB.open("mlVanCond",1);r.onupgradeneeded=()=>{r.result.createObjectStore("d");r.result.createObjectStore("p")};r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}).catch(e=>{dbP=null;throw e});
+const tx=async(s,mode,f)=>{const d=await db();return new Promise((ok,no)=>{const t=d.transaction(s,mode),r=f(t.objectStore(s));t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>no(t.error)})};
+const put=(s,k,v)=>tx(s,"readwrite",o=>o.put(v,k)).then(()=>true,()=>{dbP=null;return false});
+const get=(s,k)=>tx(s,"readonly",o=>o.get(k)).catch(()=>null);
+const drop=(s,k)=>tx(s,"readwrite",o=>o.delete(k)).catch(()=>{});
+const all=s=>tx(s,"readonly",o=>o.getAll()).then(r=>(r||[]).filter(x=>x.me===ME),()=>[]);
+const dk=(id,x)=>ME+"|"+id+(x||"");
+const keep=async()=>{clearTimeout(keepT);if(!C||!D)return;kept=await put("d",dk(C.check.id),{me:ME,id:C.check.id,reg:C.reg,D,dirty,known,at:Date.now()});status()};
+const keepThumbs=()=>put("d",dk(C.check.id,"|t"),{T});
+async function forget(id){await drop("d",dk(id));await drop("d",dk(id,"|t"));await drop("d",dk(id,"|c"));await drop("d",dk(id,"|p"));for(const p of await all("p"))if(p.check===id)await drop("p",p.id)}
+
 const st=(t,bad)=>{const e=document.getElementById("saved");if(e){e.textContent=t;e.className=bad?"err":"muted"}};
-function touch(){dirty=true;st("Saving…");clearTimeout(timer);timer=setTimeout(save,700)}
-async function save(){clearTimeout(timer);if(saving)await saving;if(!dirty)return true;dirty=false;
-  saving=api("/save",{json:{id:C.check.id,data:D}});const r=await saving;saving=null;
-  if(!r.ok){dirty=true;st("Not saved: "+r.error,1);if(!r._status||r._status>=500)timer=setTimeout(save,6000);return false}
-  if(!dirty)st("Saved ✓");return true}
-addEventListener("pagehide",()=>{if(dirty&&C)fetch(API+"/van-condition/save",{method:"POST",keepalive:true,headers:{Authorization:"Bearer "+localStorage.getItem("mostlaneToken"),"Content-Type":"application/json"},body:JSON.stringify({id:C.check.id,data:D})}).catch(()=>{})});
-function shrink(f){return new Promise(res=>{const u=URL.createObjectURL(f),i=new Image();let end=false;const fin=b=>{if(end)return;end=true;clearTimeout(t);URL.revokeObjectURL(u);res(b||f)};const t=setTimeout(()=>fin(null),8000);
-  i.onload=()=>{try{const s=Math.min(1,1800/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement("canvas");c.width=Math.round(i.naturalWidth*s);c.height=Math.round(i.naturalHeight*s);c.getContext("2d").drawImage(i,0,0,c.width,c.height);c.toBlob(b=>fin(b),"image/jpeg",.82)}catch(e){fin(null)}};i.onerror=()=>fin(null);i.src=u})}
-function pick(cb){const i=document.createElement("input");i.type="file";i.accept="image/*";i.setAttribute("capture","environment");i.style.display="none";document.body.appendChild(i);i.onchange=()=>{const f=i.files[0];i.remove();if(f)cb(f)};i.click()}
-async function upload(file,slot,btn,ok){
-  btn.disabled=true;btn.innerHTML="<span>Sending…</span>";upN++;const b=await shrink(file);const go=async()=>{const fd=new FormData();fd.append("id",C.check.id);if(slot)fd.append("slot",slot);fd.append("file",b,"photo.jpg");return api("/upload",{method:"POST",body:fd})};
-  let r=await go();if(!r.ok&&!r._status){await new Promise(z=>setTimeout(z,2500));r=await go()}upN--;
-  btn.disabled=false;if(!r.ok){btn.innerHTML="<span class='err'>Didn't send. Tap to retake</span>";alert("That photo didn't send: "+r.error);return}ok(r)}
+function status(){
+  const n=Q.length,ph=n?`${n} photo${n>1?"s":""}`:"";
+  if(netBad)return st(kept?`Safe on this phone${ph?` (${ph} to send)`:""}. ${netBad==="login"?"Log in again to send it.":"It will send when there's signal."}`:"Not sent yet, and this phone can't store it. Keep this page open.",!kept||netBad==="login");
+  if(n)return st(`Sending ${ph}…`);
+  st(dirty?"Saving…":"Saved ✓");
+}
+function touch(){dirty=true;status();clearTimeout(keepT);keepT=setTimeout(keep,150);clearTimeout(timer);timer=setTimeout(save,700)}
+const again=()=>{clearTimeout(retry);retry=setTimeout(()=>{if(dirty)save();pump()},7000)};
+const bad=r=>{netBad=r._status===401?"login":(!r._status||r._status>=500)?"net":"";if(netBad==="net")again();return!!netBad};
+async function save(){clearTimeout(timer);while(saving)await saving;if(!dirty||!C)return true;
+  const rev=uid();known.push(rev);if(known.length>40)known=known.slice(-40);
+  saving=keep();await saving;saving=null;if(!C)return true;dirty=false;   // noted on the phone before it goes, in case the page dies mid-send
+  saving=api("/save",{json:{id:C.check.id,data:D,rev,known}});const r=await saving;saving=null;
+  if(r.ok){netBad="";await keep();return true}
+  dirty=true;
+  if(r.conflict){if(known.includes(r.rev))return save();await clash(r.rev);return false}
+  if(!bad(r)){await keep();st("Not saved: "+r.error,1);return false}
+  await keep();return false}
+// Never drops this phone's work on one tap (or a tap beside the box): it takes a second yes.
+async function which(){for(;;){
+  if(await ask("This check was changed on another device, and this phone has changes that hadn't been sent. Keep what's on this phone?",{title:"Two versions",okLabel:"Keep this phone's"}))return true;
+  if(await ask("Use the version from the other device and lose the changes on this phone?",{title:"Use the other version",okLabel:"Use the other one",danger:true}))return false}}
+let clashing=false;
+async function clash(rev){if(clashing)return;clashing=true;
+  const mine=await which();
+  clashing=false;if(mine){known.push(rev);touch()}else{dirty=false;await drop("d",dk(C.check.id));location.reload()}}
+const now=()=>{if(!C||!D)return;if(dirty){const rev=uid();known.push(rev);keep();fetch(API+"/van-condition/save",{method:"POST",keepalive:true,headers:{Authorization:"Bearer "+localStorage.getItem("mostlaneToken"),"Content-Type":"application/json"},body:JSON.stringify({id:C.check.id,data:D,rev,known})}).catch(()=>{})}};
+addEventListener("pagehide",now);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"){camHide();now()}else if(C&&D){if(dirty)save();pump()}});
+addEventListener("online",()=>{if(C&&D){if(dirty)save();pump()}});
+
+/* photos: stored on the phone, then sent one at a time */
+async function addPhoto(to,blob,thumb){
+  const it={me:ME,id:uid(),check:C.check.id,slot:to.slot||"",mark:to.mark||"",type:blob.type||"image/jpeg",thumb,at:Date.now(),buf:await blob.arrayBuffer()};
+  T[it.slot||it.mark]=thumb||"x";
+  const ok=await put("p",it.id,it);if(!ok)kept=false;
+  for(const o of Q.filter(o=>o!==Q.busy&&(o.slot||o.mark)===(it.slot||it.mark))){Q.splice(Q.indexOf(o),1);drop("p",o.id)}
+  if(ok)it.buf=null;                       // it's on the phone now, so don't hold it in memory too
+  Q.push(it);keepThumbs();it.slot?shots():marks();status();pump();
+}
+async function pump(){
+  if(pumping||!C)return;pumping=true;
+  while(Q.length){
+    const it=Q.busy=Q[0],full=it.buf?it:await get("p",it.id);
+    if(!full||!full.buf){Q.shift();delete T[it.slot||it.mark];it.slot?shots():marks();continue}
+    status();
+    const fd=new FormData();fd.append("id",it.check);fd.append("pid",it.id);if(it.slot)fd.append("slot",it.slot);
+    if(it.thumb)fd.append("thumb",unData(it.thumb),"t.jpg");fd.append("file",new Blob([full.buf],{type:it.type}),"photo.jpg");
+    const r=await api("/upload",{method:"POST",body:fd});
+    if(!r.ok&&bad(r))break;
+    netBad="";Q.splice(Q.indexOf(it),1);
+    if(r.ok){
+      if(it.slot){C.check.photos[it.slot]=r.url;(C.check.thumbs=C.check.thumbs||{})[it.slot]=r.thumb}
+      else{const m=D.marks.find(m=>m.id===it.mark);if(m){m.photo=r.key;m.url=r.url;m.thumb=r.thumb;dirty=true;await keep();touch()}}
+    }else{const k=it.slot||it.mark;if(!Q.some(o=>(o.slot||o.mark)===k)){delete T[k];keepThumbs();it.slot?shots():marks()}alert("One photo couldn't be used, please take it again: "+r.error)}
+    await drop("p",it.id);
+  }
+  Q.busy=null;pumping=false;status();
+}
+const unData=u=>{const b=atob(u.split(",")[1]),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return new Blob([a],{type:"image/jpeg"})};
+function small(src,w,h){try{const s=Math.min(1,400/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(w*s));c.height=Math.max(1,Math.round(h*s));c.getContext("2d").drawImage(src,0,0,c.width,c.height);const u=c.toDataURL("image/jpeg",.7);c.width=c.height=0;return u}catch(e){return""}}
+function shrink(f){return new Promise(res=>{const u=URL.createObjectURL(f),i=new Image();let end=false;const fin=(b,t)=>{if(end)return;end=true;clearTimeout(tm);URL.revokeObjectURL(u);i.src="";res([b||f,t||""])};const tm=setTimeout(()=>fin(),8000);
+  i.onload=()=>{try{const s=Math.min(1,1800/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement("canvas");c.width=Math.round(i.naturalWidth*s);c.height=Math.round(i.naturalHeight*s);c.getContext("2d").drawImage(i,0,0,c.width,c.height);const t=small(c,c.width,c.height);c.toBlob(b=>{c.width=c.height=0;fin(b,t)},"image/jpeg",.82)}catch(e){fin()}};i.onerror=()=>fin();i.src=u})}
+
+/* the camera, inside the page */
+let cam=null,camTo=null,camOn=0;const $=i=>document.getElementById(i);
+const camStop=()=>{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null}$("cv").srcObject=null};
+const camClose=()=>{camOn++;camStop();camTo=null;$("cam").hidden=true;$("cs").width=$("cs").height=0;document.body.style.overflow=""};
+const camMode=f=>{$("cam").classList.toggle("still",f);$("cGo").hidden=f;$("cRe").hidden=$("cUse").hidden=!f};
+async function camera(label,to){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return native(to);
+  const my=++camOn;camStop();camTo=to;$("cl").textContent=label;camMode(false);$("cam").hidden=false;document.body.style.overflow="hidden";
+  try{const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}});
+    if(my!==camOn){s.getTracks().forEach(t=>t.stop());return}
+    cam=s;s.getVideoTracks()[0].onended=()=>{if(cam===s&&!$("cam").classList.contains("still"))camClose()};$("cv").srcObject=s;await $("cv").play().catch(()=>{})}
+  catch(e){if(my!==camOn)return;camClose();native(to)}
+}
+function camShoot(){const v=$("cv"),c=$("cs");if(!cam||!v.videoWidth)return;c.width=v.videoWidth;c.height=v.videoHeight;c.getContext("2d").drawImage(v,0,0);camMode(true)}
+function camUse(){const c=$("cs"),to=camTo;if(!to||!c.width)return;camTo=null;const t=small(c,c.width,c.height);c.toBlob(b=>{camClose();if(b)addPhoto(to,b,t);else alert("That photo didn't take. Try again.")},"image/jpeg",.82)}
+/* a call comes in: a shot already taken is kept, otherwise let go of the camera */
+function camHide(){if($("cam").hidden)return;if($("cam").classList.contains("still"))camUse();else camClose()}
+$("cX").onclick=camClose;$("cGo").onclick=camShoot;$("cRe").onclick=()=>camMode(false);$("cUse").onclick=camUse;
+function native(to){const i=document.createElement("input");i.type="file";i.accept="image/*";i.setAttribute("capture","environment");i.style.display="none";document.body.appendChild(i);i.onchange=async()=>{const f=i.files[0];i.remove();if(!f)return;const [b,t]=await shrink(f);addPhoto(to,b,t)};i.click()}
 
 async function check(id){
-  C=await api("/one?id="+encodeURIComponent(id));if(!C.ok)return fail("Couldn't open the check. "+C.error,()=>check(id));
+  const [one,loc,lt,lc]=await Promise.all([api("/one?id="+encodeURIComponent(id)),get("d",dk(id)),get("d",dk(id,"|t")),get("d",dk(id,"|c"))]);
+  let away=false;
+  if(!one.ok){if((!one._status||one._status>=500)&&lc&&lc.C&&loc){C=lc.C;away=true}else{if(one._status===404)await forget(id);return fail("Couldn't open the check. "+one.error+(loc?". What you've done is safe on this phone.":""),()=>check(id))}}else C=one;
   document.getElementById("back").href="/van-condition.html";
-  if(C.check.status==="done")return view();
+  if(C.check.status==="done"){await forget(id);return view()}
+  if(!away)put("d",dk(id,"|c"),{C});
   const k=C.check;D={mileage:k.mileage,note:k.note,scores:k.scores,items:k.items,marks:k.marks,driverPresent:k.driverPresent,signature:k.signature};
+  known=[k.rev||""];dirty=false;let back=false;
+  if(loc&&loc.D&&(away||loc.dirty)){
+    let mine=away||loc.known.includes(k.rev||"");
+    if(!mine)mine=await which();
+    if(mine){D=loc.D;known=[...loc.known,...(away?[]:[k.rev||""])];dirty=!!loc.dirty;back=true;for(const m of D.marks){const s=k.marks.find(x=>x.id===m.id);if(s){m.url=s.url;m.thumb=s.thumb}}}
+  }
+  Q=(await all("p")).filter(p=>p.check===id).sort((a,b)=>a.at-b.at).map(p=>({...p,buf:null}));
+  T=away&&lt&&lt.T||{};for(const p of Q)T[p.slot||p.mark]=p.thumb||"x";
   document.getElementById("title").textContent=C.reg;
   const std=C.first,last=C.prev||C.first;
   app.innerHTML=`<div class="card"><h2>${esc(C.reg)} ${k.kind==="first"?"first check":"condition check"}</h2><p class="muted">${esc([C.van,k.driverName||"No driver"].filter(Boolean).join(" · "))}${last?`. Last checked ${esc(fD(last.day))}${C.driversSince.length?`, driven since by ${esc(C.driversSince.join(", "))}`:""}`:". This one sets the standard, so score it honestly."}</p>
@@ -145,16 +257,20 @@ async function check(id){
    <div class="card" id="oth"><h2>All previous answers</h2><p class="muted">Every question drivers have answered about this van.</p><div id="othB">Loading previous checks…</div></div>
    <div id="needBox"></div>
    <div id="bar"><button class="btn" id="fin">Finish the check</button><span id="saved" class="muted" style="flex:1">Saves as you go</span><button class="btn red small" id="del">Delete</button></div>`;
-  shots(std,last);scores(std);marks();sign();
+  shots();scores(std);marks();sign();
   const bind=(i,f)=>document.getElementById(i).oninput=e=>{D[f]=e.target.value;touch()};bind("mi","mileage");bind("note","note");
   document.getElementById("dp").onchange=e=>{D.driverPresent=e.target.checked;document.getElementById("sigBox").hidden=!e.target.checked;if(e.target.checked)sign();touch()};
   document.getElementById("addM").onclick=()=>{D.marks.push({id:"m"+Date.now().toString(36)+Math.random().toString(36).slice(2,6),where:"",note:"",photo:""});marks();touch();const w=document.querySelectorAll("#marks select");w[w.length-1].focus()};
-  document.getElementById("del").onclick=async()=>{if(!await ask("Delete this unfinished check and its photos? This can't be undone.",{title:"Delete check",okLabel:"Delete",danger:true}))return;dirty=false;clearTimeout(timer);const r=await api("/delete",{json:{id:k.id}});if(!r.ok)return alert(r.error);location.href="/van-condition.html"};
+  document.getElementById("del").onclick=async()=>{if(!await ask("Delete this unfinished check and its photos? This can't be undone.",{title:"Delete check",okLabel:"Delete",danger:true}))return;dirty=false;clearTimeout(timer);const r=await api("/delete",{json:{id:k.id}});if(!r.ok)return alert(r.error);await forget(k.id);C=null;location.href="/van-condition.html"};
   document.getElementById("fin").onclick=finish;
   loadPast();
+  if(away)netBad="net";status();if(!dirty&&!Q.length&&!away)st("Saves as you go");
+  if(!dirty)keep();if(dirty)save();pump();if(away)again();
+  if(back&&(dirty||Q.length))st("Everything you'd done is back. Sending it now…");
 }
 async function loadPast(){
   PAST=await api("/past?id="+encodeURIComponent(C.check.id));
+  if(PAST.ok)put("d",dk(C.check.id,"|p"),PAST);else{const o=await get("d",dk(C.check.id,"|p"));if(o)PAST=o}
   if(!PAST.ok){document.getElementById("eq").innerHTML='<p class="err">Couldn\'t load the previous checks.</p><button class="btn line small" id="pr">Try again</button>';document.getElementById("pr").onclick=loadPast;return}
   equip();
   const body=PAST.items.filter(i=>/bodywork|exterior/i.test(i.label)),bh=body.flatMap(i=>i.hist).sort((a,b)=>b.at.localeCompare(a.at));
@@ -173,12 +289,12 @@ function equip(){
     e.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{const m=D.items[id]=D.items[id]||{note:""};m.a=m.a===b.dataset.v?"":b.dataset.v;equip();touch()});
     const n=e.querySelector("[data-n]");if(n)n.oninput=()=>{D.items[id].note=n.value;touch()}});
 }
-function shots(std,last){
-  const box=document.getElementById("shots"),k=C.check;
-  box.innerHTML=C.slots.map(s=>{const o=s.std?std:last,u=o&&o.photos[s.id],n=k.photos[s.id];return `<div class="shot"><div class="t"><span>${esc(s.label)}</span>${s.req?"":'<span class="muted">Optional</span>'}</div><div class="pair ${u?"":"one"}">
-   ${u?`<div><button class="ph" data-zoom="${esc(u)}"><img src="${esc(u)}" alt="${esc(s.label)} before"></button><div class="cap">${esc(fD(o.day))}</div></div>`:""}
-   <div><button class="ph take" data-slot="${esc(s.id)}">${n?`<img src="${esc(n)}" alt="${esc(s.label)} now">`:"📷 Take photo"}</button><div class="cap">${n?"Today. Tap to retake":"Today"}</div></div></div></div>`}).join("");
-  box.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>pick(f=>upload(f,b.dataset.slot,b,r=>{k.photos[b.dataset.slot]=r.url;b.innerHTML="";const i=new Image();i.src=r.url;i.alt="Photo now";b.appendChild(i);b.nextElementSibling.textContent="Today. Tap to retake"})));
+function shots(){
+  const std=C.first,last=C.prev||C.first,box=document.getElementById("shots"),k=C.check;
+  box.innerHTML=C.slots.map(s=>{const o=s.std?std:last,u=o&&o.photos[s.id],ut=u&&(o.thumbs||{})[s.id]||u,n=T[s.id]||(k.thumbs||{})[s.id]||k.photos[s.id];return `<div class="shot"><div class="t"><span>${esc(s.label)}</span>${s.req?"":'<span class="muted">Optional</span>'}</div><div class="pair ${u?"":"one"}">
+   ${u?`<div><button class="ph" data-zoom="${esc(u)}"><img src="${esc(ut)}" alt="${esc(s.label)} before"></button><div class="cap">${esc(fD(o.day))}</div></div>`:""}
+   <div><button class="ph take" data-slot="${esc(s.id)}">${n==="x"?"✓ Photo taken":n?`<img src="${esc(n)}" alt="${esc(s.label)} now">`:"📷 Take photo"}</button><div class="cap">${n?"Today. Tap to retake":"Today"}</div></div></div></div>`}).join("");
+  box.querySelectorAll("[data-slot]").forEach(b=>b.onclick=()=>camera(C.slots.find(s=>s.id===b.dataset.slot).label,{slot:b.dataset.slot}));
 }
 function scores(std){
   const box=document.getElementById("scores");
@@ -192,12 +308,12 @@ function scores(std){
 const WHERE=["Front","Passenger side","Back","Driver side","Roof","Wheels","Windscreen or glass","Cab","Load area"];
 function marks(){
   const box=document.getElementById("marks");
-  box.innerHTML=D.marks.map((m,i)=>m.foundIn?`<div class="mark ${m.repaired?"fixed":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img src="${esc(m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.first?"Already there at the first check":"Found"} ${esc(fD(m.foundDay))}</div><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-fix="${i}" style="width:20px;height:20px" ${m.repaired?"checked":""}> Repaired</label></div></div>`
-   :`<div class="mark new"><button class="ph take" data-mp="${i}">${m.url?`<img src="${esc(m.url)}" alt="Mark">`:"📷 Photo"}</button><div class="b"><select data-w="${i}" aria-label="Where"><option value="">Where is it?</option>${WHERE.map(w=>`<option ${m.where===w?"selected":""}>${w}</option>`).join("")}</select><input style="margin-top:6px" data-t="${i}" aria-label="What is it" placeholder="Dent above the wheel arch" value="${esc(m.note)}"><button class="btn red small" style="margin-top:6px" data-rm="${i}">Remove</button></div></div>`).join("")||'<p class="muted">None recorded.</p>';
+  box.innerHTML=D.marks.map((m,i)=>m.foundIn?`<div class="mark ${m.repaired?"fixed":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img src="${esc(m.thumb||m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.first?"Already there at the first check":"Found"} ${esc(fD(m.foundDay))}</div><label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" data-fix="${i}" style="width:20px;height:20px" ${m.repaired?"checked":""}> Repaired</label></div></div>`
+   :`<div class="mark new"><button class="ph take" data-mp="${i}">${T[m.id]==="x"?"✓ Taken":T[m.id]||m.url?`<img src="${esc(T[m.id]||m.thumb||m.url)}" alt="Mark">`:"📷 Photo"}</button><div class="b"><select data-w="${i}" aria-label="Where"><option value="">Where is it?</option>${WHERE.map(w=>`<option ${m.where===w?"selected":""}>${w}</option>`).join("")}</select><input style="margin-top:6px" data-t="${i}" aria-label="What is it" placeholder="Dent above the wheel arch" value="${esc(m.note)}"><button class="btn red small" style="margin-top:6px" data-rm="${i}">Remove</button></div></div>`).join("")||'<p class="muted">None recorded.</p>';
   const on=(a,ev,f)=>box.querySelectorAll("["+a+"]").forEach(e=>e[ev]=()=>f(D.marks[Number(e.getAttribute(a))],e,Number(e.getAttribute(a))));
   on("data-fix","onchange",(m,e)=>{m.repaired=e.checked;marks();touch()});on("data-w","onchange",(m,e)=>{m.where=e.value;touch()});on("data-t","oninput",(m,e)=>{m.note=e.value;touch()});
-  on("data-rm","onclick",(m,e,i)=>{D.marks.splice(i,1);marks();touch()});
-  on("data-mp","onclick",(m,e)=>pick(f=>upload(f,"",e,r=>{m.photo=r.key;m.url=r.url;marks();touch()})));
+  on("data-rm","onclick",(m,e,i)=>{D.marks.splice(i,1);delete T[m.id];for(const o of Q.filter(o=>o!==Q.busy&&o.mark===m.id)){Q.splice(Q.indexOf(o),1);drop("p",o.id)}marks();touch()});
+  on("data-mp","onclick",m=>camera("The mark, close up",{mark:m.id}));
 }
 function sign(){
   const c=document.getElementById("sig");if(!c||!c.clientWidth||c._on)return;c._on=1;c.width=c.clientWidth;c.height=150;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,150);x.lineWidth=2.2;x.lineCap="round";
@@ -207,20 +323,26 @@ function sign(){
   document.getElementById("sigC").onclick=()=>{x.fillRect(0,0,c.width,150);D.signature="";touch()};
 }
 async function finish(){
-  if(upN)return alert("A photo is still sending. Give it a moment.");
-  const b=document.getElementById("fin");b.disabled=true;clearTimeout(timer);if(saving)await saving;dirty=false;
-  const r=await api("/finish",{json:{id:C.check.id,data:D}});b.disabled=false;
-  const n=document.getElementById("needBox");
-  if(!r.ok){dirty=true;save();n.innerHTML=`<div class="card" style="border-color:#e5b8b4"><h2 class="err">${r.missing?"Still to do":"Couldn't finish"}</h2>${r.missing?`<ul class="need">${r.missing.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:`<p>${esc(r.error)}</p>`}</div>`;n.scrollIntoView({behavior:"smooth",block:"center"});return}
-  location.reload();
+  const b=document.getElementById("fin"),n=document.getElementById("needBox"),say=(h,t)=>{n.innerHTML=`<div class="card" style="border-color:#e5b8b4"><h2 class="err">${h}</h2>${t}</div>`;n.scrollIntoView({behavior:"smooth",block:"center"})};
+  b.disabled=true;
+  if(Q.length){pump();for(let i=0;i<60&&Q.length&&pumping;i++)await new Promise(z=>setTimeout(z,500))}
+  if(Q.length){b.disabled=false;return say("Photos still to send",`<p>${Q.length} photo${Q.length>1?"s are":" is"} safe on this phone but not sent yet. Press Finish again when you have signal.</p>`)}
+  clearTimeout(timer);while(saving)await saving;
+  const rev=uid();known.push(rev);dirty=true;await keep();const r=await api("/finish",{json:{id:C.check.id,data:D,rev,known}});b.disabled=false;
+  if(r.ok){dirty=false;const id=C.check.id;C=null;await forget(id);return location.reload()}
+  if(r.conflict&&!known.includes(r.rev))return clash(r.rev);
+  if(r.conflict)return finish();
+  dirty=true;save();
+  if(!r._status){const o=await api("/one?id="+encodeURIComponent(C.check.id));if(o.ok&&o.check.status==="done")return location.reload();return say("No signal","<p>Everything is safe on this phone. Press Finish again when you have signal.</p>")}
+  say(r.missing?"Still to do":"Couldn't finish",r.missing?`<ul class="need">${r.missing.map(m=>`<li>${esc(m)}</li>`).join("")}</ul>`:`<p>${esc(r.error)}</p>`);
 }
 
 /* ───────── a finished check, and a van's history ───────── */
 const card=(k,defs,slots,std)=>`<div class="card"><h2>${esc(fD(k.day))} ${k.kind==="first"?'<span class="pill ok">First check, sets the standard</span>':""}</h2><p class="muted">${esc([k.driverName||"No driver","checked by "+k.by,k.mileage?Number(k.mileage).toLocaleString()+" miles":""].filter(Boolean).join(" · "))}</p>
   <div>${defs.map(s=>{const x=k.scores[s.id]||{};return `<div class="h"><span class="x">${esc(s.label)}${x.note?` <span class="muted">${esc(x.note)}</span>`:""}</span><span class="pill ${k.below.includes(s.id)?"bad":""}">${x.s||"–"} / 5${k.below.includes(s.id)&&std?` (standard ${std.scores[s.id].s})`:""}</span></div>`}).join("")}</div>
   <h2 style="margin-top:14px">Kit on board</h2>${Object.values(k.items).map(i=>`<div class="h"><span class="x">${esc(i.label)}${i.note?` <span class="muted">${esc(i.note)}</span>`:""}${i.lastHad?`<div class="err">${esc(i.lastHad.by)} said it was there on ${esc(fDD(i.lastHad.at))} (${esc(SRC[i.lastHad.src])})</div>`:""}</span><span class="pill ${i.a==="missing"?"bad":i.a==="here"?"ok":""}">${i.a==="missing"?"Missing":i.a==="here"?"Here":"Not needed"}</span></div>`).join("")||'<p class="muted">Not recorded.</p>'}
-  <h2 style="margin-top:14px">Marks</h2>${k.marks.map(m=>`<div class="mark ${m.repaired?"fixed":m.foundIn===k.id&&!m.first?"new":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img loading="lazy" src="${esc(m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.repaired?"Repaired":m.first?"Already there at the first check":m.foundIn===k.id?"New. Van driven since the last check by "+esc(m.driverNames.join(", ")||"nobody on record"):"Found "+esc(fD(m.foundDay))}</div></div></div>`).join("")||'<p class="muted">None.</p>'}
-  <h2 style="margin:14px 0 8px">Photos</h2><div class="shots">${slots.filter(s=>k.photos[s.id]).map(s=>`<div><button class="ph" data-zoom="${esc(k.photos[s.id])}"><img loading="lazy" src="${esc(k.photos[s.id])}" alt="${esc(s.label)}"></button><div class="cap">${esc(s.label)}</div></div>`).join("")}</div>
+  <h2 style="margin-top:14px">Marks</h2>${k.marks.map(m=>`<div class="mark ${m.repaired?"fixed":m.foundIn===k.id&&!m.first?"new":""}">${m.url?`<button class="ph" data-zoom="${esc(m.url)}"><img loading="lazy" src="${esc(m.thumb||m.url)}" alt="Mark"></button>`:""}<div class="b"><b>${esc(m.where||"Mark")}</b><div>${esc(m.note)}</div><div class="muted">${m.repaired?"Repaired":m.first?"Already there at the first check":m.foundIn===k.id?"New. Van driven since the last check by "+esc(m.driverNames.join(", ")||"nobody on record"):"Found "+esc(fD(m.foundDay))}</div></div></div>`).join("")||'<p class="muted">None.</p>'}
+  <h2 style="margin:14px 0 8px">Photos</h2><div class="shots">${slots.filter(s=>k.photos[s.id]).map(s=>`<div><button class="ph" data-zoom="${esc(k.photos[s.id])}"><img loading="lazy" src="${esc((k.thumbs||{})[s.id]||k.photos[s.id])}" alt="${esc(s.label)}"></button><div class="cap">${esc(s.label)}</div></div>`).join("")}</div>
   ${k.note?`<h2 style="margin-top:14px">Notes</h2><p style="white-space:pre-wrap">${esc(k.note)}</p>`:""}${k.driverPresent?`<p class="muted">The driver was there${k.signature?" and signed:":"."}</p>${k.signature?`<img alt="Driver's signature" style="max-width:260px;border:1px solid var(--line);border-radius:8px" src="${esc(k.signature)}">`:""}`:""}</div>`;
 function view(){
   document.getElementById("title").textContent=C.reg;

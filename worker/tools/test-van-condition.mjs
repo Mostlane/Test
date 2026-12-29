@@ -89,6 +89,22 @@ const d = await call("Dee", "POST", "/start", { reg: "AA11 AAA" }); await allSho
 await call("Dee", "POST", "/finish", { id: d.id, data: { scores: scores(4), items: D1.items, marks: [{ id: "m1", repaired: true }, { id: "m2" }] } });
 const e2 = await call("Dee", "POST", "/start", { reg: "CC33 CCC" }); await up(e2.id, "front"); const before = files.size; await call("Dee", "POST", "/delete", { id: e2.id });
 ok("deleting a draft removes its photos only", files.size === before - 1);
+{ // work kept on a phone and sent late
+  const id = (await call("Dee", "POST", "/start", { reg: "CC33CCC" })).id;
+  const save = (note, rev, known) => call("Dee", "POST", "/save", { id, data: { note }, rev, known });
+  ok("a save carries the phone's own mark", (await save("one", "r1", [""])).ok && (await call("Dee", "GET", "/one?id=" + id)).check.rev === "r1");
+  ok("the same phone carries on", (await save("two", "r2", ["", "r1"])).ok);
+  const c = await save("old phone", "x1", ["", "r1"]);
+  ok("work from a phone that hasn't seen the newest save never overwrites it", c._s === 409 && c.conflict && c.rev === "r2" && (await call("Dee", "GET", "/one?id=" + id)).check.note === "two");
+  ok("finishing from it is refused the same way", (await call("Dee", "POST", "/finish", { id, data: { note: "old" }, rev: "x2", known: [""] })).conflict === true);
+  ok("chosen on purpose, it goes in", (await save("old phone", "x1", ["", "r1", "r2"])).ok);
+  const send = async (pid, th) => { const f = new FormData(); f.append("id", id); f.append("slot", "front"); f.append("pid", pid); f.append("file", new Blob(["pic"], { type: "image/jpeg" }), "p.jpg"); if (th) f.append("thumb", new Blob(["sm"], { type: "image/jpeg" }), "t.jpg"); return call("Dee", "POST", "/upload", f); };
+  const n = files.size, a = await send("shot-0001", true), z = await send("shot-0001", true);
+  ok("a photo sent twice after a lost reply is kept once, with its small copy", a.key === z.key && files.size === n + 2 && files.has(a.key + ".thumb"));
+  const b = await send("shot-0002"), u = new URL(b.thumb), r = await handle(new Request(u), env, {}, u, null);
+  ok("a photo with no small copy still shows", r.status === 200 && Buffer.from(await r.arrayBuffer()).toString() === "pic");
+  await call("Dee", "POST", "/delete", { id });
+}
 env.__vcNow = "2027-10-05T09:00:00Z"; const e = await call("Dee", "POST", "/start", { reg: "AA11 AAA" }); o = await call("Dee", "GET", "/one?id=" + e.id);
 ok("a repaired mark stops carrying forward", o.check.marks.map(m => m.id).join() === "m2");
 ok("history lists finished checks, newest first", (await call("Dee", "GET", "/history?reg=AA11AAA")).checks.map(x => x.day).join() === "2027-07-05,2027-04-05,2027-01-11");
