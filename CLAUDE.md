@@ -330,6 +330,42 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
 - **Test:** `node worker/tools/test-auth-gates.mjs` (mock D1/R2, 21 cases) — run it
   after touching any of the above.
 
+## Pay rates and project money never reach an engineer (29 Dec 2026)
+Jamie: "stop it sending [the contract value] to engineers" and "I don't want engineers rates to be shown in the app
+either as I don't want them showing each other". **Rule: no pay rate (per hour, per day, pence a mile, overtime
+multiplier, price per job) and no hours-turned-into-pounds is SENT TO or shown on an engineer's own screen — not even
+their own.** "Engineer" here = anyone who is not Full Access and not office staff (`lib/auth.js canSeeMoney`). The one
+figure a self-employed engineer sees is the TOTAL of their own invoice (invoice card, invoice rows, the one-off
+"hours locked in" pop-up, and the invoice PDF itself — an invoice has to say what it is for), plus their own receipts.
+Tests: `test-project-money.mjs` (12), and cases in `test-labour-money.mjs`, `test-labour-switch.mjs`,
+`test-labour-extras.mjs`, `test-auth-sessions.mjs`.
+- **timesheets.js** — `ownSettings(eff)` is what GET `/ts/me` sends: `rate`, `pencePerMile`, `overtimeMult` are removed,
+  `hasRate` + `overtime` (true/false) added. `hoursOnly(totals)` is what GET/POST `/ts/my` send (no labour, otRate,
+  otPay, leavePay, mileagePay, total). **POST `/ts/invoice` no longer takes a `rate`** — it used to SAVE one sent with
+  the request into the rate store Daily Labour pays from (an engineer could set their own pay rate through it).
+- **labour.js `myWeek`** — `money` is `{ total, expenses }` only (approved week, self-employed); no `rate`/`otMult`, no
+  per-day `pay`/`fuel`/`price`. Same for anyone opening the page for someone with `?user=`.
+- **users.js** — `PAY_KEYS` (hourlyRate, overtimeRate, dayRate, travelRate, pencePerMile on `users.profile`, the old
+  Users Admin "Pay & rates" tab) are stripped from every `Profile` unless the caller passes `canSeeMoney` — including
+  the caller's own record. POST `/users` from a caller who isn't sent them KEEPS the stored values (their copy came
+  without them, so a save must not wipe them) and ignores any they send. users-admin.html: `CAN_PAY` → `body.nopay`
+  hides the Pay & rates tab, the pence-per-mile box, the wizard's rate boxes and the "pay rate to set up" flag.
+- **projects-api.js** — `money()` (lazy, per request). `projectView(…, money)` sends `contractValue: null` to anyone
+  else (list, project page, create/update replies); `/project/get` returns `canMoney`; a `contractValue` in
+  `/project/create` or `/project/update` from a non-money caller is ignored (can't change or wipe it);
+  `/project/costs`, `/project/cost`, `/project/cost-delete` need money as well as manage; `/project/visits` drops
+  `cost` for a manager without it. project-hub.html hides the "Update value" button unless `MONEY`.
+- **engineer-timesheet.html** — gone for everyone: the "Your rate: £x/hour · mileage Np/mi" line, the rate entry
+  boxes, the Labour / Mileage pay / Total tiles, per-day Pay / price lines, the "1.5×" text (now "over 8h a day"). The
+  confirm before making an invoice quotes hours, not pounds.
+- **Not changed, on purpose:** the invoice PDF still lists hours and amounts (it is the person's invoice, and is what
+  accounts receive); office staff with the Users permission still get the Pay & rates tab; a Timesheet admin still sees
+  rates in Engineer Timesheets → Settings; directors set rates in Daily Labour → People.
+- **The Users permission is an administrator permission** — its holder can edit any account, including its
+  permissions and staff type. Treat it as director-level trust; it is not a "can add a new starter" permission.
+- **Any new endpoint that returns `effectiveCfg`, a sheet row, `weekTotals` or a `Profile` to the person themselves
+  must go through one of the above, or it will leak a rate.**
+
 ## Auth & sessions (worker lib/auth.js + routes/auth.js + client auth.js)
 - **Session hardening (10 Sep 2026 — from the PWA audit; test
   `node --no-warnings worker/tools/test-auth-sessions.mjs`, 37 cases on a real

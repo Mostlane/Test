@@ -8,6 +8,8 @@
   <title>Users Admin — Mostlane Portal</title>
   <script src="auth.js"></script>
   <style>
+    /* Pay rates are for Full Access and office staff only — hidden (and never sent) for anyone else. */
+    body.nopay #tabs button[data-tab="pay"], body.nopay .section[data-sec="pay"], body.nopay .payonly { display:none !important; }
     * { box-sizing: border-box; }
     :root{
       --bg:#f2f2f7; --card:#fff; --text:#1c1c1e; --text2:#8e8e93; --sep:rgba(60,60,67,.14);
@@ -358,7 +360,7 @@
         <div class="grid2">
           <div><label>Linked vehicle (reg)</label><input id="f_vehicle" /></div>
           <div><label>Fuel card number</label><input id="p_fuelCard" /></div>
-          <div><label>Pence per mile (p)</label><input id="p_pencePerMile" type="number" step="0.1" /></div>
+          <div class="payonly"><label>Pence per mile (p)</label><input id="p_pencePerMile" type="number" step="0.1" /></div>
           <div>
             <label>Fuel payment method</label>
             <select id="p_fuelMethod">
@@ -835,6 +837,8 @@
           alert("Access denied"); location.href = "main.html"; return;
         }
         MY_USERNAME = me.user.Username || "";
+        CAN_PAY = me.user.FullAccess === "Yes" || me.user.StaffType === "office";
+        document.body.classList.toggle("nopay", !CAN_PAY);
         if (me.user.FullAccess === "Yes") { initMenuVis(); const mb=g("managePresetsBtn"); if(mb) mb.style.display=""; }
         loadPresets();
         await loadUsers();
@@ -937,7 +941,7 @@
       const field = (u.StaffType || p.staffType || "field") === "field";
       const selfEmp = /self/i.test(u.EmploymentType || "");
       const m = [];
-      if ((field || selfEmp) && !(p.hourlyRate || p.dayRate)) m.push("pay rate");
+      if (CAN_PAY && (field || selfEmp) && !(p.hourlyRate || p.dayRate)) m.push("pay rate");
       if (field && !u.VehicleAssigned && !p.noVehicle) m.push("vehicle");
       if (field && !p.homePostcode) m.push("home postcode");
       return m;
@@ -1136,6 +1140,8 @@
 
     // ── Block / re-enable a user (full offboard: disable + kill sessions + PO) ─
     let MY_USERNAME = "";
+    // Pay rates: only Full Access and office staff are sent them (server rule), so only they get the fields.
+    let CAN_PAY = false;
     let BLOCK_TARGET = "";
     function refreshBlockBtn(username){
       BLOCK_TARGET = username || "";
@@ -1525,12 +1531,14 @@
         b.innerHTML = `<div style="font-size:13.5px;color:#475569;margin-bottom:6px;">These wire the engineer into van checks, fuel/MPG and route planning. You can skip any and finish them later — they'll show as outstanding.</div>`
           + wizInput("Linked vehicle (registration)", "vehicle", d.vehicle, "text", "e.g. HN73 VFL")
           + wizInput("Home postcode (for route planning)", "homePostcode", d.homePostcode, "text", "e.g. PO15 5RQ")
-          + `<div style="display:flex;gap:10px;"><div style="flex:1;">${wizInput("Fuel card number", "fuelCard", d.fuelCard)}</div><div style="flex:1;">${wizInput("Pence per mile", "pencePerMile", d.pencePerMile, "number", "45")}</div></div>`;
+          + `<div style="display:flex;gap:10px;"><div style="flex:1;">${wizInput("Fuel card number", "fuelCard", d.fuelCard)}</div>${CAN_PAY ? `<div style="flex:1;">${wizInput("Pence per mile", "pencePerMile", d.pencePerMile, "number", "45")}</div>` : ""}</div>`;
       } else if (st.id === "pay") {
         const need = W.staffType === "field" || /self/i.test(W.employment);
-        b.innerHTML = `<div style="font-size:13.5px;color:#475569;margin-bottom:6px;">${need ? "A pay rate is used for timesheets <b>and</b> job costing — without it their on-site time can't be costed." : "Optional for office staff."} You can skip and add it later.</div>`
+        b.innerHTML = (CAN_PAY
+          ? `<div style="font-size:13.5px;color:#475569;margin-bottom:6px;">${need ? "A pay rate is used for timesheets <b>and</b> job costing — without it their on-site time can't be costed." : "Optional for office staff."} You can skip and add it later.</div>`
           + `<div style="display:flex;gap:10px;"><div style="flex:1;">${wizInput("Hourly rate (£)", "hourlyRate", d.hourlyRate, "number", "e.g. 18")}</div><div style="flex:1;">${wizInput("Day rate (£)", "dayRate", d.dayRate, "number")}</div></div>`
           + `<div style="display:flex;gap:10px;"><div style="flex:1;">${wizInput("Overtime rate (£)", "overtimeRate", d.overtimeRate, "number")}</div><div style="flex:1;">${wizInput("Travel / mileage rate (£)", "travelRate", d.travelRate, "number")}</div></div>`
+          : `<div style="font-size:13.5px;color:#475569;margin-bottom:6px;">A director adds the pay rate.</div>`)
           + wizInput("Holiday allowance (days per year)", "holidayAllowance",
               (d.holidayAllowance != null && d.holidayAllowance !== "") ? d.holidayAllowance : (/self/i.test(W.employment) ? "0" : String(DEFAULT_HOL_ALLOWANCE)),
               "number", "e.g. 28")
@@ -1592,7 +1600,7 @@
     }
     function wizGaps() {
       const d = W.d, field = W.staffType === "field", self = /self/i.test(W.employment), m = [];
-      if ((field || self) && !(d.hourlyRate || d.dayRate)) m.push("Pay rate");
+      if (CAN_PAY && (field || self) && !(d.hourlyRate || d.dayRate)) m.push("Pay rate");
       if (field && !d.vehicle) m.push("Linked vehicle");
       if (field && !d.homePostcode) m.push("Home postcode");
       if (field && !d.fuelCard) m.push("Fuel card");

@@ -9542,7 +9542,7 @@ function computeTodo(p, data, fileCount, valuation) {
   }
   return out;
 }
-function projectView(row, data, fileCount, valuation) {
+function projectView(row, data, fileCount, valuation, money3) {
   return {
     id: row.id,
     number: row.number,
@@ -9561,7 +9561,7 @@ function projectView(row, data, fileCount, valuation) {
     fromExisting: data.fromExisting || null,
     required: data.required || {},
     sitelog: data.sitelog || { rules: "", visitorRules: "", companies: [] },
-    contractValue: data.contractValue ?? null,
+    contractValue: money3 ? data.contractValue ?? null : null,
     links: normLinks(data.links),
     costingKey: data.links && data.links.costingKey || normName2(row.name),
     visibleTo: Array.isArray(data.visibleTo) ? data.visibleTo : [],
@@ -9665,6 +9665,11 @@ async function handle7(request, env, ctx, url, sess) {
   const canManage2 = perms.FullAccess === "Yes" || perms.ProjectsAdmin === "Yes";
   if (!canView) return error("Forbidden", 403, env, request);
   await ensureTables(env);
+  let _money = null;
+  const money3 = async () => {
+    if (_money === null) _money = perms.FullAccess === "Yes" || await canSeeMoney(env, tenantId, me);
+    return _money;
+  };
   const fileCountFor = async (pid) => {
     const r = await db.prepare("SELECT COUNT(*) AS n FROM project_files WHERE tenant_id=? AND project_id=?").bind(db.tenantId, pid).first();
     return r ? Number(r.n) || 0 : 0;
@@ -9697,7 +9702,8 @@ async function handle7(request, env, ctx, url, sess) {
     const counts = {};
     const { results: fc } = await db.prepare("SELECT project_id, COUNT(*) AS n FROM project_files WHERE tenant_id=? GROUP BY project_id").bind(db.tenantId).all();
     for (const r of fc || []) counts[r.project_id] = Number(r.n) || 0;
-    let items = (results || []).filter((row) => canSeeProject(parse2(row), me, canManage2)).map((row) => projectView(row, parse2(row), counts[row.id] || 0));
+    const mny = await money3();
+    let items = (results || []).filter((row) => canSeeProject(parse2(row), me, canManage2)).map((row) => projectView(row, parse2(row), counts[row.id] || 0, null, mny));
     if (status) items = items.filter((p) => (p.status || "live") === status);
     return json({ ok: true, projects: items }, {}, env, request);
   }
@@ -9707,7 +9713,8 @@ async function handle7(request, env, ctx, url, sess) {
     const data = parse2(row);
     if (!canSeeProject(data, me, canManage2)) return error("Project not found", 404, env, request);
     if (canManage2) ctx?.waitUntil(pushSiteToPO(env, row.name));
-    return json({ ok: true, project: projectView(row, data, await fileCountFor(row.id), await linkedValuation(db, row.id)), canManage: canManage2 }, {}, env, request);
+    const mny = await money3();
+    return json({ ok: true, project: projectView(row, data, await fileCountFor(row.id), await linkedValuation(db, row.id), mny), canManage: canManage2, canMoney: mny }, {}, env, request);
   }
   if (path === "/project/create" && method === "POST") {
     if (!canManage2) return error("Forbidden", 403, env, request);
@@ -9721,7 +9728,7 @@ async function handle7(request, env, ctx, url, sess) {
     const required = {};
     for (const dt of DOC_TYPES) required[dt.key] = bool(b.required && b.required[dt.key]);
     const companies = Array.isArray(b.sitelog && b.sitelog.companies) ? b.sitelog.companies.map((s) => String(s || "").trim()).filter(Boolean).slice(0, 60) : [];
-    const contractValue = b.contractValue != null && b.contractValue !== "" ? Number(b.contractValue) : null;
+    const contractValue = await money3() && b.contractValue != null && b.contractValue !== "" ? Number(b.contractValue) : null;
     const now2 = (/* @__PURE__ */ new Date()).toISOString();
     const id = newId("PRJ");
     const data = {
@@ -9766,7 +9773,7 @@ async function handle7(request, env, ctx, url, sess) {
     } catch {
     }
     const row = await getRow(id);
-    return json({ ok: true, id, project: projectView(row, parse2(row), 0) }, {}, env, request);
+    return json({ ok: true, id, project: projectView(row, parse2(row), 0, null, await money3()) }, {}, env, request);
   }
   if (path === "/project/update" && method === "POST") {
     if (!canManage2) return error("Forbidden", 403, env, request);
@@ -9791,7 +9798,7 @@ async function handle7(request, env, ctx, url, sess) {
     }
     const oldKey = data.links && data.links.costingKey || normName2(oldName);
     const newKey = normName2(name);
-    if (b.contractValue !== void 0) {
+    if (b.contractValue !== void 0 && await money3()) {
       data.contractValue = b.contractValue === null || b.contractValue === "" ? null : Number(b.contractValue);
       const key = newKey || oldKey;
       await setProjFinValue(env, tenantId, key, data.contractValue, name);
@@ -9859,7 +9866,7 @@ async function handle7(request, env, ctx, url, sess) {
       }
     }
     const fresh = await getRow(row.id);
-    return json({ ok: true, project: projectView(fresh, parse2(fresh), await fileCountFor(row.id), await linkedValuation(db, row.id)) }, {}, env, request);
+    return json({ ok: true, project: projectView(fresh, parse2(fresh), await fileCountFor(row.id), await linkedValuation(db, row.id), await money3()) }, {}, env, request);
   }
   if (path === "/project/link" && method === "POST") {
     if (!canManage2) return error("Forbidden", 403, env, request);
@@ -10318,6 +10325,10 @@ async function handle7(request, env, ctx, url, sess) {
       }
     }
     let visits = Array.from(visitMap.values()).sort((a, b) => (b.date + b.user).localeCompare(a.date + a.user));
+    if (canManage2 && !await money3()) visits = visits.map((v) => {
+      const { cost, rate, amount, ...rest } = v;
+      return rest;
+    });
     if (!canManage2) {
       visits = visits.filter((v) => v.user.toLowerCase() === meLower || normId3(v.user) === meNorm).map((v) => {
         const { cost, rate, amount, ...rest } = v;
@@ -10355,7 +10366,7 @@ async function handle7(request, env, ctx, url, sess) {
     return json({ ok: true, canManage: canManage2, jobs, visits, perUser }, {}, env, request);
   }
   if (path === "/project/costs" && method === "GET") {
-    if (!canManage2) return json({ ok: true, costs: [], canManage: false }, {}, env, request);
+    if (!canManage2 || !await money3()) return json({ ok: true, costs: [], canManage: false }, {}, env, request);
     const pid = url.searchParams.get("id") || "";
     if (!await getRow(pid)) return error("Project not found", 404, env, request);
     const { results } = await env.DB.prepare(
@@ -10377,7 +10388,7 @@ async function handle7(request, env, ctx, url, sess) {
     return json({ ok: true, costs: rows, canManage: canManage2 }, {}, env, request);
   }
   if (path === "/project/cost" && method === "POST") {
-    if (!canManage2) return error("Forbidden", 403, env, request);
+    if (!canManage2 || !await money3()) return error("Forbidden", 403, env, request);
     const b = await request.json().catch(() => ({}));
     const row = await getRow(String(b.id || ""));
     if (!row) return error("Project not found", 404, env, request);
@@ -10427,7 +10438,7 @@ async function handle7(request, env, ctx, url, sess) {
     return json({ ok: true, id, amount }, {}, env, request);
   }
   if (path === "/project/cost-delete" && method === "POST") {
-    if (!canManage2) return error("Forbidden", 403, env, request);
+    if (!canManage2 || !await money3()) return error("Forbidden", 403, env, request);
     const b = await request.json().catch(() => ({}));
     const id = String(b.costId || "");
     if (!id) return error("costId required", 400, env, request);
@@ -15636,11 +15647,6 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
         o.priceN = c.priceN;
         tot.priceN += c.priceN;
       }
-      if (showMoney && fd && PAID(fd.status)) {
-        o.pay = fd.pay;
-        o.fuel = fd.fuel || 0;
-        if (fd.price) o.price = fd.price;
-      }
     } else if (d && d.status === "none") {
       o.state = "none";
       const ab = absenceOf(d);
@@ -15667,18 +15673,7 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
     out.push(o);
   }
   tot.miles = Math.round(tot.miles * 10) / 10;
-  const money3 = showMoney ? {
-    rate: frow.rate || null,
-    rateType: frow.rateType || "hour",
-    otMult: frow.otMult || 0,
-    pay: frow.pay || 0,
-    otPay: frow.otPay || 0,
-    leavePay: frow.leavePay || 0,
-    fuel: frow.fuel || 0,
-    price: frow.price || 0,
-    expenses: frow.expenses || 0,
-    total: invoiceTotal(frow)
-  } : null;
+  const money3 = showMoney ? { total: invoiceTotal(frow), expenses: frow.expenses || 0 } : null;
   const recs = /* @__PURE__ */ new Map();
   for (const r of await receiptsIn(env, tid, { week: monday, username })) recs.set(r.id, r);
   for (const r of await receiptsIn(env, tid, { dayFrom: from, dayTo: to, username })) recs.set(r.id, r);
@@ -19695,6 +19690,24 @@ function weekTotals(days, eff) {
     total: labour != null ? r22(labour + mileagePay) : null
   };
 }
+function hoursOnly(t) {
+  if (!t) return t;
+  return {
+    paidMins: t.paidMins,
+    hours: t.hours,
+    normalHours: t.normalHours,
+    otHours: t.otHours,
+    leaveHours: t.leaveHours,
+    miles: t.miles,
+    milesClaimed: t.milesClaimed,
+    milesDeducted: t.milesDeducted,
+    daysWorked: t.daysWorked
+  };
+}
+function ownSettings(eff) {
+  const { rate, pencePerMile, overtimeMult, ...rest } = eff;
+  return { ...rest, hasRate: !!rate, overtime: eff.rateType !== "day" && overtimeMult > 0 };
+}
 async function missingLeaveHours(env, tid, username, monday, days) {
   const from = monday, to = weekDays3(monday)[6];
   const leave = (await approvedLeaveInRange(env, tid, from, to, username))[username] || {};
@@ -20920,8 +20933,7 @@ async function handle12(request, env, ctx, url, sess) {
     return json({
       ok: true,
       name: displayName(u),
-      ...eff,
-      rate: eff.rate,
+      ...ownSettings(eff),
       nextInvoice: next,
       basePostcode: String(cfg.defaults.basePostcode || "PO15 5RQ").toUpperCase(),
       canSetNumber: !invCount || Number(invCount.n) === 0,
@@ -21035,7 +21047,7 @@ async function handle12(request, env, ctx, url, sess) {
       remindersOn: remindersEnabled(cfg),
       due: { at: gaps.dueAt, label: gaps.dueLabel, overdue: gaps.overdue },
       missingHours: gaps.missing,
-      totals: weekTotals(am.days, eff),
+      totals: hoursOnly(weekTotals(am.days, eff)),
       autoMileage: am.auto,
       commuteByDate: commuteMap(am.days),
       invoice: inv ? {
@@ -21087,7 +21099,7 @@ async function handle12(request, env, ctx, url, sess) {
     ).bind(tid, monday, me, JSON.stringify({ days }), (/* @__PURE__ */ new Date()).toISOString()).run();
     await materialiseTimesheet(env, tid, me, monday, days);
     const amSave = await applyAutoMileage(env, tid, me, monday, days, eff, cfg.defaults.basePostcode);
-    return json({ ok: true, week: monday, days, totals: weekTotals(amSave.days, eff), autoMileage: amSave.auto, commuteByDate: commuteMap(amSave.days) }, {}, env, request);
+    return json({ ok: true, week: monday, days, totals: hoursOnly(weekTotals(amSave.days, eff)), autoMileage: amSave.auto, commuteByDate: commuteMap(amSave.days) }, {}, env, request);
   }
   if (sub === "/day" && method === "GET") {
     const who = await viewUser();
@@ -21608,17 +21620,8 @@ async function handle12(request, env, ctx, url, sess) {
       if (!r.ok) return error(r.error, r.status || 400, env, request);
       return json({ ok: true, number: r.number, total: r.total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", r.key) }, {}, env, request);
     }
-    if (b.rate != null) {
-      const n = parseFloat(b.rate);
-      if (isFinite(n) && n > 0) {
-        const mine = cfg.byUser[me] || (cfg.byUser[me] = {});
-        mine.rate = n;
-        if (b.rateType === "day" || b.rateType === "hour") mine.rateType = b.rateType;
-        await saveCfg3(env, tid, cfg);
-      }
-    }
     const eff = effectiveCfg(cfg, u);
-    if (!eff.rate) return error("No pay rate set \u2014 enter your rate first.", 400, env, request);
+    if (!eff.rate) return error("No pay rate is set for you yet \u2014 ask the office to add it, then send your invoice.", 400, env, request);
     const { days } = await loadWeek(env, tid, me, monday);
     const amInv = await applyAutoMileage(env, tid, me, monday, days, eff, cfg.defaults.basePostcode);
     const daysEff = amInv.days;
@@ -44636,6 +44639,7 @@ init_tenantdb();
 init_email();
 init_complianceaccess();
 var WELCOME_TOKEN_HOURS = 72;
+var PAY_KEYS = ["hourlyRate", "overtimeRate", "dayRate", "travelRate", "pencePerMile"];
 async function requireAdmin(env, request) {
   const sess = await requireSession(env, request);
   if (!sess) return { err: error("Not authenticated", 401, env, request) };
@@ -44722,7 +44726,8 @@ async function handle20(request, env, ctx, url, sess) {
     const user = await db.prepare("SELECT * FROM users WHERE tenant_id = ? AND username = ?").bind(db.tenantId, username).first();
     if (!user) return json({ found: false }, {}, env, request);
     const perms = await permissionsFor(env, tenantId, username);
-    return json({ found: true, user: shapeUser2(user, perms, await profileLevelFor(username)) }, {}, env, request);
+    const pay = !!sess && await canSeeMoney(env, tenantId, sess.user.username);
+    return json({ found: true, user: shapeUser2(user, perms, await profileLevelFor(username), pay) }, {}, env, request);
   }
   if (path === "/users" && request.method === "GET") {
     const [{ results }, { results: permRows }] = await Promise.all([
@@ -44740,7 +44745,8 @@ async function handle20(request, env, ctx, url, sess) {
     });
     const out = [];
     const lvl = await profileLevelFor("");
-    for (const u of rows) out.push(shapeUser2(u, permMap[u.username] || {}, sess && u.username === sess.user.username ? "full" : lvl));
+    const pay = !!sess && await canSeeMoney(env, tenantId, sess.user.username);
+    for (const u of rows) out.push(shapeUser2(u, permMap[u.username] || {}, sess && u.username === sess.user.username ? "full" : lvl, pay));
     out.sort(orderUsers);
     return json({ Users: out }, {}, env, request);
   }
@@ -44798,6 +44804,19 @@ async function handle20(request, env, ctx, url, sess) {
     const isNewUser = !already;
     if (b.Profile && typeof b.Profile === "object" && b.Profile.complianceAccess != null) {
       b.Profile.complianceAccess = sanitizeComplianceAccess(b.Profile.complianceAccess);
+    }
+    if (b.Profile && typeof b.Profile === "object" && !await canSeeMoney(env, tenantId, gate2.sess.user.username)) {
+      let old = {};
+      try {
+        const r0 = await db.prepare("SELECT profile FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first();
+        old = r0 && r0.profile ? JSON.parse(r0.profile) : {};
+      } catch {
+        old = {};
+      }
+      for (const k of PAY_KEYS) {
+        if (old[k] !== void 0) b.Profile[k] = old[k];
+        else delete b.Profile[k];
+      }
     }
     const profileJson = b.Profile && typeof b.Profile === "object" ? JSON.stringify(b.Profile) : null;
     await db.prepare(`
@@ -45082,13 +45101,14 @@ function isClientUser(u) {
     return false;
   }
 }
-function shapeUser2(u, perms, level = "full") {
+function shapeUser2(u, perms, level = "full", pay = false) {
   let profile = {};
   try {
     profile = u.profile ? JSON.parse(u.profile) : {};
   } catch {
     profile = {};
   }
+  if (!pay) for (const k of PAY_KEYS) delete profile[k];
   const standby = profile.standby === true;
   if (level !== "full") {
     const keep = level === "sla" ? ["staffType", "sortOrder", "areas", "clientOrg", "homePostcode", "homeLat", "homeLng", "standby"] : ["staffType", "sortOrder", "areas", "clientOrg"];

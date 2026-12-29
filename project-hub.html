@@ -113,7 +113,7 @@
       return fetch((path.startsWith("http") ? path : API + path), opts);
     }
     const PID = new URLSearchParams(location.search).get("id") || "";
-    let P = null, CAN = false, FIELD = false, RAMS_DOCS = [];
+    let P = null, CAN = false, MONEY = false, FIELD = false, RAMS_DOCS = [];
 
     (async () => {
       try {
@@ -148,7 +148,7 @@
       try { d = await authFetch("/project/get?id=" + encodeURIComponent(PID)).then(r => r.json()); }
       catch { g("wrap").innerHTML = "<p class='muted' style='padding:20px'>Couldn't load — try again.</p>"; return; }
       if (!d || !d.ok) { g("wrap").innerHTML = "<p class='muted' style='padding:20px'>" + esc((d && d.error) || "Project not found.") + "</p>"; return; }
-      P = d.project; CAN = d.canManage;
+      P = d.project; CAN = d.canManage; MONEY = !!d.canMoney;   // MONEY: Full Access or office staff — the contract value is theirs only
       g("hTitle").textContent = P.name;
       // Status selector (admins)
       if (CAN) {
@@ -255,7 +255,7 @@
         return `<a class="btn small ghost" href="${jc}">${BUILD.valuations.open}</a>`
           + ` <button class="btn small" data-valsheet="1" title="Build a line-item valuation sheet with retention + PDF/Excel export">📊 Valuation sheet</button>`
           + (CAN ? ` <button class="btn small ghost" data-docpick="valuations">📎 Add / link</button>` : "")
-          + (CAN ? ` <button class="btn small" data-build="valuations">${P.contractValue ? "Update value" : BUILD.valuations.build}</button>` : ""); }
+          + (CAN && MONEY ? ` <button class="btn small" data-build="valuations">${P.contractValue ? "Update value" : BUILD.valuations.build}</button>` : ""); }
       if (key === "projectDocs") return `<a class="btn small ghost" href="#docsCard" onclick="var el=document.getElementById('docsCardEl');if(el){el.setAttribute('open','');el.scrollIntoView({behavior:'smooth'});}return false;">${CAN ? BUILD.projectDocs.build : "View documents"}</a>`;
       return "";
     }

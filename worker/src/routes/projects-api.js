@@ -23,7 +23,7 @@
 // projectdocs/<tid>/<projectId>/. Project valuations reuse costing's proj_fin.
 
 import { json, error } from "../lib/http.js";
-import { permissionsFor } from "../lib/auth.js";
+import { permissionsFor, canSeeMoney } from "../lib/auth.js";
 import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
 import { signedFileUrl, verifyFileSig } from "../lib/filesign.js";
 import * as sitelogApi from "./sitelog-api.js";
@@ -224,7 +224,9 @@ function computeTodo(p, data, fileCount, valuation) {
   return out;
 }
 
-function projectView(row, data, fileCount, valuation) {
+// `money` = the viewer is Full Access or office staff. Anyone else (an engineer
+// with the Projects permission) is never sent the contract value.
+function projectView(row, data, fileCount, valuation, money) {
   return {
     id: row.id, number: row.number, name: row.name,
     siteClient: row.site_client, siteNumber: row.site_number,
@@ -235,7 +237,7 @@ function projectView(row, data, fileCount, valuation) {
     fromExisting: data.fromExisting || null,
     required: data.required || {},
     sitelog: data.sitelog || { rules: "", visitorRules: "", companies: [] },
-    contractValue: data.contractValue ?? null,
+    contractValue: money ? (data.contractValue ?? null) : null,
     links: normLinks(data.links),
     costingKey: (data.links && data.links.costingKey) || normName(row.name),
     visibleTo: Array.isArray(data.visibleTo) ? data.visibleTo : [],
@@ -334,6 +336,13 @@ export async function handle(request, env, ctx, url, sess) {
   const canManage = perms.FullAccess === "Yes" || perms.ProjectsAdmin === "Yes";
   if (!canView) return error("Forbidden", 403, env, request);
   await ensureTables(env);
+  // Money (contract value, manual costs, rates) is for Full Access and office
+  // staff only — never an engineer, whatever project permission they hold.
+  let _money = null;
+  const money = async () => {
+    if (_money === null) _money = perms.FullAccess === "Yes" || await canSeeMoney(env, tenantId, me);
+    return _money;
+  };
 
   const fileCountFor = async (pid) => {
     const r = await db.prepare("SELECT COUNT(*) AS n FROM project_files WHERE tenant_id=? AND project_id=?").bind(db.tenantId, pid).first();
@@ -361,9 +370,10 @@ export async function handle(request, env, ctx, url, sess) {
     const counts = {};
     const { results: fc } = await db.prepare("SELECT project_id, COUNT(*) AS n FROM project_files WHERE tenant_id=? GROUP BY project_id").bind(db.tenantId).all();
     for (const r of fc || []) counts[r.project_id] = Number(r.n) || 0;
+    const mny = await money();
     let items = (results || [])
       .filter(row => canSeeProject(parse(row), me, canManage))
-      .map(row => projectView(row, parse(row), counts[row.id] || 0));
+      .map(row => projectView(row, parse(row), counts[row.id] || 0, null, mny));
     if (status) items = items.filter(p => (p.status || "live") === status);
     return json({ ok: true, projects: items }, {}, env, request);
   }
@@ -377,7 +387,8 @@ export async function handle(request, env, ctx, url, sess) {
     // Opportunistically heal an existing project whose PO-site push was missed
     // when it was created (idempotent add-only; PO_DB may not be bound yet).
     if (canManage) ctx?.waitUntil(pushSiteToPO(env, row.name));
-    return json({ ok: true, project: projectView(row, data, await fileCountFor(row.id), await linkedValuation(db, row.id)), canManage }, {}, env, request);
+    const mny = await money();
+    return json({ ok: true, project: projectView(row, data, await fileCountFor(row.id), await linkedValuation(db, row.id), mny), canManage, canMoney: mny }, {}, env, request);
   }
 
   // ── Create (the wizard save) ──────────────────────────────────────────────
@@ -394,7 +405,7 @@ export async function handle(request, env, ctx, url, sess) {
     for (const dt of DOC_TYPES) required[dt.key] = bool(b.required && b.required[dt.key]);
     const companies = Array.isArray(b.sitelog && b.sitelog.companies)
       ? b.sitelog.companies.map(s => String(s || "").trim()).filter(Boolean).slice(0, 60) : [];
-    const contractValue = b.contractValue != null && b.contractValue !== "" ? Number(b.contractValue) : null;
+    const contractValue = (await money()) && b.contractValue != null && b.contractValue !== "" ? Number(b.contractValue) : null;
     const now = new Date().toISOString();
     const id = newId("PRJ");
     const data = {
@@ -436,7 +447,7 @@ export async function handle(request, env, ctx, url, sess) {
       ).bind(tenantId, number, name, siteNumber, now).run();
     } catch {}
     const row = await getRow(id);
-    return json({ ok: true, id, project: projectView(row, parse(row), 0) }, {}, env, request);
+    return json({ ok: true, id, project: projectView(row, parse(row), 0, null, await money()) }, {}, env, request);
   }
 
   // ── Update (edit required/status/sitelog/companies/value) ─────────────────
@@ -468,7 +479,7 @@ export async function handle(request, env, ctx, url, sess) {
     // /costing/fin exactly. Rename also moves the fin row to the new key.
     const oldKey = (data.links && data.links.costingKey) || normName(oldName);
     const newKey = normName(name);
-    if (b.contractValue !== undefined) {
+    if (b.contractValue !== undefined && (await money())) {   // only someone who can see it can change it
       data.contractValue = b.contractValue === null || b.contractValue === "" ? null : Number(b.contractValue);
       const key = newKey || oldKey;
       await setProjFinValue(env, tenantId, key, data.contractValue, name);
@@ -543,7 +554,7 @@ export async function handle(request, env, ctx, url, sess) {
       } catch {}
     }
     const fresh = await getRow(row.id);
-    return json({ ok: true, project: projectView(fresh, parse(fresh), await fileCountFor(row.id), await linkedValuation(db, row.id)) }, {}, env, request);
+    return json({ ok: true, project: projectView(fresh, parse(fresh), await fileCountFor(row.id), await linkedValuation(db, row.id), await money()) }, {}, env, request);
   }
 
   // ── Link a built document to the project ──────────────────────────────────
@@ -1012,6 +1023,7 @@ export async function handle(request, env, ctx, url, sess) {
     }
 
     let visits = Array.from(visitMap.values()).sort((a, b) => (b.date + b.user).localeCompare(a.date + a.user));
+    if (canManage && !(await money())) visits = visits.map(v => { const { cost, rate, amount, ...rest } = v; return rest; });
     if (!canManage) {
       // Field/engineer view: only their own visits (match on either username or
       // the dotted form some legacy records carry). Strip every £-carrying
@@ -1051,7 +1063,7 @@ export async function handle(request, env, ctx, url, sess) {
   if (path === "/project/costs" && method === "GET") {
     // £-carrying data — admins only. A non-manager (field engineer) must never
     // see rates or amounts; return an empty list instead of leaking numbers.
-    if (!canManage) return json({ ok: true, costs: [], canManage: false }, {}, env, request);
+    if (!canManage || !(await money())) return json({ ok: true, costs: [], canManage: false }, {}, env, request);
     const pid = url.searchParams.get("id") || "";
     if (!(await getRow(pid))) return error("Project not found", 404, env, request);
     const { results } = await env.DB.prepare(
@@ -1066,7 +1078,7 @@ export async function handle(request, env, ctx, url, sess) {
     return json({ ok: true, costs: rows, canManage }, {}, env, request);
   }
   if (path === "/project/cost" && method === "POST") {
-    if (!canManage) return error("Forbidden", 403, env, request);
+    if (!canManage || !(await money())) return error("Forbidden", 403, env, request);   // hours × rate comes back as £ — money viewers only
     const b = await request.json().catch(() => ({}));
     const row = await getRow(String(b.id || ""));
     if (!row) return error("Project not found", 404, env, request);
@@ -1103,7 +1115,7 @@ export async function handle(request, env, ctx, url, sess) {
     return json({ ok: true, id, amount }, {}, env, request);
   }
   if (path === "/project/cost-delete" && method === "POST") {
-    if (!canManage) return error("Forbidden", 403, env, request);
+    if (!canManage || !(await money())) return error("Forbidden", 403, env, request);
     const b = await request.json().catch(() => ({}));
     const id = String(b.costId || "");
     if (!id) return error("costId required", 400, env, request);
