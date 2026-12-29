@@ -881,6 +881,17 @@ export async function handle(request, env, ctx, url, sess) {
       return d;
     });
     if (!(sess && await canSeeMoney(env, tenantId, sess.user.username))) jobs = jobs.map(stripMoney);
+    // The whole board is for the office. Any other login (an engineer's) is sent
+    // only its own jobs that have been released to it — the same set the engineer's
+    // job list shows — so a job held back until 5pm, or somebody else's day, can't
+    // be read by asking for the list directly.
+    if (!(await canSeeBoard(env, tenantId, sess))) {
+      const me = normId(sess && sess.user && sess.user.username);
+      const mine = new Set(allList
+        .filter(j => assignedList(j).some(a => normId(a) === me) && releaseVisibleNowFor(j, me, allList))
+        .map(j => j.id));
+      jobs = jobs.filter(j => mine.has(j.id));
+    }
     // AI estimate for jobs with no set length — shown as "est.", never saved on the job.
     { const est = await loadAiDurCache(env, tenantId);
       jobs = jobs.map(j => (!(Number(j.durationMinutes) > 0) && est[j.id] != null) ? { ...j, estMinutes: est[j.id] } : j); }
@@ -6462,6 +6473,16 @@ async function userPerms(env, tenantId, sess) {
     "SELECT permission FROM user_permissions WHERE tenant_id = ? AND username = ? AND value = 1"
   ).bind(tenantId, username).all();
   return new Set((results || []).map(r => r.permission));
+}
+// Who is sent the whole job board: Full Access, office staff, or an SLA admin who
+// is not a field engineer. Everyone else gets only their own released jobs.
+export async function canSeeBoard(env, tenantId, sess) {
+  if (!sess || !sess.user) return false;
+  if (await canSeeMoney(env, tenantId, sess.user.username)) return true;
+  let st = "";
+  try { const pr = sess.user.profile; st = String(((typeof pr === "string" ? JSON.parse(pr || "{}") : (pr || {})) || {}).staffType || "").toLowerCase(); } catch {}
+  if (st === "field" || st === "client") return false;
+  return (await userPerms(env, tenantId, sess)).has("SLAAdmin");
 }
 async function isSlaAdmin(env, tenantId, sess) {
   const set = await userPerms(env, tenantId, sess);

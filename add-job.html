@@ -819,16 +819,20 @@ var selectedPhotos = [];
 function shrinkImage(file, maxDim, quality){
   return new Promise(function(resolve){
     if(!file || !/^image\//.test(file.type)){ resolve(null); return; }
+    // Never hang: a phone can stall decoding a photo without ever calling back.
+    // After 8 seconds give up and let the caller send the original instead.
+    var fin=false, done=function(b){ if(fin) return; fin=true; resolve(b); };
+    setTimeout(function(){ done(null); }, 8000);
     var img=new Image(), u=URL.createObjectURL(file);
     img.onload=function(){
       URL.revokeObjectURL(u);
       var w=img.naturalWidth,h=img.naturalHeight,s=Math.min(1,maxDim/Math.max(w,h));
       w=Math.max(1,Math.round(w*s)); h=Math.max(1,Math.round(h*s));
       var cv=document.createElement("canvas"); cv.width=w; cv.height=h;
-      cv.getContext("2d").drawImage(img,0,0,w,h);
-      cv.toBlob(function(b){ resolve(b); },"image/jpeg",quality||0.7);
+      try{ cv.getContext("2d").drawImage(img,0,0,w,h); }catch(e){ done(null); return; }
+      cv.toBlob(function(b){ done(b); },"image/jpeg",quality||0.7);
     };
-    img.onerror=function(){ URL.revokeObjectURL(u); resolve(null); };
+    img.onerror=function(){ URL.revokeObjectURL(u); done(null); };
     img.src=u;
   });
 }

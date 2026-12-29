@@ -151,11 +151,33 @@ async function autoDone(env, tid, task, user, startAt) {
   } catch { return false; }
 }
 
+// Every completion for the tenant in ONE read. statusFor used to ask the database
+// once per task — a person with a couple of hundred tasks waited seconds for the
+// home page's task count. Keys: "<task>|<user>|<period>" and, for shared tasks,
+// "s|<task>|<period>" (the earliest completion by anyone).
+async function loadDoneMap(env, tid) {
+  const map = {};
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT task_id, username, period_key, done_at, done_by FROM admin_task_done WHERE tenant_id=? AND done_at IS NOT NULL ORDER BY done_at"
+    ).bind(tid).all();
+    for (const r of results || []) {
+      map[r.task_id + "|" + r.username + "|" + r.period_key] = r.done_at;
+      const sk = "s|" + r.task_id + "|" + r.period_key;
+      if (!map[sk]) map[sk] = { done_at: r.done_at, done_by: r.done_by };
+    }
+  } catch { return null; }
+  return map;
+}
+
 // Status of one task for one user in its current occurrence.
 async function statusFor(env, tid, task, user, now, doneMap) {
   const occ = occurrence(task, now);
   let manual = null, doneBy = null;
-  if (task.shared) {
+  if (task.shared && doneMap) {
+    const r = doneMap["s|" + task.id + "|" + occ.periodKey];
+    manual = r && r.done_at; doneBy = r && r.done_by;
+  } else if (task.shared) {
     // Collective task: done if ANY assignee has completed it this period. One
     // person pressing Done clears it for the whole office.
     const r = await env.DB.prepare(
@@ -325,9 +347,10 @@ export async function handle(request, env, ctx, url, sess) {
   if (sub === "/mine" && method === "GET") {
     const now = new Date();
     const mine = (await activeTasks()).filter(t => parseAssignees(t).includes(me));
+    const doneMap = await loadDoneMap(env, tid);
     const out = [];
     for (const t of mine) {
-      const st = await statusFor(env, tid, t, me, now);
+      const st = await statusFor(env, tid, t, me, now, doneMap || undefined);
       out.push({ ...shapeTask(t), status: st });
     }
     out.sort((a, b) => (a.status.done - b.status.done) || (new Date(a.status.dueAt) - new Date(b.status.dueAt)));
@@ -339,7 +362,8 @@ export async function handle(request, env, ctx, url, sess) {
     const now = new Date();
     const mine = (await activeTasks()).filter(t => parseAssignees(t).includes(me));
     let outstanding = 0, overdue = 0;
-    for (const t of mine) { const st = await statusFor(env, tid, t, me, now); if (!st.done) { outstanding++; if (st.overdue) overdue++; } }
+    const doneMap = await loadDoneMap(env, tid);
+    for (const t of mine) { const st = await statusFor(env, tid, t, me, now, doneMap || undefined); if (!st.done) { outstanding++; if (st.overdue) overdue++; } }
     return json({ ok: true, outstanding, overdue, total: mine.length }, {}, env, request);
   }
 
@@ -475,15 +499,31 @@ export async function sweepTaskReminders(env, now = new Date()) {
     try { const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, key).first(); if (row && row.value) slots = JSON.parse(row.value) || []; } catch {}
     if (slots.includes(today)) { out.push({ tid, skipped: true }); continue; }
     const { results: rows } = await env.DB.prepare("SELECT * FROM admin_tasks WHERE tenant_id=? AND active=1").bind(tid).all();
+    // Sent only when something is NEW or DUE for that person (29 Dec 2026) — it used
+    // to go every morning to anyone with anything outstanding, however old. A task
+    // counts when it was added since yesterday morning, is due today, or went
+    // overdue since yesterday morning (one nudge, not one a day). "Reply to email"
+    // tasks are left out: the email sync tells their owner itself.
     const perUser = {};
+    const doneMap = await loadDoneMap(env, tid);
+    const since = now.getTime() - 24 * 3600 * 1000;
     for (const t of rows || []) {
+      if ((t.category || "") === "Emails") continue;
       for (const u of parseAssignees(t)) {
-        const st = await statusFor(env, tid, t, u, now);
-        if (!st.done) { perUser[u] = perUser[u] || { n: 0, overdue: 0 }; perUser[u].n++; if (st.overdue) perUser[u].overdue++; }
+        const st = await statusFor(env, tid, t, u, now, doneMap || undefined);
+        if (st.done) continue;
+        const due = Date.parse(st.dueAt) || 0;
+        const isNew = (Date.parse(t.created_at || "") || 0) >= since;
+        const dueToday = !!due && lonYMD(new Date(due)) === today;
+        const justLate = !!due && due < now.getTime() && due >= since;
+        if (!isNew && !dueToday && !justLate) continue;
+        const c = perUser[u] = perUser[u] || { fresh: 0, today: 0, late: 0 };
+        if (dueToday) c.today++; else if (justLate) c.late++; else c.fresh++;
       }
     }
+    const say = (n, word) => n ? `${n} ${word}` : "";
     for (const [u, c] of Object.entries(perUser)) {
-      const body = c.overdue ? `You have ${c.n} task${c.n === 1 ? "" : "s"} due (${c.overdue} overdue).` : `You have ${c.n} task${c.n === 1 ? "" : "s"} due today.`;
+      const body = [say(c.today, "due today"), say(c.late, "now overdue"), say(c.fresh, "new")].filter(Boolean).join(" · ");
       await sendToUser(env, tid, u, { title: "Your tasks", body, url: "/my-tasks.html", tag: "tasks-daily" }).catch(() => {});
     }
     slots.push(today); slots = slots.slice(-14);

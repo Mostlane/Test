@@ -6,7 +6,7 @@
   <title>Mostlane • Job Detail</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <script src="auth.js"></script>
-  <script src="sla-jobedit.js?v=37"></script>
+  <script src="sla-jobedit.js?v=38"></script>
   <script src="firestop-form.js?v=3"></script>
   <script src="cert-form.js?v=28"></script>
   <script src="pump-form.js?v=5"></script>
@@ -678,7 +678,6 @@
       <option value="On Hold">On Hold</option>
       <option value="Complete">Complete</option>
       <option value="Closed Jobs">Closed Jobs</option>
-      <option value="Invoiced">Invoiced</option>
       <option value="Order">Order</option>
       <option value="Quote">Quote</option>
       <option value="Cancelled">Cancelled</option>
@@ -1062,6 +1061,8 @@ function renderJob(){
   loadJobDocs();
 
   const statusSelect = $("statusSelect");
+  // "Invoiced" is no longer offered, but a job already carrying it keeps it.
+  if(st === "Invoiced" && !Array.from(statusSelect.options).some(o => o.value === "Invoiced")) statusSelect.add(new Option("Invoiced", "Invoiced"));
   let matched = false;
   Array.from(statusSelect.options).forEach(opt => {
     if(opt.value.toLowerCase() === st.toLowerCase()){

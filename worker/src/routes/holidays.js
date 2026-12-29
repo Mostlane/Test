@@ -17,7 +17,7 @@
 // Not reproduced here; flagged for removal.
 
 import { corsHeaders } from "../lib/http.js";
-import { requireSession, permissionsFor } from "../lib/auth.js";
+import { requireSession, permissionsFor, canSeeMoney } from "../lib/auth.js";
 import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
 import { sendToUser, sendToPermission, resolveNotificationsByTag, remindPermission } from "./push.js";
 
@@ -572,6 +572,13 @@ export async function handle(request, env, ctx, url, sess) {
   // ({daysInMonth, engineers}); that request falls through to the handler below.
   if (path === "/holiday/calendar" && method === "GET" && (url.searchParams.has("from") || url.searchParams.has("to"))) {
     if (!sess) return text("Not authenticated", 401);
+    // Everyone's time off, with its type, is for the office (the scheduler) —
+    // not for an engineer's or a client's login.
+    if (!isAdmin && !(await canSeeMoney(env, tenantId, sess.user.username))) {
+      const pm = await permissionsFor(env, tenantId, sess.user.username);
+      let st = ""; try { const pr = sess.user.profile; st = String(((typeof pr === "string" ? JSON.parse(pr || "{}") : (pr || {})) || {}).staffType || "").toLowerCase(); } catch {}
+      if (!(pm.SLAAdmin === "Yes" && st !== "field" && st !== "client")) return text("Forbidden", 403);
+    }
     const q = url.searchParams;
     const iso = s => (/^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s : "");
     const today = new Date().toISOString().slice(0, 10);

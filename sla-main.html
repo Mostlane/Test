@@ -7,7 +7,7 @@
   <title>Mostlane • SLA Jobs</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <script src="auth.js"></script>
-  <script src="sla-jobedit.js?v=37"></script>
+  <script src="sla-jobedit.js?v=38"></script>
   <script src="fleet-nearest.js?v=1"></script>
   <style>
     :root{
@@ -158,6 +158,8 @@
     .client-tag{display:inline-block;margin-left:4px;font-size:11px;font-weight:700;color:#1e40af;background:#eff6ff;border:1px solid #bfdbfe;border-radius:999px;padding:1px 7px;vertical-align:middle;}
     .cancel-tag{display:inline-block;margin-left:4px;font-size:11px;font-weight:700;color:#991b1b;background:#fee2e2;border:1px solid #fca5a5;border-radius:999px;padding:1px 7px;vertical-align:middle;white-space:nowrap;}
     .cancel-tag.soft{color:#7c2d12;background:#ffedd5;border-color:#fdba74;}
+    .age-tag{display:inline-block;margin-left:4px;font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border:1px solid #fcd34d;border-radius:999px;padding:1px 7px;vertical-align:middle;white-space:nowrap}
+    .age-tag.red{color:#991b1b;background:#fee2e2;border-color:#fca5a5}
     .drain-tag{display:inline-block;margin-left:4px;font-size:11px;font-weight:700;color:#075985;background:#e0f2fe;border:1px solid #7dd3fc;border-radius:999px;padding:1px 7px;vertical-align:middle;white-space:nowrap;}
     .drain-tag.sent{color:#14532d;background:#dcfce7;border-color:#86efac;}
     .drain-tag.failed{color:#991b1b;background:#fef2f2;border-color:#fca5a5;}
@@ -401,7 +403,6 @@
         <option value="In Progress">In Progress</option>
         <option value="On Hold">On Hold</option>
         <option value="Complete">Complete</option>
-        <option value="Invoiced">Invoiced</option>
         <option value="Closed Jobs">Closed Jobs</option>
         <option value="Cancelled">Cancelled</option>
       </select>
@@ -636,7 +637,6 @@ const BASE_STATUSES = [
   ["Quote",       "#dc2626"],
   ["Order",       "#0d9488"],
   ["Complete",    "#84cc16"],
-  ["Invoiced",    "#22c55e"],
   ["Closed Jobs", "#701a75"],
   ["Cancelled",   "#b91c1c"]
 ];
@@ -644,10 +644,13 @@ const BASE_STATUSES = [
    GET /sla/categories and appended after the built-ins. */
 let CUSTOM_CATS = [];                 // [{name, colour, done}]
 let STATUSES = BASE_STATUSES.slice(); // built-ins + customs (rebuilt on load)
-let STATUS_COLOUR = Object.fromEntries(STATUSES);
+// "Invoiced" is no longer offered (invoicing is tracked elsewhere); an old job
+// still carrying it keeps its colour.
+const LEGACY_STATUS_COLOUR = { "Invoiced": "#22c55e" };
+let STATUS_COLOUR = Object.assign({}, LEGACY_STATUS_COLOUR, Object.fromEntries(STATUSES));
 function rebuildStatuses(){
   STATUSES = BASE_STATUSES.concat(CUSTOM_CATS.map(c => [c.name, c.colour]));
-  STATUS_COLOUR = Object.fromEntries(STATUSES);
+  STATUS_COLOUR = Object.assign({}, LEGACY_STATUS_COLOUR, Object.fromEntries(STATUSES));
 }
 async function loadCategories(){
   try{
@@ -875,6 +878,25 @@ function cancelTag(j){
 
 /* ⏱ AI duration estimate — only for a job with no length set. Labelled "est."
    so it's never mistaken for a length the office typed. */
+/* How long an open job has been sitting: only shown from 14 days (amber) and
+   30 days (red), so the board stays quiet until something is getting old.
+   A job booked for a day that has gone = "booked N days ago"; a job with no day
+   booked = "waiting N days" from when it arrived. A day still to come = nothing. */
+function ageTag(j){
+  if(!j || isClosed(j) || j.college || j.fallback) return "";
+  const now = Date.now(), day = 86400000;
+  const sch = Date.parse(j.scheduledAt || "") || 0;
+  let from = 0, word = "";
+  if(sch){ if(sch > now) return ""; from = sch; word = "booked"; }
+  else { from = Math.max(Date.parse(j.raisedAt || "") || 0, Date.parse(j.createdAt || "") || 0); word = "waiting"; }
+  if(!from) return "";
+  const d = Math.floor((now - from) / day);
+  if(d < 14) return "";
+  const red = d >= 30;
+  const txt = word === "booked" ? `booked ${d} days ago` : `waiting ${d} days`;
+  const tip = word === "booked" ? "Booked for a day that has gone, and not finished" : "No day booked since it arrived";
+  return ` <span class="age-tag${red ? " red" : ""}" title="${tip}">⏳ ${txt}</span>`;
+}
 function estTag(j){
   const m = Number(j.estMinutes);
   if (!(m > 0) || Number(j.durationMinutes) > 0) return "";
@@ -1259,7 +1281,7 @@ const visitTag = j => (j.visitCount > 1)
       <td><input type="checkbox" class="rowcheck" data-id="${esc(j.id)}" ${selected.has(j.id)?"checked":""}></td>
       <td>
         <span class="ref viewlink jobtitle" data-action="view">${jobTitle}</span>${phoneTag(j)}${groupTag(j)}${visitTag(j)}${clientTag(j)} <span class="cam" data-cam="${esc(j.id)}"></span>
-        <div class="statusline"><span class="statuspick" data-action="status" title="Click to change status"><span class="dot" style="background:${esc(colour)}"></span>${eyeTag(j)}${esc(j.status)} <span class="caret">▾</span></span>${cancelTag(j)}${drainTag(j)}${estTag(j)}${j.releaseView ? ` <span class="rel-badge" title="Not yet visible to the engineer">${esc(j.releaseView.mode==="afterPrev"?"⛓ queued":("🕒 "+j.releaseView.label))}</span>` : ""}${emTimerChip(j)}</div>
+        <div class="statusline"><span class="statuspick" data-action="status" title="Click to change status"><span class="dot" style="background:${esc(colour)}"></span>${eyeTag(j)}${esc(j.status)} <span class="caret">▾</span></span>${cancelTag(j)}${ageTag(j)}${drainTag(j)}${estTag(j)}${j.releaseView ? ` <span class="rel-badge" title="Not yet visible to the engineer">${esc(j.releaseView.mode==="afterPrev"?"⛓ queued":("🕒 "+j.releaseView.label))}</span>` : ""}${emTimerChip(j)}</div>
       </td>
       <td class="nowrap"><span class="pri">${isProjectJob(j) ? "<span class='muted'>—</span>" : prShort(j.priority)}</span></td>
       <td>${descFull ? `<div class="descsum" title="${esc(descFull)}">${descSum}</div>` : "<span class='muted'>—</span>"}</td>
@@ -1287,7 +1309,7 @@ const visitTag = j => (j.visitCount > 1)
       <div class="mjob-title" data-action="view">${jobTitle}${phoneTag(j)}</div>
       ${descFull ? `<div class="descsum" title="${esc(descFull)}">${descSum}</div>` : ""}
       <div class="mjob-meta">
-        <span class="statuspick" data-action="status" title="Tap to change status"><span class="dot" style="background:${esc(colour)}"></span>${eyeTag(j)}${esc(j.status)} <span class="caret">▾</span></span>${cancelTag(j)}${drainTag(j)}${estTag(j)}
+        <span class="statuspick" data-action="status" title="Tap to change status"><span class="dot" style="background:${esc(colour)}"></span>${eyeTag(j)}${esc(j.status)} <span class="caret">▾</span></span>${cancelTag(j)}${ageTag(j)}${drainTag(j)}${estTag(j)}
         ${sla.text ? `<span class="${sla.cls}">${sla.text}</span>` : ""}
         ${emTimerChip(j)}
       </div>

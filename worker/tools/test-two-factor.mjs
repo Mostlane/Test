@@ -40,7 +40,8 @@ async function makeEnv() {
   perm.run("Jamie Line", "FullAccess"); perm.run("Tanya", "SLAAdmin"); perm.run("Ryan", "SLA"); perm.run("Dave", "SLA");
   return { env: { DB: d1(db), OWNER_USERNAME: "Jamie Line", PORTAL_BRIDGE_SECRET: "test-secret" }, db };
 }
-const ctx = { waitUntil() {} };
+const pending = [];
+const ctx = { waitUntil(p) { pending.push(Promise.resolve(p).catch(() => {})); } };   // the code email is sent in the background
 let fail = 0;
 function ok(name, cond, detail) { console.log((cond ? "PASS" : "FAIL") + "  " + name + (detail !== undefined && !cond ? "  → " + JSON.stringify(detail) : "")); if (!cond) fail++; }
 async function call(env, mod, method, path, body, headers = {}, rawToken) {
@@ -50,6 +51,7 @@ async function call(env, mod, method, path, body, headers = {}, rawToken) {
   const req = new Request(url, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
   const sess = await authLib.requireSession(env, req);
   const res = await mod.handle(req, env, ctx, url, sess);
+  await Promise.all(pending.splice(0));
   let j = null; try { j = await res.clone().json(); } catch {}
   return { status: res.status, body: j, sess };
 }
@@ -93,10 +95,19 @@ const verify = (env, challenge, code, deviceId) => call(env, authRoutes, "POST",
   const nd = await login(env, "Dave", "");
   ok("no device id → code needed", nd.body && nd.body.needCode, nd.body);
 
-  // Full Access → code even on a registered device
+  // Full Access is treated like everyone else: a code on a NEW device only (29 Dec 2026)
   db.prepare("INSERT INTO devices (tenant_id, device_id, username) VALUES (1,'dev-jamie','Jamie Line')").run();
   const j = await login(env, "Jamie Line", "dev-jamie");
-  ok("Full Access: code needed even on own device", j.body && j.body.needCode, j.body);
+  ok("Full Access on a registered device: password alone", j.status === 200 && j.body.token && !j.body.needCode, j.body);
+  const j2 = await login(env, "Jamie Line", "dev-jamie-new");
+  ok("Full Access on a new device: code needed", j2.body && j2.body.needCode && !j2.body.token, j2.body);
+  const j3 = await verify(env, j2.body.challenge, lastCode(), "dev-jamie-new");
+  ok("…the right code signs in", j3.status === 200 && j3.body.token, j3.body);
+  ok("…and the device is remembered", db.prepare("SELECT COUNT(*) n FROM login_devices WHERE username='Jamie Line' AND device_id='dev-jamie-new'").get().n === 1);
+  const j4 = await login(env, "Jamie Line", "dev-jamie-new");
+  ok("same device again: no second code (owner's phones are never in the device register)", j4.status === 200 && j4.body.token && !j4.body.needCode, j4.body);
+  const j5 = await login(env, "Tanya", "dev-jamie-new");
+  ok("a proved device only counts for the person who proved it", j5.status === 403 || (j5.body && j5.body.needCode), j5.body);
 
   // Five wrong codes burn the challenge
   const t = await login(env, "Tanya", "dev-t-new");
@@ -125,14 +136,13 @@ const verify = (env, challenge, code, deviceId) => call(env, authRoutes, "POST",
   // View As unaffected: owner session → impersonate, no code
   db.prepare("UPDATE login_codes SET expires_at = 9e15").run();
   const own = await login(env, "Jamie Line", "dev-jamie");
-  const ov = await verify(env, own.body.challenge, lastCode(), "dev-jamie");
-  const va = await call(env, authRoutes, "POST", "/auth/impersonate", { username: "Ryan" }, { "X-Device-Id": "dev-jamie" }, ov.body.token);
+  const va = await call(env, authRoutes, "POST", "/auth/impersonate", { username: "Ryan" }, { "X-Device-Id": "dev-jamie" }, own.body.token);
   ok("View As works without any code", va.status === 200 && va.body.token, va.body);
 
   // Email failure → clear error, no orphan challenge
   globalThis.fetch = async () => new Response("down", { status: 500 });
   const nf = await login(env, "Dave", "dev-d-new");
-  ok("email failure → 503 with a clear message", nf.status === 503 && /couldn't send/i.test(nf.body.error), nf.body);
+  ok("email provider down → the sign-in still answers at once and asks for the code", nf.status === 200 && nf.body.needCode && !nf.body.token, nf.body);
 
   // Switch off
   db.prepare("INSERT INTO app_config VALUES (1,'auth:twofactor:1',?)").run(JSON.stringify({ enabled: false }));

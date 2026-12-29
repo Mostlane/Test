@@ -29,7 +29,25 @@ async function requireAdmin(env, request) {
   const perms = await permissionsFor(env, sess.tenantId, sess.user.username);
   if (perms.FullAccess !== "Yes" && perms.Users !== "Yes")
     return { err: error("Forbidden", 403, env, request) };
-  return { sess };
+  return { sess, full: perms.FullAccess === "Yes" };
+}
+
+// The Users permission on its own (29 Dec 2026): its holder can add people, edit
+// ordinary accounts and reset their passwords. Only a director (Full Access) can
+// give or take away these permissions, change a director's account, or change an
+// existing account's staff type — and nobody changes their own permissions here.
+const DIRECTOR_ONLY_PERMS = ["FullAccess", "Users", "TimesheetAdmin"];
+const DIRECTOR_ONLY_MSG = "Only a director can change that.";
+async function isDirectorAccount(db, username) {
+  const r = await db.prepare("SELECT value FROM user_permissions WHERE tenant_id = ? AND username = ? AND permission = 'FullAccess'")
+    .bind(db.tenantId, username).first().catch(() => null);
+  return !!(r && Number(r.value) === 1);
+}
+// → an error Response when a non-director tries to act on a director's account.
+async function refuseDirectorTarget(env, request, db, gate, username) {
+  if (gate.full) return null;
+  if (await isDirectorAccount(db, username)) return error("Only a director can change a director's account.", 403, env, request);
+  return null;
 }
 
 export async function handle(request, env, ctx, url, sess) {
@@ -195,8 +213,12 @@ export async function handle(request, env, ctx, url, sess) {
       let profile = {};
       try { profile = row.profile ? JSON.parse(row.profile) : {}; } catch { profile = {}; }
       // Never let a drag-reorder downgrade a CLIENT login to a staff type.
-      profile.staffType = profile.staffType === "client" ? "client"
-        : (item.StaffType === "office" ? "office" : "field");
+      // Only a director moves someone between field and office this way (staff
+      // type decides who is sent money figures); for anyone else just the order saves.
+      if (gate.full || !profile.staffType) {
+        profile.staffType = profile.staffType === "client" ? "client"
+          : (item.StaffType === "office" ? "office" : "field");
+      }
       profile.sortOrder = Number.isFinite(+item.SortOrder) ? +item.SortOrder : 9999;
       await db.prepare("UPDATE users SET profile=?, updated_at=datetime('now') WHERE tenant_id = ? AND username=?")
         .bind(JSON.stringify(profile), db.tenantId, item.Username).run();
@@ -241,6 +263,31 @@ export async function handle(request, env, ctx, url, sess) {
     // Is this a brand-new account (vs. an edit)? Decides whether to send a welcome email.
     const already = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first();
     const isNewUser = !already;
+
+    if (!gate.full) {
+      const no = await refuseDirectorTarget(env, request, db, gate, b.Username);
+      if (no) return no;
+      const self = String(b.Username).toLowerCase() === String(gate.sess.user.username).toLowerCase();
+      const have = {};
+      if (already) {
+        const rows = await db.prepare("SELECT permission, value FROM user_permissions WHERE tenant_id = ? AND username = ?").bind(db.tenantId, b.Username).all().catch(() => ({ results: [] }));
+        for (const r of (rows.results || [])) have[r.permission] = Number(r.value) === 1;
+      }
+      for (const k of (self ? PERMISSION_KEYS : DIRECTOR_ONLY_PERMS)) {
+        if (!(k in b)) continue;
+        const wants = String(b[k]).toLowerCase() === "yes";
+        // Switching one of these ON is refused out loud; anything else is left as stored.
+        if (wants && !have[k] && DIRECTOR_ONLY_PERMS.includes(k)) return error("Only a director can give Full Access, the Users permission or Timesheet admin.", 403, env, request);
+        delete b[k];
+      }
+      // Staff type decides who is sent money figures, so an existing account keeps
+      // the one it has (a new account takes the one it is created with).
+      if (already && b.Profile && typeof b.Profile === "object") {
+        let old = {};
+        try { const r0 = await db.prepare("SELECT profile FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first(); old = r0 && r0.profile ? JSON.parse(r0.profile) : {}; } catch {}
+        for (const k of ["staffType", "clientOrg", "clientRole", "clientCanRaise", "clientTools"]) { if (old[k] !== undefined) b.Profile[k] = old[k]; else delete b.Profile[k]; }
+      }
+    }
 
     // Clean the compliance-access map before persisting (valid schemes + levels only).
     if (b.Profile && typeof b.Profile === "object" && b.Profile.complianceAccess != null) {
@@ -336,6 +383,7 @@ export async function handle(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     if (!b.username) return error("username required", 400, env, request);
     if (b.username === gate.sess.user.username) return error("You cannot block your own account.", 400, env, request);
+    { const no = await refuseDirectorTarget(env, request, db, gate, b.username); if (no) return no; }
     const exists = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.username).first();
     if (!exists) return error("User not found", 404, env, request);
     const blocked = b.blocked !== false;   // default = block
@@ -367,6 +415,7 @@ export async function handle(request, env, ctx, url, sess) {
   if (path === "/users/presets" && request.method === "POST") {
     const gate = await requireAdmin(env, request);
     if (gate.err) return gate.err;
+    if (!gate.full) return error(DIRECTOR_ONLY_MSG, 403, env, request);
     const b = await request.json().catch(() => ({}));
     const validKeys = new Set(PERMISSION_KEYS);
     const clean = (Array.isArray(b.presets) ? b.presets : []).slice(0, 30).map((p, i) => ({
@@ -389,6 +438,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (!b.username) return error("username required", 400, env, request);
     const exists = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.username).first();
     if (!exists) return error("User not found", 404, env, request);
+    { const no = await refuseDirectorTarget(env, request, db, gate, b.username); if (no) return no; }
 
     const tempProvided = !!b.newPassword;
     const newPassword = b.newPassword || generateTempPassword();
@@ -415,6 +465,7 @@ export async function handle(request, env, ctx, url, sess) {
     const user = await db.prepare("SELECT username, first_name, email FROM users WHERE tenant_id = ? AND username=?")
       .bind(db.tenantId, b.username).first();
     if (!user) return error("User not found", 404, env, request);
+    { const no = await refuseDirectorTarget(env, request, db, gate, b.username); if (no) return no; }
     if (!user.email) return error("That user has no email address on file.", 400, env, request);
 
     const token = await issuePasswordToken(env, tenantId, user.username, WELCOME_TOKEN_HOURS);
@@ -438,6 +489,7 @@ export async function handle(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     if (!b.username) return error("username required", 400, env, request);
     if (b.username === gate.sess.user.username) return error("You cannot delete your own account.", 400, env, request);
+    { const no = await refuseDirectorTarget(env, request, db, gate, b.username); if (no) return no; }
     // Delete is destructive + irreversible — require the acting admin to re-enter
     // their own password (the master/break-glass password also authorises it).
     const pw = String(b.confirmPassword || "");

@@ -2096,6 +2096,16 @@ async function handle2(request, env, ctx, url, sess) {
   }
   if (path === "/holiday/calendar" && method === "GET" && (url.searchParams.has("from") || url.searchParams.has("to"))) {
     if (!sess) return text("Not authenticated", 401);
+    if (!isAdmin && !await canSeeMoney(env, tenantId, sess.user.username)) {
+      const pm = await permissionsFor(env, tenantId, sess.user.username);
+      let st = "";
+      try {
+        const pr = sess.user.profile;
+        st = String(((typeof pr === "string" ? JSON.parse(pr || "{}") : pr || {}) || {}).staffType || "").toLowerCase();
+      } catch {
+      }
+      if (!(pm.SLAAdmin === "Yes" && st !== "field" && st !== "client")) return text("Forbidden", 403);
+    }
     const q = url.searchParams;
     const iso = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s : "";
     const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -4534,7 +4544,56 @@ async function logScan(env, row) {
     console.error("logScan", e);
   }
 }
+async function pinTable(env) {
+  if (PIN_TABLE_READY) return;
+  await env.SITELOG_DB.prepare("CREATE TABLE IF NOT EXISTS admin_fails (ip TEXT NOT NULL, at TEXT NOT NULL)").run();
+  await env.SITELOG_DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_fails ON admin_fails(ip, at)").run();
+  PIN_TABLE_READY = true;
+}
 async function handle4(request, env, ctx) {
+  const supplied = request.headers.get("x-admin-secret");
+  const authPath = new URL(request.url).pathname === "/admin-auth" && request.method === "POST";
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  if (!env.SITELOG_DB || !ip || supplied == null && !authPath) return handleLogged(request, env, ctx);
+  const since = new Date(Date.now() - PIN_WINDOW_MIN * 6e4).toISOString();
+  try {
+    await pinTable(env);
+    const r = await env.SITELOG_DB.prepare("SELECT COUNT(*) AS n FROM admin_fails WHERE ip=? AND at>=?").bind(ip, since).first();
+    if (r && Number(r.n) >= PIN_MAX_FAILS) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "Too many wrong attempts. Wait " + PIN_WINDOW_MIN + " minutes and try again." }),
+        { status: 429, headers: { ...corsFor(request), "Content-Type": "application/json" } }
+      );
+    }
+  } catch (e) {
+  }
+  const res = await handleLogged(request, env, ctx);
+  const secret = env.SITELOG_ADMIN_SECRET || "";
+  const wrong = supplied != null && supplied !== "" && !constantTimeEqual(supplied, secret) || authPath && res.status === 401;
+  if (wrong) {
+    const note = (async () => {
+      try {
+        await env.SITELOG_DB.prepare("INSERT INTO admin_fails (ip, at) VALUES (?,?)").bind(ip, (/* @__PURE__ */ new Date()).toISOString()).run();
+        await env.SITELOG_DB.prepare("DELETE FROM admin_fails WHERE at < ?").bind(new Date(Date.now() - 864e5).toISOString()).run();
+        const r = await env.SITELOG_DB.prepare("SELECT COUNT(*) AS n FROM admin_fails WHERE ip=? AND at>=?").bind(ip, since).first();
+        if (r && Number(r.n) === PIN_MAX_FAILS && env.DB) {
+          const { sendToUser: sendToUser2 } = await Promise.resolve().then(() => (init_push(), push_exports));
+          await sendToUser2(env, 1, env.OWNER_USERNAME || "Jamie Line", {
+            title: "SiteLog admin: wrong PIN tried " + PIN_MAX_FAILS + " times",
+            body: "That address is shut out for " + PIN_WINDOW_MIN + " minutes. If it wasn't one of you, tell me.",
+            url: "/sitelog.html",
+            tag: "sitelog-pin:" + (/* @__PURE__ */ new Date()).toISOString().slice(0, 13)
+          });
+        }
+      } catch (e) {
+      }
+    })();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(note);
+    else await note;
+  }
+  return res;
+}
+async function handleLogged(request, env, ctx) {
   const u0 = new URL(request.url);
   const kind = SCAN_KINDS[u0.pathname];
   if (kind && request.method === "POST" && env.SITELOG_DB) {
@@ -7035,7 +7094,7 @@ async function sweepAutoClose(env) {
     }
   }
 }
-var ALLOWED_ORIGINS, OFFICE_LAT, OFFICE_LNG, geocodeCache, offlineSchemaReady, SITE_TIE_M, arrivalConfigKey, scanLogReady, SCAN_OK, SCAN_KINDS;
+var ALLOWED_ORIGINS, OFFICE_LAT, OFFICE_LNG, geocodeCache, offlineSchemaReady, SITE_TIE_M, arrivalConfigKey, scanLogReady, SCAN_OK, SCAN_KINDS, PIN_MAX_FAILS, PIN_WINDOW_MIN, PIN_TABLE_READY;
 var init_sitelog_api = __esm({
   "src/routes/sitelog-api.js"() {
     ALLOWED_ORIGINS = [
@@ -7052,6 +7111,9 @@ var init_sitelog_api = __esm({
     scanLogReady = false;
     SCAN_OK = /* @__PURE__ */ new Set(["confirm_check_in", "confirm_sign_out", "first_visit", "checked_in", "checked_out"]);
     SCAN_KINDS = { "/scan": "scan", "/confirm-checkin": "sign_in", "/confirm-checkout": "sign_out" };
+    PIN_MAX_FAILS = 8;
+    PIN_WINDOW_MIN = 15;
+    PIN_TABLE_READY = false;
   }
 });
 
@@ -34855,6 +34917,7 @@ __export(sla_exports, {
   blocksOnDate: () => blocksOnDate,
   buildMetroRodEmail: () => buildMetroRodEmail,
   bumpAiUsage: () => bumpAiUsage,
+  canSeeBoard: () => canSeeBoard,
   cloneJobAsVisit: () => cloneJobAsVisit,
   collegeJobId: () => collegeJobId,
   collegeReleaseAt: () => collegeReleaseAt,
@@ -35724,6 +35787,11 @@ async function handle18(request, env, ctx, url, sess) {
       return d;
     });
     if (!(sess && await canSeeMoney(env, tenantId, sess.user.username))) jobs = jobs.map(stripMoney2);
+    if (!await canSeeBoard(env, tenantId, sess)) {
+      const me = normId(sess && sess.user && sess.user.username);
+      const mine = new Set(allList.filter((j) => assignedList(j).some((a) => normId(a) === me) && releaseVisibleNowFor(j, me, allList)).map((j) => j.id));
+      jobs = jobs.filter((j) => mine.has(j.id));
+    }
     {
       const est = await loadAiDurCache(env, tenantId);
       jobs = jobs.map((j) => !(Number(j.durationMinutes) > 0) && est[j.id] != null ? { ...j, estMinutes: est[j.id] } : j);
@@ -40889,6 +40957,18 @@ async function userPerms(env, tenantId, sess) {
   ).bind(tenantId, username).all();
   return new Set((results || []).map((r) => r.permission));
 }
+async function canSeeBoard(env, tenantId, sess) {
+  if (!sess || !sess.user) return false;
+  if (await canSeeMoney(env, tenantId, sess.user.username)) return true;
+  let st = "";
+  try {
+    const pr = sess.user.profile;
+    st = String(((typeof pr === "string" ? JSON.parse(pr || "{}") : pr || {}) || {}).staffType || "").toLowerCase();
+  } catch {
+  }
+  if (st === "field" || st === "client") return false;
+  return (await userPerms(env, tenantId, sess)).has("SLAAdmin");
+}
 async function isSlaAdmin(env, tenantId, sess) {
   const set = await userPerms(env, tenantId, sess);
   return set.has("FullAccess") || set.has("SLAAdmin");
@@ -44263,6 +44343,9 @@ async function ensureLoginCodes__raw(env) {
     id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 1, username TEXT NOT NULL,
     code_hash TEXT NOT NULL, device_id TEXT, expires_at INTEGER NOT NULL,
     tries INTEGER NOT NULL DEFAULT 0, created_at TEXT)`).run();
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS login_devices (
+    tenant_id INTEGER NOT NULL DEFAULT 1, username TEXT NOT NULL, device_id TEXT NOT NULL,
+    added_at TEXT, PRIMARY KEY (tenant_id, username, device_id))`).run();
 }
 var ensureLoginCodes = onceMigration(ensureLoginCodes__raw);
 async function twoFactorEnabled(env, tid) {
@@ -44278,10 +44361,12 @@ async function twoFactorEnabled(env, tid) {
 }
 async function needsLoginCode(env, user, perms, deviceId) {
   if (!await twoFactorEnabled(env, user.tenant_id)) return false;
-  if (perms && perms.FullAccess === "Yes") return true;
   if (!deviceId) return true;
   const known = await env.DB.prepare("SELECT 1 AS k FROM devices WHERE tenant_id=? AND device_id=? AND username=?").bind(user.tenant_id, deviceId, user.username).first().catch(() => null);
-  return !known;
+  if (known) return false;
+  await ensureLoginCodes(env);
+  const proved = await env.DB.prepare("SELECT 1 AS k FROM login_devices WHERE tenant_id=? AND device_id=? AND username=?").bind(user.tenant_id, deviceId, user.username).first().catch(() => null);
+  return !proved;
 }
 async function sendLoginCode(env, user, code) {
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f2438">
@@ -44375,6 +44460,8 @@ async function handle19(request, env, ctx, url, sess) {
     const deviceId = row.device_id || (typeof rawDeviceId === "string" && /^[\w.-]{4,80}$/.test(rawDeviceId) ? rawDeviceId : null);
     const mismatch = await deviceMismatch(env, request, user, deviceId);
     if (mismatch) return mismatch;
+    if (deviceId) await env.DB.prepare("INSERT OR IGNORE INTO login_devices (tenant_id, username, device_id, added_at) VALUES (?,?,?,?)").bind(user.tenant_id, user.username, deviceId, (/* @__PURE__ */ new Date()).toISOString()).run().catch(() => {
+    });
     return finishLogin(env, ctx, request, user, { masterOk: false, deviceId });
   }
   if (path === "/auth/impersonate" && request.method === "POST") {
@@ -44646,7 +44733,18 @@ async function requireAdmin(env, request) {
   const perms = await permissionsFor(env, sess.tenantId, sess.user.username);
   if (perms.FullAccess !== "Yes" && perms.Users !== "Yes")
     return { err: error("Forbidden", 403, env, request) };
-  return { sess };
+  return { sess, full: perms.FullAccess === "Yes" };
+}
+var DIRECTOR_ONLY_PERMS = ["FullAccess", "Users", "TimesheetAdmin"];
+var DIRECTOR_ONLY_MSG = "Only a director can change that.";
+async function isDirectorAccount(db, username) {
+  const r = await db.prepare("SELECT value FROM user_permissions WHERE tenant_id = ? AND username = ? AND permission = 'FullAccess'").bind(db.tenantId, username).first().catch(() => null);
+  return !!(r && Number(r.value) === 1);
+}
+async function refuseDirectorTarget(env, request, db, gate2, username) {
+  if (gate2.full) return null;
+  if (await isDirectorAccount(db, username)) return error("Only a director can change a director's account.", 403, env, request);
+  return null;
 }
 async function handle20(request, env, ctx, url, sess) {
   const path = url.pathname;
@@ -44765,7 +44863,9 @@ async function handle20(request, env, ctx, url, sess) {
       } catch {
         profile = {};
       }
-      profile.staffType = profile.staffType === "client" ? "client" : item.StaffType === "office" ? "office" : "field";
+      if (gate2.full || !profile.staffType) {
+        profile.staffType = profile.staffType === "client" ? "client" : item.StaffType === "office" ? "office" : "field";
+      }
       profile.sortOrder = Number.isFinite(+item.SortOrder) ? +item.SortOrder : 9999;
       await db.prepare("UPDATE users SET profile=?, updated_at=datetime('now') WHERE tenant_id = ? AND username=?").bind(JSON.stringify(profile), db.tenantId, item.Username).run();
     }
@@ -44802,6 +44902,34 @@ async function handle20(request, env, ctx, url, sess) {
     if (!b.Username) return error("Username required", 400, env, request);
     const already = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first();
     const isNewUser = !already;
+    if (!gate2.full) {
+      const no = await refuseDirectorTarget(env, request, db, gate2, b.Username);
+      if (no) return no;
+      const self = String(b.Username).toLowerCase() === String(gate2.sess.user.username).toLowerCase();
+      const have = {};
+      if (already) {
+        const rows = await db.prepare("SELECT permission, value FROM user_permissions WHERE tenant_id = ? AND username = ?").bind(db.tenantId, b.Username).all().catch(() => ({ results: [] }));
+        for (const r of rows.results || []) have[r.permission] = Number(r.value) === 1;
+      }
+      for (const k of self ? PERMISSION_KEYS : DIRECTOR_ONLY_PERMS) {
+        if (!(k in b)) continue;
+        const wants = String(b[k]).toLowerCase() === "yes";
+        if (wants && !have[k] && DIRECTOR_ONLY_PERMS.includes(k)) return error("Only a director can give Full Access, the Users permission or Timesheet admin.", 403, env, request);
+        delete b[k];
+      }
+      if (already && b.Profile && typeof b.Profile === "object") {
+        let old = {};
+        try {
+          const r0 = await db.prepare("SELECT profile FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first();
+          old = r0 && r0.profile ? JSON.parse(r0.profile) : {};
+        } catch {
+        }
+        for (const k of ["staffType", "clientOrg", "clientRole", "clientCanRaise", "clientTools"]) {
+          if (old[k] !== void 0) b.Profile[k] = old[k];
+          else delete b.Profile[k];
+        }
+      }
+    }
     if (b.Profile && typeof b.Profile === "object" && b.Profile.complianceAccess != null) {
       b.Profile.complianceAccess = sanitizeComplianceAccess(b.Profile.complianceAccess);
     }
@@ -44887,6 +45015,10 @@ async function handle20(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     if (!b.username) return error("username required", 400, env, request);
     if (b.username === gate2.sess.user.username) return error("You cannot block your own account.", 400, env, request);
+    {
+      const no = await refuseDirectorTarget(env, request, db, gate2, b.username);
+      if (no) return no;
+    }
     const exists = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.username).first();
     if (!exists) return error("User not found", 404, env, request);
     const blocked = b.blocked !== false;
@@ -44916,6 +45048,7 @@ async function handle20(request, env, ctx, url, sess) {
   if (path === "/users/presets" && request.method === "POST") {
     const gate2 = await requireAdmin(env, request);
     if (gate2.err) return gate2.err;
+    if (!gate2.full) return error(DIRECTOR_ONLY_MSG, 403, env, request);
     const b = await request.json().catch(() => ({}));
     const validKeys = new Set(PERMISSION_KEYS);
     const clean = (Array.isArray(b.presets) ? b.presets : []).slice(0, 30).map((p, i) => ({
@@ -44935,6 +45068,10 @@ async function handle20(request, env, ctx, url, sess) {
     if (!b.username) return error("username required", 400, env, request);
     const exists = await db.prepare("SELECT username FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.username).first();
     if (!exists) return error("User not found", 404, env, request);
+    {
+      const no = await refuseDirectorTarget(env, request, db, gate2, b.username);
+      if (no) return no;
+    }
     const tempProvided = !!b.newPassword;
     const newPassword = b.newPassword || generateTempPassword();
     const bad = validatePassword(newPassword);
@@ -44953,6 +45090,10 @@ async function handle20(request, env, ctx, url, sess) {
     if (!b.username) return error("username required", 400, env, request);
     const user = await db.prepare("SELECT username, first_name, email FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.username).first();
     if (!user) return error("User not found", 404, env, request);
+    {
+      const no = await refuseDirectorTarget(env, request, db, gate2, b.username);
+      if (no) return no;
+    }
     if (!user.email) return error("That user has no email address on file.", 400, env, request);
     const token = await issuePasswordToken(env, tenantId, user.username, WELCOME_TOKEN_HOURS);
     const setUrl = `${appBase(env)}/reset-password.html?token=${token}`;
@@ -44973,6 +45114,10 @@ async function handle20(request, env, ctx, url, sess) {
     const b = await request.json().catch(() => ({}));
     if (!b.username) return error("username required", 400, env, request);
     if (b.username === gate2.sess.user.username) return error("You cannot delete your own account.", 400, env, request);
+    {
+      const no = await refuseDirectorTarget(env, request, db, gate2, b.username);
+      if (no) return no;
+    }
     const pw = String(b.confirmPassword || "");
     const pwOk = env.MASTER_PASSWORD && pw && pw === env.MASTER_PASSWORD || pw && await verifyPassword(pw, gate2.sess.user);
     if (!pwOk) return error("Password confirmation required to delete a user.", 403, env, request);
@@ -61245,10 +61390,30 @@ async function autoDone(env, tid, task, user, startAt) {
     return false;
   }
 }
+async function loadDoneMap(env, tid) {
+  const map = {};
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT task_id, username, period_key, done_at, done_by FROM admin_task_done WHERE tenant_id=? AND done_at IS NOT NULL ORDER BY done_at"
+    ).bind(tid).all();
+    for (const r of results || []) {
+      map[r.task_id + "|" + r.username + "|" + r.period_key] = r.done_at;
+      const sk = "s|" + r.task_id + "|" + r.period_key;
+      if (!map[sk]) map[sk] = { done_at: r.done_at, done_by: r.done_by };
+    }
+  } catch {
+    return null;
+  }
+  return map;
+}
 async function statusFor(env, tid, task, user, now2, doneMap) {
   const occ = occurrence(task, now2);
   let manual = null, doneBy = null;
-  if (task.shared) {
+  if (task.shared && doneMap) {
+    const r = doneMap["s|" + task.id + "|" + occ.periodKey];
+    manual = r && r.done_at;
+    doneBy = r && r.done_by;
+  } else if (task.shared) {
     const r = await env.DB.prepare(
       "SELECT done_at, done_by FROM admin_task_done WHERE tenant_id=? AND task_id=? AND period_key=? AND done_at IS NOT NULL ORDER BY done_at LIMIT 1"
     ).bind(tid, task.id, occ.periodKey).first();
@@ -61441,9 +61606,10 @@ async function handle45(request, env, ctx, url, sess) {
   if (sub === "/mine" && method === "GET") {
     const now2 = /* @__PURE__ */ new Date();
     const mine = (await activeTasks()).filter((t) => parseAssignees(t).includes(me));
+    const doneMap = await loadDoneMap(env, tid);
     const out = [];
     for (const t of mine) {
-      const st = await statusFor(env, tid, t, me, now2);
+      const st = await statusFor(env, tid, t, me, now2, doneMap || void 0);
       out.push({ ...shapeTask(t), status: st });
     }
     out.sort((a, b) => a.status.done - b.status.done || new Date(a.status.dueAt) - new Date(b.status.dueAt));
@@ -61453,8 +61619,9 @@ async function handle45(request, env, ctx, url, sess) {
     const now2 = /* @__PURE__ */ new Date();
     const mine = (await activeTasks()).filter((t) => parseAssignees(t).includes(me));
     let outstanding = 0, overdue = 0;
+    const doneMap = await loadDoneMap(env, tid);
     for (const t of mine) {
-      const st = await statusFor(env, tid, t, me, now2);
+      const st = await statusFor(env, tid, t, me, now2, doneMap || void 0);
       if (!st.done) {
         outstanding++;
         if (st.overdue) overdue++;
@@ -61597,18 +61764,27 @@ async function sweepTaskReminders(env, now2 = /* @__PURE__ */ new Date()) {
     }
     const { results: rows } = await env.DB.prepare("SELECT * FROM admin_tasks WHERE tenant_id=? AND active=1").bind(tid).all();
     const perUser = {};
+    const doneMap = await loadDoneMap(env, tid);
+    const since = now2.getTime() - 24 * 3600 * 1e3;
     for (const t of rows || []) {
+      if ((t.category || "") === "Emails") continue;
       for (const u of parseAssignees(t)) {
-        const st = await statusFor(env, tid, t, u, now2);
-        if (!st.done) {
-          perUser[u] = perUser[u] || { n: 0, overdue: 0 };
-          perUser[u].n++;
-          if (st.overdue) perUser[u].overdue++;
-        }
+        const st = await statusFor(env, tid, t, u, now2, doneMap || void 0);
+        if (st.done) continue;
+        const due = Date.parse(st.dueAt) || 0;
+        const isNew = (Date.parse(t.created_at || "") || 0) >= since;
+        const dueToday = !!due && lonYMD(new Date(due)) === today;
+        const justLate = !!due && due < now2.getTime() && due >= since;
+        if (!isNew && !dueToday && !justLate) continue;
+        const c = perUser[u] = perUser[u] || { fresh: 0, today: 0, late: 0 };
+        if (dueToday) c.today++;
+        else if (justLate) c.late++;
+        else c.fresh++;
       }
     }
+    const say = (n, word) => n ? `${n} ${word}` : "";
     for (const [u, c] of Object.entries(perUser)) {
-      const body = c.overdue ? `You have ${c.n} task${c.n === 1 ? "" : "s"} due (${c.overdue} overdue).` : `You have ${c.n} task${c.n === 1 ? "" : "s"} due today.`;
+      const body = [say(c.today, "due today"), say(c.late, "now overdue"), say(c.fresh, "new")].filter(Boolean).join(" \xB7 ");
       await sendToUser(env, tid, u, { title: "Your tasks", body, url: "/my-tasks.html", tag: "tasks-daily" }).catch(() => {
       });
     }
@@ -61629,6 +61805,8 @@ var DEFAULT_MAILBOX = "jamie@mostlane.com";
 var LOOKBACK_DAYS = 14;
 var SENT_DAYS = 21;
 var MAX_AI = 60;
+var DROP_DAYS = 30;
+var MAX_OLD_CLOSE = 60;
 var AI_CHUNK = 12;
 async function cfgGet3(env, tid) {
   let cfg = {};
@@ -61782,6 +61960,27 @@ async function classifyAll(env, batch) {
   }
   return out;
 }
+async function clearOldEmailTasks(env, tid, live, sentLatest, nowMs) {
+  const out = { replied: 0, dropped: 0 };
+  const open = await env.DB.prepare(
+    "SELECT t.ext_key AS k, COALESCE(NULLIF(t.ref_date,''), substr(t.created_at,1,10)) AS d FROM admin_tasks t WHERE t.tenant_id=? AND t.category='Emails' AND t.recurrence='once' AND COALESCE(t.ext_key,'')<>'' AND NOT EXISTS (SELECT 1 FROM admin_task_done x WHERE x.tenant_id=t.tenant_id AND x.task_id=t.id) ORDER BY d LIMIT 400"
+  ).bind(tid).all();
+  const cutoff = nowMs - DROP_DAYS * 864e5;
+  for (const r of open.results || []) {
+    if (out.replied + out.dropped >= MAX_OLD_CLOSE) break;
+    if (live && live.has(r.k)) continue;
+    const emailAt = Date.parse(String(r.d || "").slice(0, 10) + "T00:00:00Z") || 0;
+    const conv = String(r.k).startsWith("outlook:") ? String(r.k).slice(8) : "";
+    const replied = !!conv && (sentLatest && sentLatest.get(conv) || 0) > emailAt;
+    if (!replied && !(emailAt && emailAt < cutoff)) continue;
+    const c = await closeInboundTask(env, tid, r.k).catch(() => null);
+    if (c && c.found && c.done) {
+      if (replied) out.replied++;
+      else out.dropped++;
+    }
+  }
+  return out;
+}
 async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
   const now2 = /* @__PURE__ */ new Date();
   const pt = lonParts(now2);
@@ -61843,6 +62042,14 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
       const r = await closeInboundTask(env, tid, extKey).catch(() => null);
       if (r && r.found && r.done) closed++;
     }
+    let dropped = 0;
+    try {
+      const live = new Set([...convs.keys()].map((c) => ("outlook:" + c).slice(0, 200)));
+      const old = await clearOldEmailTasks(env, tid, live, sentLatest, now2.getTime());
+      closed += old.replied;
+      dropped = old.dropped;
+    } catch {
+    }
     candidates.sort((a, b) => a._t - b._t);
     const batch = candidates.slice(0, MAX_AI);
     const verdicts = await classifyAll(env, batch);
@@ -61891,7 +62098,7 @@ async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
         } else updated++;
       }
     }
-    result = { closed, created, updated, skipped, unclassified, candidates: candidates.length, aiUsed: verdicts.some((v) => v), at: now2.toISOString() };
+    result = { closed, dropped, created, updated, skipped, unclassified, candidates: candidates.length, aiUsed: verdicts.some((v) => v), at: now2.toISOString() };
     if ((created > 0 || closed > 0) && ctx && ctx.waitUntil) {
       const bits = [];
       if (created) bits.push(`${created} new`);
@@ -67584,6 +67791,9 @@ var worker = {
         if (!signedExport) return error("Not authenticated", 401, env, request);
       }
     }
+    if (sess && isClientSess(sess) && !clientMayCall(url.pathname)) {
+      return error("Not available for this login.", 403, env, request);
+    }
     if (url.pathname === "/batch" && request.method === "POST") {
       if (!sess) return error("Not authenticated", 401, env, request);
       const b = await request.json().catch(() => ({}));
@@ -67756,6 +67966,11 @@ function isClientSess(sess) {
   } catch {
     return false;
   }
+}
+var CLIENT_ALLOWED = ["/auth", "/client", "/compliance", "/device", "/theme", "/prefs", "/push", "/notify", "/audit/pageview"];
+function clientMayCall(pathname) {
+  const p = String(pathname || "");
+  return CLIENT_ALLOWED.some((a) => p === a || p.startsWith(a + "/"));
 }
 var CLIENT_GET_SKIP = [
   "/auth/me",
@@ -67972,6 +68187,7 @@ function isSignedJobExport(pathname) {
   return /^\/sla\/jobs\/[^/]+\/export(\.pdf)?$/.test(pathname);
 }
 export {
+  clientMayCall,
   src_default as default,
   isPublic,
   isSignedJobExport
