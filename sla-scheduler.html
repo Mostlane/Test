@@ -129,6 +129,10 @@
     .day-job.ghost:hover{opacity:.9;}
     .week-job-chip.ghost{opacity:.45;border-style:dashed;filter:grayscale(.35);}
     .week-job-chip.ghost:hover{opacity:.9;}
+    /* A college day: a place-holder showing where the person is. Locked (tap to open). */
+    .day-job.college{background:#eef2ff !important;border-color:#6366f1 !important;border-style:solid;cursor:pointer;}
+    .day-job.college .day-job-ref{color:#3730a3;}
+    .week-job-chip.college{background:#eef2ff;border-color:#6366f1 !important;color:#312e81;}
     /* Faint tick marking a completed job's ORIGINAL scheduled slot (it moved to
        the time it was actually worked). */
     .sched-marker{position:absolute;top:3px;bottom:3px;width:0;border-left:2px dashed #94a3b8;opacity:.75;z-index:1;}
@@ -912,6 +916,10 @@ function normaliseJob(j){
     // Release gating from the worker (engineers never receive hidden jobs; the
     // office sees 🙈 on the block until it's visible to them).
     subcontract: j.subcontract || null,
+    // A college day (Daily Labour → People): shows where the person is. It is not
+    // a job to move, optimise or hand to someone else — locked, and left out of
+    // every suggestion (fill-ins, backfill, auto-day, the route optimiser).
+    college: !!j.college,
     releaseView: j.releaseView || null
   };
 }
@@ -941,7 +949,7 @@ function hiddenFromEng(job){
 }
 
 async function loadJobs(){
-  const res = await authFetch("/sla/jobs?t=" + Date.now());
+  const res = await authFetch("/sla/jobs?college=1&t=" + Date.now());   // college=1: the scheduler also shows college days (the job board never does)
   const data = await res.json();
   // Keep COMPLETE jobs on the board (green + locked) AND CLOSED jobs (ghosted +
   // locked — faint, so the day still shows what each person had on). Invoiced is a
@@ -1078,7 +1086,7 @@ function renderTray(){
   host.innerHTML = "";
   // Jobs with no schedule OR no engineer belong in the tray (never a finished or
   // closed/ghosted job — those are done, not waiting to be booked).
-  const waiting = jobs.filter(j => (!j.scheduledAt || !j.assignedEngineers.length) && !isDoneStatus(j.status) && !isGhostStatus(j.status));
+  const waiting = jobs.filter(j => (!j.scheduledAt || !j.assignedEngineers.length) && !isDoneStatus(j.status) && !isGhostStatus(j.status) && !j.college);
   const waitingIds = new Set(waiting.map(j => String(j.id)));
 
   // Prune hidden ids that are no longer waiting, so a job that leaves and
@@ -1264,7 +1272,7 @@ function renderDayView(container){
       }
 
       const el = document.createElement("div");
-      el.className = "day-job" + (job.assignedEngineers.length > 1 ? " multi" : "") + (done ? " done" : "") + (ghost ? " ghost" : "") + (holD ? " leave-clash" : "");
+      el.className = "day-job" + (job.assignedEngineers.length > 1 ? " multi" : "") + (done ? " done" : "") + (ghost ? " ghost" : "") + (job.college ? " college" : "") + (holD ? " leave-clash" : "");
       el.dataset.jobId = job.id;
       el.dataset.engineer = engineer.username;
       el.style.left = ((startMins - dayStartMins) * pxPerMin) + "px";
@@ -1289,6 +1297,7 @@ function renderDayView(container){
       const ctxBits = [];
       if(done) ctxBits.push("✓ Complete" + (shifted ? " (worked " + timeLabel + ")" : ""));
       else if(ghost) ctxBits.push("Closed (kept here as history)");
+      if(job.college) ctxBits.push("🎓 College day — set up in Daily Labour → People. It can't be dragged; it closes by itself");
       ctxBits.push(shifted ? "Scheduled " + schedLabel + " → worked " + timeLabel : timeLabel);
       if(job.priority) ctxBits.push(job.priority);
       if(job.assignedEngineers.length > 1) ctxBits.push(job.assignedEngineers.length + " engineers");
@@ -1299,7 +1308,7 @@ function renderDayView(container){
       el.title = [ctxBits.join("  ·  "), ...jobInfoLines(job), ...(extra.length ? ["", ...extra] : [])].join("\n");
 
       // Completed + closed jobs are locked (not draggable) — they still open on click.
-      if(!done && !ghost) attachPointerDrag(el, job, false);
+      if(!done && !ghost && !job.college) attachPointerDrag(el, job, false);
       el.addEventListener("click", () => { if(!dragState.active && !dragState.moved) openJobModal(job.id); });
       track.appendChild(el);
     });
@@ -1389,7 +1398,7 @@ function renderWeekView(container){
           const done = isDoneStatus(job.status);
           const ghost = isGhostStatus(job.status);
           const chip = document.createElement("div");
-          chip.className = "week-job-chip" + (done ? " done" : "") + (ghost ? " ghost" : "") + (hol ? " leave-clash" : "");
+          chip.className = "week-job-chip" + (done ? " done" : "") + (ghost ? " ghost" : "") + (job.college ? " college" : "") + (hol ? " leave-clash" : "");
           const colour = STATUS_COLOUR[job.status] || "#60a5fa";
           chip.style.borderColor = colour;
           const hid = hiddenFromEng(job);
@@ -1816,7 +1825,7 @@ document.getElementById("blkBackdrop").addEventListener("click", e => { if(e.tar
 /* ===== Route optimiser ===== */
 let optCtx = null, optResult = null, optAddedIds = new Set(), optThreshold = 20;
 async function ensureAllJobGeocodes(){
-  const actives = jobs.filter(j => !isDoneStatus(j.status) && !["Closed Jobs","Invoiced"].includes(j.status));
+  const actives = jobs.filter(j => !isDoneStatus(j.status) && !j.college && !["Closed Jobs","Invoiced"].includes(j.status));
   try{ await loadSiteMeta(); await geocodePostcodes(actives.map(postcodeFor)); }catch{}
 }
 function optFmtMins(m){ m = Math.round(m || 0); const h = Math.floor(m / 60), mm = m % 60; return h ? (h + "h" + (mm ? " " + mm + "m" : "")) : (mm + "m"); }
@@ -1844,7 +1853,7 @@ function optDayJobs(){
     if(!j.assignedEngineers.some(a => (a || "").toLowerCase() === eng)) return false;
     if(!j.scheduledAt) return false;
     if(new Date(j.scheduledAt).toISOString().slice(0, 10) !== iso) return false;
-    if(isDoneStatus(j.status) || ["Closed Jobs","Invoiced"].includes(j.status)) return false;
+    if(isDoneStatus(j.status) || j.college || ["Closed Jobs","Invoiced"].includes(j.status)) return false;
     return true;
   });
 }
@@ -1929,7 +1938,7 @@ function renderBackfill(data){
   const cand = [];
   jobs.forEach(j => {
     if(daySet.has(j.id)) return;
-    if(isDoneStatus(j.status) || ["Closed Jobs","Invoiced"].includes(j.status)) return;
+    if(isDoneStatus(j.status) || j.college || ["Closed Jobs","Invoiced"].includes(j.status)) return;
     // Only unscheduled jobs or ones already on THIS day (from another engineer) —
     // never pull a job that's deliberately booked for a different day.
     const sched = j.scheduledAt ? new Date(j.scheduledAt).toISOString().slice(0, 10) : null;
@@ -2264,7 +2273,7 @@ async function runFillScan(){
   const cand = [];
   jobs.forEach(j => {
     if(fillRejected.has(j.id)) return;                                  // dismissed this session
-    if(isDoneStatus(j.status) || ["Closed Jobs","Invoiced"].includes(j.status)) return;
+    if(isDoneStatus(j.status) || j.college || ["Closed Jobs","Invoiced"].includes(j.status)) return;
     const c = coordsFor(j); if(!c) return;
     const sched = j.scheduledAt ? new Date(j.scheduledAt).toISOString().slice(0, 10) : null;
     if(sched && sched !== iso) return;                                  // booked another day — leave it
@@ -2340,7 +2349,7 @@ $("fillScan").addEventListener("click", runFillScan);
 let autoPlan = null, autoDate = null;
 function autoLoosePool(){
   return jobs.filter(j => {
-    if(isDoneStatus(j.status) || ["Closed Jobs","Invoiced"].includes(j.status)) return false;
+    if(isDoneStatus(j.status) || j.college || ["Closed Jobs","Invoiced"].includes(j.status)) return false;
     if(j.scheduledAt) return false;   // only place UNSCHEDULED jobs — never move booked ones
     return !!coordsFor(j);
   });
@@ -2981,7 +2990,7 @@ function engRoutePoints(username, dateObj, orderedJobIds){
   let dayJobs = jobs.filter(j =>
     j.assignedEngineers.some(a => (a||"").toLowerCase() === eng) &&
     j.scheduledAt && new Date(j.scheduledAt).toISOString().slice(0,10) === iso &&
-    !isDoneStatus(j.status) && !["Closed Jobs","Invoiced"].includes(j.status));
+    !isDoneStatus(j.status) && !j.college && !["Closed Jobs","Invoiced"].includes(j.status));
   if(orderedJobIds){
     const idx = new Map(orderedJobIds.map((id,i) => [id,i]));
     dayJobs = dayJobs.slice().sort((a,b) => (idx.has(a.id)?idx.get(a.id):999) - (idx.has(b.id)?idx.get(b.id):999));

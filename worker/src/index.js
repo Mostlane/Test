@@ -306,6 +306,12 @@ const worker = {
     // the directors from Monday 07:00 until last week is approved. Self-gates on
     // London time, one send per hour slot.
     ctx.waitUntil(labour.sweepLabourReminders(env, 1).catch(e => console.error("scheduled labour reminders:", e)));
+    // College days (Daily Labour → People): set up any that are waiting — the day
+    // pre-entered as "College / training" and a place-holder job on the scheduler
+    // (a few per tick; two small reads when nothing is waiting) — and close each
+    // college job once its day has finished (nobody taps anything on it).
+    ctx.waitUntil(labour.sweepLabourCollege(env, 1).catch(e => console.error("scheduled college days:", e)));
+    ctx.waitUntil(sla.sweepCollegeJobs(env, 1).catch(e => console.error("scheduled college job close:", e)));
     // One-time backfill: migrate the base64 RA signatures still in the jobs table
     // out to R2 (a small batch per tick, then it sets a done flag and stops). New
     // RA signatures are already offloaded on save; this clears the existing ones.

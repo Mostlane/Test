@@ -77,6 +77,7 @@ const DEFAULT_CFG = {
   priceWork: {},              // { username: true } — people who do price work (an agreed all-in price for a job)
   priceUsual: {},             // { username: 350 } — their usual agreed price for a job (a director's figure): fills a price job nobody has priced
   priceAlways: {},            // { username: true } — nearly all their work is price work: every job starts as one (untick the odd one)
+  college: {},                // { username: { on, hours, start, finish, place, address, postcode, course, dates:[{d,note}] } } — college days (see syncCollege)
   mustAccount: true,          // everyday people: every working day needs a confirmed day, booked holiday, or a reason (office-entered weeks)
   absenceTypes: null,         // [{id,label,paid}] — the reasons the office can pick (null = DEFAULT_ABSENCES)
 };
@@ -168,6 +169,9 @@ async function getCfg(env, tid) {
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf(cfg.officeEntryFrom) : "";
   cfg.mustAccount = cfg.mustAccount !== false;
   cfg.absenceTypes = cleanAbsences(cfg.absenceTypes) || DEFAULT_ABSENCES.map(a => Object.assign({}, a));
+  { const out = {}; const src = (cfg.college && typeof cfg.college === "object") ? cfg.college : {};
+    for (const u of Object.keys(src)) { const c = cleanCollege(src[u]); if (c) out[u] = c; }
+    cfg.college = out; }
   return cfg;
 }
 // The reason list as stored: unique ids, short labels (null = nothing usable → defaults).
@@ -331,7 +335,7 @@ const rulesOf = e => ({ rateType: e.rateType === "day" ? "day" : "hour",
   lunch: e.lunch ? (e.lunchMins || 30) : 0, lunchAfterH: e.lunchThresholdH || 6,
   ot: (e.rateType !== "day" && e.overtimeMult > 0) ? { mult: e.overtimeMult, afterH: e.overtimeThresholdH || 8 } : null });
 // One person as the People tab sees them (money only for a director).
-function personOut(u, cfg, P, money, ev) {
+function personOut(u, cfg, P, money, ev, cst, today) {
   const e = P.effOf(u.username);
   const o = { username: u.username, name: u.name, role: u.role, employment: u.employment, extra: !!u.extra, company: u.company || "", sitelog: !!u.sitelogId,
     active: u.active !== false, everyday: (ev || everydaySet(cfg, P)).has(lc(u.username)), payRule: defRule(cfg, P, u.username),
@@ -340,6 +344,8 @@ function personOut(u, cfg, P, money, ev) {
     set: { travel: !!e.commute, travelMins: e.commuteMins || 30, lunch: !!e.lunch, lunchMins: e.lunchMins || 30,
       otMult: e.overtimeMult || null, otAfterH: e.overtimeThresholdH || 8, rateType: e.rateType === "day" ? "day" : "hour" } };
   o.pinned = o.everyday;
+  { const ck = Object.keys(cfg.college || {}).find(x => lc(x) === lc(u.username));     // college days (no money in it — the office sees it too)
+    o.college = ck ? collegeOut(cfg.college[ck], cst ? cst[lc(u.username)] : null, today || londonDay()) : null; }
   if (money) { o.rate = e.rate || null; o.fuelRate = cfg.fuelRate[u.username] != null ? Number(cfg.fuelRate[u.username]) : null; o.homePostcode = u.homePc || "";
     o.priceUsual = Number(cfg.priceUsual[u.username]) > 0 ? r2(Number(cfg.priceUsual[u.username])) : null; }
   return o;
@@ -594,6 +600,9 @@ function warnFor(day, c) {
   else if (day.milesNote) w.push({ k: "nobase", msg: `The postcode ${day.milesNote.pc || "the miles start from"} couldn't be found, so the first and last journeys can't be worked out — check it.` });
   // Booked off for the whole day, yet time was recorded: one of the two is wrong.
   if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded — check they worked, and cancel the leave if they did` });
+  // Entered ahead of time as "not in" (a college day, or snoozed for the week) — yet something was recorded or booked.
+  if (day.preAbsent) w.push({ k: "pre", msg: (day.preAbsent.kind === "college" ? "Set up as a college day" : "Marked as not in for the week" + (day.preAbsent.label ? ` (${String(day.preAbsent.label).toLowerCase()})` : ""))
+    + ", but time was recorded or a job was booked that day — check where they were. Confirm the day if they worked, or mark them as not in again." });
   // The person themselves has said this day is wrong, and nobody has answered yet.
   if (day.query && day.query.status === "open") w.push({ k: "query", msg: `They have queried this day: "${String(day.query.text || "").slice(0, 160)}" — answer it before confirming` });
   return w;
@@ -936,7 +945,7 @@ const milesBaseOf = (d, cfg) => { const m = (d && d.miles && typeof d.miles === 
 // Mutates each day: stops[].legMi/legSrc, homeLeg, and — card-only, never
 // stored — `milesInfo` (where the miles start; the home postcode itself only for
 // a director), `noPc` on a stop and `milesNote` on the day.
-const CARD_ONLY = new Set(["milesInfo", "milesNote", "noPc", "priceIn"]);
+const CARD_ONLY = new Set(["milesInfo", "milesNote", "noPc", "priceIn", "preAbsent"]);
 const storeJson = o => JSON.stringify(o, (k, v) => CARD_ONLY.has(k) ? undefined : v);
 async function fillMiles(env, tid, cfg, P, linker, days, money, pick) {
   const on = milesOn(env, cfg);
@@ -1063,7 +1072,7 @@ async function dayJobsFor(env, tid, dayStr, P) {
   const take = r => {
     const k = String(r.id); if (jobs.has(k)) return jobs.get(k);
     let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
-    if (data.fallbackTemplate || data.seriesSkipped || DEAD_JOB(r.status)) return null;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college || DEAD_JOB(r.status)) return null;
     const j = jobInfo(r, data, P); jobs.set(k, j); return j;
   };
   try {
@@ -1074,7 +1083,7 @@ async function dayJobsFor(env, tid, dayStr, P) {
   try {
     const rows = (await db.prepare("SELECT job_id, username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
     for (const r of rows) {
-      const id = String(r.job_id || ""); if (!id || /^sl:/.test(id) || londonDateOf(r.started_at) !== dayStr) continue;
+      const id = String(r.job_id || ""); if (!id || /^sl:/.test(id) || COLLEGE_ID(id) || londonDateOf(r.started_at) !== dayStr) continue;
       if (!tapped.has(id)) tapped.set(id, new Set()); tapped.get(id).add(lc(r.username));
     }
   } catch {}
@@ -1193,7 +1202,7 @@ async function pickerSearch(env, tid, { term, dayStr, forUser, focus, older }) {
   for (const r of rows) {
     if (usedJobs.has(String(r.id))) continue;
     let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
-    if (data.fallbackTemplate) continue;   // dormant standby pool — never a costing target
+    if (data.fallbackTemplate || data.college) continue;   // dormant standby pool / a college day — never a costing target
     const j = jobInfo(r, data, P), pr = projOfJob(j);
     if (pr) { if (!usedProj.has(pr.id)) { usedProj.add(pr.id); projRows.push(projRow(pr, { group: "project" })); } continue; }
     cand.push(j);
@@ -1258,7 +1267,7 @@ async function segmentsByDay(env, tid, dayStr) {
   } catch {}
   const by = new Map();
   for (const s of rows) {
-    if (londonDateOf(s.started_at) !== dayStr) continue;
+    if (londonDateOf(s.started_at) !== dayStr || COLLEGE_ID(s.job_id)) continue;
     const k = lc(s.username); if (!k) continue;
     if (!by.has(k)) by.set(k, { username: s.username, stops: [], slStops: [], first: "", last: "" });
     const g = by.get(k);
@@ -1444,6 +1453,9 @@ async function dayClock(env, tid, dayStr) {
 }
 
 const DEAD_JOB = s => /cancel/i.test(String(s || ""));
+// A college day's place-holder on the scheduler (sla.js upsertCollegeJob) — never a
+// booking, a job to cost to, or time worked.
+const COLLEGE_ID = id => String(id || "").startsWith("college:");
 // Who was BOOKED on `dayStr` (scheduled SLA jobs, cancelled ones skipped).
 async function bookedByDay(env, tid, dayStr, nameMap) {
   const db = tenantDB(env, tid);
@@ -1455,9 +1467,9 @@ async function bookedByDay(env, tid, dayStr, nameMap) {
   } catch {}
   const by = new Map();
   for (const r of rows) {
-    if (londonDateOf(r.scheduled_at) !== dayStr || DEAD_JOB(r.status)) continue;
+    if (londonDateOf(r.scheduled_at) !== dayStr || DEAD_JOB(r.status) || COLLEGE_ID(r.id)) continue;
     let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
-    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college) continue;
     const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
     for (const e of engs) {
       const u = nameMap[normId(e)]; if (!u) continue;
@@ -1478,7 +1490,7 @@ async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap) {
   const { startIso } = dayWindowIso(fromStr); const { endIso } = dayWindowIso(toStr);
   const out = new Map();
   try {
-    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND COALESCE(job_id,'') NOT LIKE 'college:%'").bind(tid, startIso, endIso).all()).results || [];
     for (const x of r) { const k = lc(x.username); if (k) out.set(k, "worked"); }
   } catch {}
   try {
@@ -1486,6 +1498,7 @@ async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap) {
     for (const x of r) {
       if (DEAD_JOB(x.status)) continue;
       let data = {}; try { data = JSON.parse(x.data || "{}") || {}; } catch {}
+      if (data.college) continue;
       const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (x.assigned_to ? [x.assigned_to] : []);
       for (const e of engs) { const u = nameMap[normId(e)]; const k = u && lc(u); if (k && !out.has(k)) out.set(k, "booked"); }
     }
@@ -1654,7 +1667,15 @@ async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   const pinned = everydaySet(cfg, P);
   const days = [], seen = new Set();
   for (const b of built.days) {
-    const k = lc(b.username); const s = storedBy.get(k);
+    const k = lc(b.username); let s = storedBy.get(k);
+    // A day entered AHEAD of time ("not in for the week", a college day) gives way
+    // to what actually happened: recorded or booked work brings the card back,
+    // flagged; a holiday booked since then shows as the holiday.
+    const pre = s ? preOf(s) : null;
+    if (pre && (b.status === "off" || b.status === "est" || b.status === "held" || (b.stops || []).length)) {
+      if (b.status !== "off") b.preAbsent = { kind: pre.kind, label: (absenceOf(s) || {}).label || "", by: pre.by || "", at: pre.at || "" };
+      s = null;
+    }
     if (s) { s.pinned = b.pinned; s.ev = b.ev; if (!s.signal) s.signal = b.signal; if (!s.leave && b.leave) s.leave = b.leave; days.push(s); }
     else days.push(b);
     seen.add(k); storedBy.delete(k);
@@ -1750,8 +1771,15 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     }
     return p;
   };
+  // Booked leave is read first: a "wasn't in" day entered AHEAD of time (a college
+  // day, a week snooze) gives way to a holiday booked for that day since.
+  let leave = {};
+  try { leave = await approvedLeaveInRange(env, tid, from, to); } catch {}
+  const leaveBy = new Map();
+  for (const un of Object.keys(leave || {})) leaveBy.set(lc(un), leave[un] || {});
   for (const r of rows) {
     const d = shapeDay(r); const k = lc(d.username); if (!k) continue;
+    if (preOf(d) && (leaveBy.get(k) || {})[d.day]) continue;
     const ab = d.status === "none" ? absenceOf(d) : null;   // "wasn't in" with a reason picked by the office
     if (d.leaveHours != null && !ab) { if (!storedLeave.has(k)) storedLeave.set(k, {}); storedLeave.get(k)[d.day] = Number(d.leaveHours) || 0; }
     if (d.status === "off") continue;                       // a leave-only row — handled by the overlay below
@@ -1789,12 +1817,9 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     else { p.pending++; p.perDay[d.day] = { status: d.status || "open" }; }
   }
   // Leave overlay.
-  let leave = {}, bank = {};
-  try { leave = await approvedLeaveInRange(env, tid, from, to); } catch {}
+  let bank = {};
   try { bank = await bankHolidaysInRange(env, tid, from, to); } catch {}
   const tsLeave = await timesheetLeaveHours(env, tid, from, to);
-  const leaveBy = new Map();
-  for (const un of Object.keys(leave || {})) leaveBy.set(lc(un), leave[un] || {});
   const dates = []; for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
   const candidates = new Map();
   for (const u of P.all) if (u.staffType !== "office" || pinned.has(lc(u.username))) candidates.set(lc(u.username), u.username);
@@ -1916,8 +1941,9 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
   const officeEntered = !!cfg.officeEntryFrom && monday >= cfg.officeEntryFrom;
   const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0, priceN: 0 };
   for (const date of days) {
-    const d = stored.get(date), fd = frow && frow.perDay ? frow.perDay[date] : null;
+    let d = stored.get(date); const fd = frow && frow.perDay ? frow.perDay[date] : null;
     const lv = leave[date] || null, bh = (!e.selfEmployed && bank[date]) ? bank[date] : null;
+    if (d && preOf(d) && (date > today || lv)) d = null;   // entered ahead (college day / week snooze): not shown before its day, and a holiday booked since wins
     const o = { date, state: date > today ? "future" : "notyet", query: qs.get(date) || null };
     if (bh) o.bank = bh.label || "Bank holiday";
     if (d && PAID(d.status)) {
@@ -2280,6 +2306,178 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   return { from, to, rows: out, totals, pending, poLinked: pos != null };
 }
 
+/* ────────────────────────────────────────────────────────────────────────────
+   Days entered AHEAD of time, and COLLEGE DAYS (29 Dec 2026).
+
+   A "wasn't in" row can be written before the day has happened — it carries
+   `pre: { kind, at, by }`:
+     • kind "week"    — the office marked someone as not in "for the rest of the
+                        week" (POST /day mode none + throughWeek);
+     • kind "college" — a college day, set up per person in People (below).
+   Such a row is a PROMISE, not a fact, so it always gives way to what actually
+   happened: time on the job app, a SiteLog scan or a job booked for that day
+   brings the person's card back (flagged — see assembleDay / warnFor "pre") and
+   the day counts as still to do (rangeTally); a holiday booked since wins too.
+   The moment a person saves that day, the row is theirs and the mark is gone.
+
+   COLLEGE DAYS — `cfg.college[username] = { on, hours, start, finish, place,
+   address, postcode, course, dates:[{d,note}] }` (a director, People). For each
+   date `syncCollege` (a) pre-enters the day as "College / training" with the
+   paid hours, in weeks the office enters and nobody has approved; and (b) puts a
+   place-holder job on the scheduler (sla.js upsertCollegeJob — hidden from the
+   person until 17:00 the Sunday before, always shown to the office, closes
+   itself). What has been set up is remembered in app_config `labour:college:<tid>`
+   = { <lc username>: { username, sig, made:[dates], todo:[dates] } } — kept apart
+   from the settings so the cron never writes over a setting someone is changing.
+   A date in `made` is never set up twice: a job the office deleted, or a day the
+   office undid, stays that way. Changing the settings re-queues every date; the
+   cron (sweepLabourCollege, every tick) works through a few at a time.
+──────────────────────────────────────────────────────────────────────────── */
+const preOf = d => (d && d.status === "none" && d.pre && d.pre.kind) ? d.pre : null;
+const realDay = d => { if (!DATE_RE.test(d || "")) return false; const t = new Date(d + "T12:00:00Z"); return !isNaN(t) && t.toISOString().slice(0, 10) === d; };
+// "05/01/2027 — In-centre review" / "2027-01-05" … one per line → { dates, bad }.
+function parseCollegeDates(text) {
+  const dates = [], bad = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    const m = line.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})\s*[-–—:,;]?\s*(.*)$/);
+    let d = "";
+    if (m) {
+      if (/^\d{4}-/.test(m[1])) d = m[1];
+      else { const [a, b, c] = m[1].split(/[\/.\-]/); const y = c.length === 2 ? "20" + c : c; d = `${y}-${b.padStart(2, "0")}-${a.padStart(2, "0")}`; }
+    }
+    if (!m || !realDay(d)) { bad.push(line.slice(0, 40)); continue; }
+    dates.push({ d, note: (m[2] || "").trim() });
+  }
+  return { dates, bad };
+}
+function cleanCollege(c) {
+  if (!c || typeof c !== "object") return null;
+  const src = Array.isArray(c.dates) ? c.dates : (typeof c.datesText === "string" ? parseCollegeDates(c.datesText).dates : []);
+  const seen = new Set(), dates = [];
+  for (const x of src.slice(0, 250)) {
+    const d = typeof x === "string" ? x : (x && x.d);
+    if (!realDay(d) || seen.has(d)) continue;
+    seen.add(d);
+    const note = String((x && x.note) || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    dates.push(note ? { d, note } : { d });
+  }
+  dates.sort((a, b) => a.d.localeCompare(b.d));
+  const hours = Number(c.hours);
+  return { on: c.on !== false, hours: Number.isFinite(hours) ? Math.min(24, Math.max(0, Math.round(hours * 4) / 4)) : 8,
+    start: hmOr(c.start) || "09:00", finish: hmOr(c.finish), place: str(c.place, 80).trim(), address: str(c.address, 160).trim(),
+    postcode: pcOr(c.postcode), course: str(c.course, 100).trim(), dates };
+}
+const COLLEGE_KEY = tid => `labour:college:${tid}`;
+const collegeSig = c => (c && c.on && c.dates.length) ? JSON.stringify([c.hours, c.start, c.finish, c.place, c.address, c.postcode, c.course, c.dates.map(x => [x.d, x.note || ""])]) : "off";
+async function getCollegeState(env, tid) {
+  try { const r = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, COLLEGE_KEY(tid)).first(); const o = r && r.value ? safeParse(r.value) : null; return (o && typeof o === "object") ? o : {}; }
+  catch { return {}; }
+}
+async function saveCollegeState(env, tid, st) {
+  await tenantDB(env, tid).prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, COLLEGE_KEY(tid), JSON.stringify(st)).run();
+}
+// A person's college set-up as the People tab shows it (no money in it).
+function collegeOut(c, s, today) {
+  if (!c) return null;
+  const made = new Set((s && s.made) || []), todo = (s && s.todo) || [];
+  const ahead = c.dates.filter(x => x.d >= today);
+  return Object.assign({}, c, { total: c.dates.length, ahead: ahead.length, next: ahead.length ? ahead[0].d : "",
+    setUp: c.dates.filter(x => made.has(x.d)).length, waiting: (s && s.sig === collegeSig(c)) ? todo.length : (c.on ? c.dates.length : 0) });
+}
+// One "wasn't in" row entered ahead of the day (the caller has checked nobody has entered that day).
+async function writePreRow(env, tid, cfg, P, username, day, absence, hours, pre, by) {
+  const now = new Date().toISOString(), per = P.person(username);
+  const payload = { stops: [], leftHome: "", gotHome: "", homeSrc: "", homeLeg: { legMi: 0, legMin: 0 },
+    fuel: fuelDefaultFor(cfg, username, P.effOf(username), per && per.extra), noLunch: false, matchTo: null, signal: null,
+    name: (per && per.name) || username, role: (per && per.role) || "Field", pre: Object.assign({ at: now, by }, pre) };
+  if (absence) { payload.absence = absence; if (absence.paid && hours != null) payload.leaveHours = hours; }
+  await tenantDB(env, tid).prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`)
+    .bind(dayId(day, username), tid, day, username, "none", defRule(cfg, P, username), storeJson(payload), by, now, now, by).run();
+}
+// The Daily Labour side of one college day. Never over a day somebody has entered.
+async function collegeRow(env, tid, cfg, P, username, d, c, w, x) {
+  if (!cfg.officeEntryFrom || mondayOf(d) < cfg.officeEntryFrom) return "old";          // a week the engineers still enter themselves
+  if (x.locked.has(mondayOf(d))) return "locked";                                         // approved — a director's to change
+  const row = await tenantDB(env, tid).prepare("SELECT status, data FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(d, username)).first();
+  const own = !!(row && row.status === "none" && ((safeParse(row.data) || {}).pre || {}).kind === "college");
+  if (row && !own) return "kept";
+  if (!row && (x.isMade || isWeekend(d) || x.bank[d] || x.leave[d])) return "skip";       // undone by the office · not a working day · booked off
+  const t = cfg.absenceTypes.find(a => a.id === "training") || cfg.absenceTypes.find(a => /college|training/i.test(a.label)) || { id: "training", label: "College / training", paid: true };
+  const note = [c.place ? "College — " + c.place : "College day", w.note].filter(Boolean).join(" · ").slice(0, 200);
+  await writePreRow(env, tid, cfg, P, username, d, { type: t.id, label: t.label, paid: !!t.paid, note }, t.paid ? c.hours : null, { kind: "college" }, "college days");
+  return own ? "updated" : "made";
+}
+// Work through the college days that are waiting to be set up / changed / taken off.
+async function syncCollege(env, tid, cfg, P, opts = {}) {
+  const db = tenantDB(env, tid);
+  const st = opts.state || await getCollegeState(env, tid);
+  const cfgKeys = Object.keys(cfg.college || {});
+  const keys = new Set([...cfgKeys.map(lc), ...Object.keys(st)]);
+  const today = londonDay(nowOf(env));
+  let budget = opts.max == null ? 8 : opts.max, did = 0, dirty = false, sla = null;
+  for (const k of keys) {
+    const ck = cfgKeys.find(u => lc(u) === k);
+    const c = ck ? cfg.college[ck] : null, sig = collegeSig(c);
+    let s = st[k];
+    if (!s) { if (sig === "off") continue; s = st[k] = { username: ck, sig: "", made: [], todo: [] }; }
+    s.made = Array.isArray(s.made) ? s.made : []; s.todo = Array.isArray(s.todo) ? s.todo : [];
+    if (s.sig !== sig) { s.todo = [...new Set([...(sig === "off" ? [] : c.dates.map(x => x.d)), ...s.made])].sort(); s.sig = sig; s.fail = {}; dirty = true; }
+    if (!s.todo.length) { if (sig === "off" && !s.made.length) { delete st[k]; dirty = true; } continue; }
+    if (budget <= 0) continue;
+    const per = P.person(s.username || ck || k);
+    const live = !!(per && per.active !== false && !per.extra);
+    const username = (per && per.username) || s.username || ck;
+    const want = new Map((sig !== "off" && live) ? c.dates.map(x => [x.d, x]) : []);
+    const batch = s.todo.slice(0, budget), lo = batch[0], hi = batch[batch.length - 1];
+    // One read each, across the batch: weeks already approved, bank holidays, their booked leave.
+    const locked = new Set(); let bank = {}, leave = {};
+    try { for (const r of ((await db.prepare("SELECT id, status FROM labour_week WHERE tenant_id=? AND id>=? AND id<=?").bind(tid, mondayOf(lo), mondayOf(hi)).all()).results || [])) if (r.status && r.status !== "open") locked.add(r.id); } catch {}
+    try { bank = (await bankHolidaysInRange(env, tid, lo, hi)) || {}; } catch {}
+    try { const all = await approvedLeaveInRange(env, tid, lo, hi); for (const un of Object.keys(all || {})) if (lc(un) === lc(username)) leave = all[un] || {}; } catch {}
+    for (const d of batch) {
+      const w = want.get(d), isMade = s.made.includes(d);
+      budget--;
+      try {
+        if (!sla && d >= today) sla = await import("./sla.js");
+        if (w) {
+          if (d >= today) await sla.upsertCollegeJob(env, tid, { username, day: d, start: c.start, finish: c.finish, place: c.place, address: c.address, postcode: c.postcode, note: w.note, course: c.course }, { onlyIfExists: isMade });
+          await collegeRow(env, tid, cfg, P, username, d, c, w, { isMade, locked, bank, leave });
+          if (!isMade) s.made.push(d);
+        } else {
+          if (d >= today) await sla.removeCollegeJob(env, tid, username, d);
+          if (!locked.has(mondayOf(d))) await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=? AND status='none' AND json_extract(data,'$.pre.kind')='college'").bind(tid, dayId(d, username)).run();
+          s.made = s.made.filter(v => v !== d);
+        }
+        s.todo = s.todo.filter(v => v !== d); did++;
+      } catch (e) {
+        // Try it again on a later run (at the back of the queue); give up on a date after five goes.
+        s.fail = s.fail || {}; s.fail[d] = (s.fail[d] || 0) + 1;
+        s.todo = s.todo.filter(v => v !== d); if (s.fail[d] < 5) s.todo.push(d);
+      }
+      dirty = true;
+    }
+    s.made.sort();
+  }
+  if (dirty) await saveCollegeState(env, tid, st);
+  return { did, waiting: Object.values(st).reduce((t, s) => t + ((s && s.todo) || []).length, 0), state: st };
+}
+// Cron (every tick): anything waiting to be set up? Two small reads when there isn't.
+export async function sweepLabourCollege(env, tid = 1) {
+  await ensureTables(env);
+  const cfg = await getCfg(env, tid), st = await getCollegeState(env, tid);
+  const cfgKeys = Object.keys(cfg.college || {});
+  const waiting = cfgKeys.some(u => { const s = st[lc(u)]; return collegeSig(cfg.college[u]) !== ((s && s.sig) || "off") || ((s && s.todo) || []).length; })
+    || Object.keys(st).some(k => ((st[k] && st[k].todo) || []).length || !cfgKeys.some(u => lc(u) === k));
+  if (!waiting) return { idle: true };
+  const P = await loadPeople(env, tid, cfg);
+  const r = await syncCollege(env, tid, cfg, P, { state: st, max: 8 });
+  return { did: r.did, waiting: r.waiting };
+}
+
 // ── Who was expected / confirmed / off / still to do, day by day ────────────
 // ONE tally for the calendar, the office's "yesterday isn't all in" reminder and
 // the week's "every day accounted for" check.
@@ -2295,33 +2493,36 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   const { endIso } = dayWindowIso(last);
   let srows = [], segRows = [], jobRows = [], slRows = [], leave = {}, bank = {};
   try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
-  try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
+  try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND COALESCE(job_id,'') NOT LIKE 'college:%'").bind(tid, startIso, endIso).all()).results || []; } catch {}
   try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
   try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
   try { bank = (await bankHolidaysInRange(env, tid, first, last)) || {}; } catch {}
   if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
   const today = londonDay((env && env.__labourNow) ? new Date(env.__labourNow) : new Date()), everyday = everydaySet(cfg, P);
   const map = {};
-  const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), none: new Set(), bare: new Set(), touched: new Set(), held: new Set(), must: new Set() }));
+  // pre  = a "wasn't in" row entered AHEAD of the day (week snooze / college day);
+  // work = something was recorded or booked for them that day. Both → the day is
+  // still to do: what happened beats what was expected to happen.
+  const cell = d => (map[d] || (map[d] = { expected: new Set(), confirmed: new Set(), off: new Set(), none: new Set(), bare: new Set(), touched: new Set(), held: new Set(), must: new Set(), pre: new Set(), work: new Set() }));
   for (const r of srows) {
     const d = r.day; if (!d) continue;
     const k = lc(r.username); const g = cell(d);
     if (r.status === "off") { g.off.add(k); continue; }
     g.expected.add(k);
     if (PAID(r.status)) g.confirmed.add(k);
-    else if (r.status === "none") { if (absenceOf(safeParse(r.data))) g.none.add(k); else g.bare.add(k); }
+    else if (r.status === "none") { const dd = safeParse(r.data); if (absenceOf(dd)) g.none.add(k); else g.bare.add(k); if (dd && dd.pre && dd.pre.kind) g.pre.add(k); }
     else if (stillNoSignOut(r.data)) g.held.add(k);      // a saved draft whose SiteLog sign-out is still missing
     else g.touched.add(k);
   }
-  for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) cell(d).expected.add(k); }
+  for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) { cell(d).expected.add(k); cell(d).work.add(k); } }
   for (const r of jobRows) {
     const d = londonDateOf(r.scheduled_at); if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
     let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
-    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college) continue;
     const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
-    for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) cell(d).expected.add(lc(u)); }
+    for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); } }
   }
-  for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
+  for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
   // The everyday people are expected on every working day the rule covers — days
   // already gone only (today's hours are entered tomorrow).
   for (let d = first; d <= last; d = addDays(d, 1)) {
@@ -2334,7 +2535,8 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   const nameOf = k => (P.byLc.get(k) || {}).name || k;
   for (const d of Object.keys(map)) {
     const g = map[d];
-    const resolved = k => g.confirmed.has(k) || g.none.has(k) || g.off.has(k) || (g.bare.has(k) && !g.must.has(k));
+    const stale = k => g.pre.has(k) && g.work.has(k);     // entered ahead as "not in", yet something was recorded
+    const resolved = k => g.confirmed.has(k) || g.off.has(k) || (!stale(k) && (g.none.has(k) || (g.bare.has(k) && !g.must.has(k))));
     const who = [];
     let outstanding = 0, held = 0;
     for (const k of g.expected) {
@@ -2342,11 +2544,11 @@ async function rangeTally(env, tid, first, last, cfg, P) {
       const isHeld = g.held.has(k) && !g.touched.has(k);
       if (isHeld) held++; else outstanding++;
       who.push({ username: (P.byLc.get(k) || {}).username || k, name: nameOf(k), must: g.must.has(k),
-        why: g.bare.has(k) ? "marked as not in — needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered" });
+        why: stale(k) ? "marked as not in ahead of time, but time was recorded" : g.bare.has(k) ? "marked as not in — needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered" });
     }
-    let expected = [...g.expected].filter(k => !g.none.has(k) && !g.bare.has(k) && !g.off.has(k)).length;
+    let expected = [...g.expected].filter(k => (stale(k) || (!g.none.has(k) && !g.bare.has(k))) && !g.off.has(k)).length;
     if (cfg.startDate && d < cfg.startDate) { outstanding = 0; held = 0; expected = g.confirmed.size; who.length = 0; }   // before Daily Labour's start date: nothing is chased
-    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size, held, outstanding };
+    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size - [...g.pre].filter(stale).length, held, outstanding };
     detail[d] = who.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
   return { days, detail, bank };
@@ -2949,7 +3151,9 @@ export async function handle(request, env, ctx, url, sess) {
   if (sub === "/people" && method === "GET") {
     const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid, cfg);
     const ev = everydaySet(cfg, P);
-    return reply({ ok: true, people: P.all.map(u => personOut(u, cfg, P, canMoney, ev)), canMoney });
+    const cst = Object.keys(cfg.college || {}).length ? await getCollegeState(env, tid) : null;
+    const today = londonDay(nowOf(env));
+    return reply({ ok: true, people: P.all.map(u => personOut(u, cfg, P, canMoney, ev, cst, today)), canMoney });
   }
 
   // ── one person: add an Additional person, or change anyone's rules ──
@@ -2996,6 +3200,28 @@ export async function handle(request, env, ctx, url, sess) {
       if (b.noCost === true) cfg.noCost[username] = true; else delete cfg.noCost[username];
       cfgDirty = true;
       note = note || (b.noCost === true ? `Marked ${per.name} as not paid by us (on a subcontractor's PO) in Daily Labour` : `Took the "not paid by us" mark off ${per.name} in Daily Labour`);
+    }
+    // College days: the dates, the paid hours and where — a director's. Saving
+    // them pre-enters each day as "College / training" and puts the day on the
+    // scheduler (the first few now, the rest within a few minutes — syncCollege).
+    let collegeTouched = false;
+    if (has("college")) {
+      if (!isDirector) return error("Only a director can set up college days", 403, env, request);
+      if (per.extra) return error("College days are for people with a portal login (the day goes on their job list)", 400, env, request);
+      const inC = (b.college && typeof b.college === "object") ? b.college : null;
+      const old = Object.keys(cfg.college).find(x => lc(x) === lc(username));
+      if (!inC) { if (old) delete cfg.college[old]; note = note || `Took ${per.name}'s college days off in Daily Labour`; }
+      else {
+        if (typeof inC.datesText === "string") { const bad = parseCollegeDates(inC.datesText).bad; if (bad.length) return error(`Couldn't read ${bad.length > 1 ? "these dates" : "this date"}: ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "…" : ""}. Put one date on each line, like 05/01/2027.`, 400, env, request); }
+        if (String(inC.postcode || "").trim() && !pcOr(inC.postcode)) return error("Enter the college's full postcode (or leave it blank)", 400, env, request);
+        for (const k of ["start", "finish"]) if (String(inC[k] || "").trim() && !hmOr(inC[k])) return error("Enter the college times like 08:00", 400, env, request);
+        const c = cleanCollege(inC);
+        if (c.finish && toMin(c.finish) <= toMin(c.start)) return error("The college finish time is before its start", 400, env, request);
+        if (old && old !== username) delete cfg.college[old];
+        cfg.college[username] = c;
+        note = note || `Set ${per.name}'s college days in Daily Labour (${c.on ? c.dates.length + " date" + (c.dates.length === 1 ? "" : "s") + ", " + c.hours + "h paid" : "switched off"})`;
+      }
+      cfgDirty = true; collegeTouched = true;
     }
     const guarded = ["payRule", "vehicle", "fuelRate", "rate", "rateType", "otMult", "otAfterH", "travel", "travelMins", "lunch", "lunchMins", "name", "company", "active", "homePostcode", "milesFrom", "priceWork", "priceUsual", "priceAlways"]
       .filter(k => has(k) && !(creating && (k === "name" || k === "company")));
@@ -3061,7 +3287,10 @@ export async function handle(request, env, ctx, url, sess) {
     }
     if (cfgDirty) await saveCfg(env, tid, cfg);
     P = await loadPeople(env, tid, cfg);
-    return reply({ ok: true, person: personOut(P.person(username) || per, cfg, P, canMoney) }, 200, note || `Changed ${per.name} on the everyday labour list`);
+    let cst = null;
+    if (collegeTouched) { try { cst = (await syncCollege(env, tid, cfg, P, { max: 10 })).state; } catch {} }
+    else if (Object.keys(cfg.college).length) cst = await getCollegeState(env, tid);
+    return reply({ ok: true, person: personOut(P.person(username) || per, cfg, P, canMoney, null, cst, londonDay(nowOf(env))) }, 200, note || `Changed ${per.name} on the everyday labour list`);
   }
 
   // ── site picker search: known projects + incidents + sites (a stop is PICKED,
@@ -3217,6 +3446,27 @@ export async function handle(request, env, ctx, url, sess) {
         }
       } catch {}
     }
+    // "…and the rest of this week": the same "wasn't in" for each working day left
+    // to Friday, entered ahead (`pre`). Never over a day somebody has entered, a
+    // bank holiday or a holiday booked in the holiday system. If time is recorded
+    // or a job is booked on one of those days after all, the day comes back to be
+    // entered (see assembleDay / rangeTally).
+    const also = [];
+    if (mode === "none" && b.throughWeek === true) {
+      const fri = addDays(mondayOf(dayStr), 4);
+      const rest = []; for (let d = addDays(dayStr, 1); d <= fri; d = addDays(d, 1)) rest.push(d);
+      if (rest.length) {
+        let bank = {}, lv = {}; const have = new Set();
+        try { bank = (await bankHolidaysInRange(env, tid, rest[0], fri)) || {}; } catch {}
+        try { const all = await approvedLeaveInRange(env, tid, rest[0], fri); for (const un of Object.keys(all || {})) if (lc(un) === lc(username)) lv = all[un] || {}; } catch {}
+        try { for (const r of ((await db.prepare(`SELECT day FROM labour_days WHERE tenant_id=? AND id IN (${rest.map(() => "?").join(",")})`).bind(tid, ...rest.map(d => dayId(d, username))).all()).results || [])) have.add(r.day); } catch {}
+        for (const d of rest) {
+          if (bank[d] || lv[d] || have.has(d)) continue;
+          await writePreRow(env, tid, cfg, P, username, d, payload.absence ? Object.assign({}, payload.absence) : null, payload.leaveHours != null ? payload.leaveHours : null, { kind: "week", from: dayStr }, me);
+          also.push(d);
+        }
+      }
+    }
     const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true, pinned: everydaySet(cfg, P).has(lc(username)) }, payload);
     // Booked off that day? Carry it onto the card (never stored) so its warning survives the save.
     try { const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr); for (const un of Object.keys(lv || {})) if (lc(un) === lc(username) && lv[un][dayStr]) outDay.leave = lv[un][dayStr]; } catch {}
@@ -3232,7 +3482,7 @@ export async function handle(request, env, ctx, url, sess) {
       })();
       if (ctx && ctx.waitUntil) ctx.waitUntil(tell); else await tell; }
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? `Marked as not in${payload.absence ? " (" + payload.absence.label + ")" : ""}:` : mode === "reopen" ? "Reopened" : (demoted ? "Edited (no longer complete — back to draft):" : "Saved a draft for");
-    return reply({ ok: true, id, status, demoted, day: canMoney ? out : stripMoney(out) }, 200, `${verb} ${per.name} — ${niceDay(dayStr)}`);
+    return reply({ ok: true, id, status, demoted, also, day: canMoney ? out : stripMoney(out) }, 200, `${verb} ${per.name} — ${niceDay(dayStr)}${also.length ? ` and the rest of the week (${also.length} more day${also.length > 1 ? "s" : ""})` : ""}`);
   }
 
   // ── answer a person's query on their day ──
@@ -3258,7 +3508,13 @@ export async function handle(request, env, ctx, url, sess) {
     if (!DATE_RE.test(b.date || "") || !b.username) return error("date and username required", 400, env, request);
     const lk = await lockedFor(b.date); if (lk) return error(lockMsg(lk), 409, env, request);
     await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(b.date, b.username)).run();
-    return reply({ ok: true }, 200, `Cleared the stored day for ${b.username} — ${niceDay(b.date)}`);
+    // "…and the rest of the week": the days that were entered ahead with it (a week snooze only — never a day somebody entered).
+    let alsoGone = 0;
+    if (b.throughWeek === true) {
+      const fri = addDays(mondayOf(b.date), 4);
+      try { const r = await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND lower(username)=? AND day>? AND day<=? AND status='none' AND json_extract(data,'$.pre.kind')='week'").bind(tid, lc(b.username), b.date, fri).run(); alsoGone = (r && r.meta && r.meta.changes) || 0; } catch {}
+    }
+    return reply({ ok: true, also: alsoGone }, 200, `Cleared the stored day for ${b.username} — ${niceDay(b.date)}${alsoGone ? ` and ${alsoGone} more to Friday` : ""}`);
   }
 
   // ── apprentice / mate match: copy a CONFIRMED lead's day onto someone else ──

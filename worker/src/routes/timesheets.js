@@ -127,6 +127,7 @@ const TS_ACTIVE = new Set(["travelling", "in progress"]);
 export async function trackJobTime(env, tid, actor, before, after) {
   try {
     if (!actor || !after) return;
+    if (after.college) return;   // a college day is a scheduler place-holder — a tap on it is never time on a job
     const bs = String((before && before.status) || "").toLowerCase().trim();
     const as = String((after && after.status) || "").toLowerCase().trim();
     if (bs === as) return;
