@@ -10617,7 +10617,8 @@ async function loadStaff(env, tid) {
       active,
       staffType: st,
       field: active && st !== "office" && st !== "client",
-      sortOrder: Number(prof.sortOrder) || 0
+      sortOrder: Number(prof.sortOrder) || 0,
+      hasHome: !!(Number(prof.homeLat) && Number(prof.homeLng ?? prof.homeLon) || String(prof.homePostcode || "").trim())
     });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
@@ -10895,6 +10896,27 @@ async function reactiveDays(ctx, people) {
     workArea: j.workArea || "",
     durationMinutes: Number(j.durationMinutes) > 0 ? Number(j.durationMinutes) : Number(dur[j.id]) > 0 ? Number(dur[j.id]) : 60
   }));
+  const placed = (j) => {
+    const la = Number(j.lat), lo = Number(j.lng);
+    return j.lat != null && j.lng != null && isFinite(la) && isFinite(lo) && (la || lo);
+  };
+  const need = jobs.filter((j) => !placed(j) && j.postcode);
+  if (need.length) {
+    try {
+      const geo = await geocodePcBulk(need.map((j) => j.postcode));
+      for (const j of need) {
+        const g = geo.get(String(j.postcode).toUpperCase().replace(/\s+/g, ""));
+        if (g) {
+          j.lat = g[0];
+          j.lng = g[1];
+        }
+      }
+    } catch {
+    }
+  }
+  for (let i = jobs.length - 1; i >= 0; i--) if (!placed(jobs[i])) jobs.splice(i, 1);
+  people = people.filter((u) => u.hasHome);
+  if (!people.length || !jobs.length) return out;
   const full = Math.round(ctx.cfg.hours * 60) + 30;
   const work = jobs.reduce((s, j) => s + j.durationMinutes + 25, 0);
   const dayMinutes = Math.max(180, Math.min(full, Math.ceil(work / people.length) + 75));
@@ -10913,6 +10935,8 @@ async function reactiveDays(ctx, people) {
   }
   if (res && res.ok) for (const p of res.plan || []) {
     if (!p.legs || !p.legs.length) continue;
+    const site = p.legs.reduce((s, l) => s + (Number(l.durationMin) || 0), 0), drive = p.summary ? Number(p.summary.driveMins) || 0 : 0;
+    if (drive > Math.max(90, site)) continue;
     out.set(normId(p.username), {
       legs: p.legs.map((l) => ({ jobId: l.jobId, ref: l.ref, site: l.site, priority: l.priority, at: l.arrivalOffset, mins: l.durationMin })),
       driveMins: p.summary ? p.summary.driveMins : 0,
@@ -11044,7 +11068,8 @@ async function personState(ctx, u, deep = 0) {
   for (const x of h ? h.projects : []) addProject(x.project, "worked there " + dayLabel(x.day));
   if (!wantsJobsFirst && rxSugg) sugg.push(rxSugg);
   sugg.push(yardPick(ctx));
-  return set({ ...base, state: "decide", reason, suggestions: mark2(sugg), tm: tm ? briefJob(tm) : null });
+  const note = wantsJobsFirst && !u.hasHome ? "No home postcode is saved for them in Users Admin, so nearby jobs can't be suggested." : "";
+  return set({ ...base, state: "decide", reason, note, suggestions: mark2(sugg), tm: tm ? briefJob(tm) : null });
 }
 function mark2(sugg) {
   sugg.forEach((x, i) => {
@@ -11465,7 +11490,7 @@ async function withLeadOn(env, tid, day) {
 }
 function personOut(st) {
   const o = { username: st.username, name: st.name, mode: st.mode, state: st.state };
-  for (const k of ["why", "jobs", "count", "by", "reason", "suggestions", "place", "lastDay", "tm", "lead", "doing", "switched", "other"]) if (st[k] !== void 0) o[k] = st[k];
+  for (const k of ["why", "jobs", "count", "by", "reason", "note", "suggestions", "place", "lastDay", "tm", "lead", "doing", "switched", "other"]) if (st[k] !== void 0) o[k] = st[k];
   return o;
 }
 async function handle8(request, env, ctx, url, sess) {
