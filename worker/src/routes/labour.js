@@ -69,6 +69,7 @@ const DEFAULT_CFG = {
   emailDow: 1,                // weekly director email — Monday
   emailTime: "08:00",         // London
   noCost: {},                 // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
+  leaveDayHours: null,        // paid hours a holiday / bank holiday fills in as, for an employed hourly person (half for a half day); null = the office types it
   startDate: "",              // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
   officeEntryFrom: "",        // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
   basePostcode: "PO15 5RQ",   // the OFFICE — miles are worked out from here unless a day (or a person) starts from home
@@ -170,6 +171,7 @@ async function getCfg(env, tid) {
   cfg.priceAlways = cfg.priceAlways && typeof cfg.priceAlways === "object" ? cfg.priceAlways : {};
   cfg.basePostcode = PC_RE.test(normPc(cfg.basePostcode)) ? prettyPc(cfg.basePostcode) : "PO15 5RQ";
   cfg.autoMiles = cfg.autoMiles !== false;
+  { const n = Number(cfg.leaveDayHours); cfg.leaveDayHours = (cfg.leaveDayHours != null && cfg.leaveDayHours !== "" && n > 0 && n <= 24) ? n : null; }
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf(cfg.officeEntryFrom) : "";
   cfg.mustAccount = cfg.mustAccount !== false;
@@ -336,6 +338,10 @@ const ruleOfDay = (d, cfg, P, username) => (d && d.basis === "site") ? "onsite" 
 const accountScope = (cfg, dayStr) => !!(cfg && cfg.mustAccount && cfg.officeEntryFrom && DATE_RE.test(dayStr || "")
   && mondayOf(dayStr) >= cfg.officeEntryFrom && !isWeekend(dayStr) && !(cfg.startDate && dayStr < cfg.startDate));
 const isBankDay = async (env, tid, dayStr) => { try { const b = await bankHolidaysInRange(env, tid, dayStr, dayStr); return !!(b && b[dayStr]); } catch { return false; } };
+// What a day off is paid as when nobody has typed the hours: the standard day (half
+// for a half day). Only for an EMPLOYED person paid by the hour, only for paid leave
+// and bank holidays, never at a weekend. null = the hours still have to be typed.
+const stdLeave = (cfg, e, day, half) => (cfg.leaveDayHours && !e.selfEmployed && e.rateType !== "day" && !isWeekend(day)) ? cfg.leaveDayHours / (half ? 2 : 1) : null;
 const absenceOf = d => (d && d.absence && d.absence.type) ? d.absence : null;
 const rulesOf = e => ({ rateType: e.rateType === "day" ? "day" : "hour",
   commute: e.commute ? (e.commuteMins || 30) : 0,
@@ -1877,7 +1883,8 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       if (!lv && !bh) continue;
       { const pp = people.get(k); if (pp && pp.perDay[date] && pp.perDay[date].absence) continue; }   // the office gave that day its own reason
       const has = stored[date] != null ? stored[date] : (ts[date] != null ? ts[date] : null);
-      if (workedOn.has(k + "|" + date) && has == null) {
+      const halfWorked = workedOn.has(k + "|" + date) && !!(lv && lv.half) && !bh && !/unpaid/i.test(lv.type || "");
+      if (workedOn.has(k + "|" + date) && has == null && !(halfWorked && stdLeave(cfg, e, date, true) != null)) {
         // They worked it — paid as a worked day. But HALF a day booked off and half
         // worked is owed its half day's leave too: until those hours are in, it counts
         // as missing (it used to be dropped without a word).
@@ -1891,7 +1898,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       const type = bh ? bh.label : (lv.type || "Holiday");
       const half = (!bh && lv && lv.half) || "";
       const unpaid = !bh && /unpaid/i.test(type);
-      const hours = has != null ? has : ((unpaid || e.selfEmployed) ? 0 : null);
+      const hours = has != null ? has : ((unpaid || e.selfEmployed) ? 0 : stdLeave(cfg, e, date, half));
       const p = rowFor(username);
       p.leaveDays += half ? 0.5 : 1;
       if (hours == null) p.leaveMissing++;
@@ -2047,10 +2054,10 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
       }
     }
     if (o.state !== "entered" && !o.absence && (lv || bh)) {
-      const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : null);
+      const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : (!bh && /unpaid/i.test(lv.type || "")) ? null : stdLeave(cfg, e, date, !bh && lv && lv.half));
       o.state = "leave"; o.leave = { type: bh ? (bh.label || "Bank holiday") : (lv.type || "Holiday"), half: (!bh && lv && lv.half) || "", hours: hours == null ? null : hours };
       if (hours != null) tot.leaveHours += Number(hours) || 0;
-    } else if (o.state === "entered" && lv && lv.half) { o.leave = { type: lv.type || "Holiday", half: lv.half, hours: (d && d.leaveHours != null) ? Number(d.leaveHours) : null }; }
+    } else if (o.state === "entered" && lv && lv.half) { const h2 = (d && d.leaveHours != null) ? Number(d.leaveHours) : /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, true); o.leave = { type: lv.type || "Holiday", half: lv.half, hours: h2 }; if (h2 != null) tot.leaveHours += h2; }
     out.push(o);
   }
   tot.miles = Math.round(tot.miles * 10) / 10;
@@ -3242,6 +3249,7 @@ export async function handle(request, env, ctx, url, sess) {
           exceptionsTime: hmOr(b.alerts.exceptionsTime) || cur.exceptionsTime || "10:00", enter: keep("enter"), approve: keep("approve"), locked: keep("locked") }; }
       if ("mustAccount" in b) next.mustAccount = b.mustAccount !== false;
       if (Array.isArray(b.absenceTypes)) { const list = cleanAbsences(b.absenceTypes); if (!list) return error("Keep at least one reason on the list.", 400, env, request); next.absenceTypes = list; }
+      if ("leaveDayHours" in b) next.leaveDayHours = (b.leaveDayHours == null || b.leaveDayHours === "") ? null : (numIn(b.leaveDayHours, 0, 24) || null);
       if ("startDate" in b) next.startDate = DATE_RE.test(String(b.startDate || "")) ? b.startDate : "";
       // The first week the office enters engineers' hours (always a Monday): from
       // then their own timesheet is view-only and their hours are what is entered here.

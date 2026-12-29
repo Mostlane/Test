@@ -177,7 +177,29 @@ r = await call(xero, DIR, "GET", "/xero-payroll/preview?week=" + WK);
 const xt = JSON.stringify(r.j);
 ok("…and Xero would be given both halves (5h normal, 4h holiday)", /"hours":5[,}]/.test(xt) && /"hours":4[,}]/.test(xt), xt.slice(0, 900));
 
+// a standard paid day off
+clear();
+db.prepare("INSERT INTO app_config VALUES (1,?,?)").run("holiday:bankholidays:" + WED.slice(0, 4), JSON.stringify([{ date: WED, label: "Test Bank Holiday" }]));
+hol(EVE, MON); hol(EVE, TUE, "Unpaid"); hol(EVE, add(WK, 3), "Holiday", "AM"); hol(SOL, MON);
+await L(OFF, "POST", "/day", { date: add(WK, 3), username: EVE, mode: "confirm", day: day8 });
+r = await L(OFF, "POST", "/config", { leaveDayHours: 8 });
+ok("only a director sets what a paid day off is worth", r.status === 403);
+await L(DIR, "POST", "/config", { leaveDayHours: 8 });
+r = await L(DIR, "GET", "/week?week=" + WK); eve = r.j.live.sheet.find(p => p.username === EVE); let sol = r.j.live.sheet.find(p => p.username === SOL);
+ok("holiday 8h + bank holiday 8h + a half day 4h fill themselves in; unpaid leave and self-employed stay at nothing", eve.leaveHours === 20 && eve.leaveMissing === 0 && near(eve.leavePay, 20 * 17.35) && eve.perDay[TUE].hours === 0 && eve.perDay[add(WK, 3)].status === "ok" && eve.paidMins === 300 && (!sol || sol.leavePay === 0) && !(r.j.payStops || []).length, { eve, sol, s: r.j.payStops });
+let mine = (await L(EVE, "GET", "/my?week=" + WK)).j;
+ok("…she sees the same 20 hours", mine.totals.leaveHours === 20, mine.totals);
+await L(OFF, "POST", "/leave", { date: MON, username: EVE, hours: 10 });
+r = await L(DIR, "GET", "/week?week=" + WK); eve = r.j.live.sheet.find(p => p.username === EVE);
+ok("…hours the office types still win", eve.leaveHours === 22, eve.leaveHours);
+await L(DIR, "POST", "/config", { leaveDayHours: null });
+db.prepare("DELETE FROM app_config WHERE key LIKE 'holiday:%'").run();
+
 // payroll run, then changed
+clear(); hol(EVE, MON, "Holiday", "PM");
+await L(OFF, "POST", "/day", { date: MON, username: EVE, mode: "confirm", day: day8 });
+await L(OFF, "POST", "/leave", { date: MON, username: EVE, hours: 4 });
+await L(DIR, "POST", "/week/approve", { week: WK });
 await L(OFF, "POST", "/payroll/run", { week: WK });
 await L(DIR, "POST", "/day", { date: MON, username: EVE, mode: "confirm", day: Object.assign({}, day8, { gotHome: "13:30" }) });
 await L(DIR, "POST", "/leave", { date: MON, username: EVE, hours: 4 });

@@ -2141,6 +2141,7 @@
       '<div class="srow"><label>Office postcode — where a day starts and finishes</label><input type="text" id="basePc" maxlength="9" value="'+esc(cfg.basePostcode||"PO15 5RQ")+'" style="width:110px;text-transform:uppercase"></div>'+
       '<div class="hint" style="text-align:left;margin:0">Each journey is worked out by road: start → each job → finish. A person can be set to start from their home postcode instead (in their rules above), and any one day can be given its own start or finish postcode. A figure typed on a journey is always kept.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Start date <span class="mini">— days before this are not chased</span></div>'+
+      '<div class="srow"><label>A paid day off counts as (hours) — holiday and bank holidays, employed staff; half for a half day</label><input type="number" id="lvDay" min="0" max="24" step="0.5" placeholder="type each" value="'+esc(cfg.leaveDayHours==null?"":cfg.leaveDayHours)+'"></div>'+
       '<div class="srow"><label>Daily Labour starts from</label><input type="date" id="startDate" value="'+esc(cfg.startDate||"")+'"></div>'+
       '<div class="hint" style="text-align:left;margin:0">Earlier days are never shown as "to do" and their missing SiteLog sign-outs are not flagged. Days already confirmed still count. Leave blank to chase everything.</div>'+
       '<div class="sectlabel" style="margin:8px 0 0">Engineers\' timesheets <span class="mini">— when the office takes over entering the hours</span></div>'+
@@ -2165,8 +2166,8 @@
     var send=function(){ saveCfg({ fuelCompanyPerMile:num("#fuelCo",0.5), fuelAllowancePerMile:num("#fuelAl",0.45),
       alerts:{ approved:$("#alApproved").checked, exceptions:$("#alExc").checked, exceptionsTime:$("#alExcTime").value||"10:00", weekly:$("#alWeekly").checked,
         enter:$("#alEnter").checked, approve:$("#alApprove").checked, locked:$("#alLocked").checked }, mustAccount:$("#mustAcc").checked,
-      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"", officeEntryFrom:$("#entryFrom").value||"", autoMiles:$("#autoMiles").checked }).then(function(){ var ef=$("#entryFrom"); if(ef&&CFG) ef.value=CFG.officeEntryFrom||""; }); };
-    ["#fuelCo","#fuelAl","#startDate","#entryFrom","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime","#mustAcc","#alEnter","#alApprove","#alLocked","#autoMiles"].forEach(function(id){ $(id).onchange=send; });
+      emailDow:Number($("#alDow").value), emailTime:$("#alWkTime").value||"08:00", startDate:$("#startDate").value||"", leaveDayHours:$("#lvDay").value===""?null:Number($("#lvDay").value), officeEntryFrom:$("#entryFrom").value||"", autoMiles:$("#autoMiles").checked }).then(function(){ var ef=$("#entryFrom"); if(ef&&CFG) ef.value=CFG.officeEntryFrom||""; }); };
+    ["#fuelCo","#fuelAl","#lvDay","#startDate","#entryFrom","#alApproved","#alExc","#alExcTime","#alWeekly","#alDow","#alWkTime","#mustAcc","#alEnter","#alApprove","#alLocked","#autoMiles"].forEach(function(id){ $(id).onchange=send; });
     // the office postcode is checked before it is kept — on its own, so a typing slip doesn't block the other settings
     $("#basePc").onchange=function(){ var v=($("#basePc").value||"").trim().toUpperCase(); if(!PCRE.test(v)){ $("#cfgState").textContent="Enter a full postcode, like PO15 5RQ."; $("#cfgState").className="savestate bad"; return; }
       saveCfg({basePostcode:v}).then(function(){ if(CFG&&CFG.basePostcode) $("#basePc").value=CFG.basePostcode; DAYSTALE=true; }); };

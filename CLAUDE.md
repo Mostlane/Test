@@ -3452,6 +3452,8 @@ job costs = Job Costing page = job card, plus the guards below). **Run it after 
 - **Half a day worked + half a day booked off:** the leave half is now asked for (it was silently dropped) and kept beside the worked day
   (`perDay[d].halfLeave/halfHours`) so the invoice and Xero carry both halves.
 - **Re-approving after payroll was RUN** keeps what was paid (`sheet.ranBefore`) and the page shows only the difference owed / overpaid.
+- **A paid day off fills itself in:** `labour:cfg.leaveDayHours` (People → settings, director; live value 8) — holiday / bank holiday for an EMPLOYED
+  hourly person when nobody typed the hours, half for a half day (`stdLeave`); typed hours win; blank = the office types each one.
 - **A matched mate follows the lead both ways** (`holdMates`): lead reopened / removed / marked not in → mate back to draft, still tied;
   signed off again when the lead is.
 - **Day rate:** a day under 6h, or mixed with price work, is flagged (`dayrate` / `dayprice`) and kept out of "Confirm N ready days".
