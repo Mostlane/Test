@@ -2351,7 +2351,7 @@ theme, header.page, cards — NOT the old dark embossed page) and is the hub.
 A DIRECTOR looks round each van at the office: how it is kept, kit on board, dents and scratches. Separate from the
 driver's weekly check (vancheck.js) and the handover (fleet.js). **Full Access only on every route** — which van is next
 is meant to be a surprise. Reached from Vehicles → 🛠 Tools → 📸 Condition checks. Test:
-`node --no-warnings worker/tools/test-van-condition.mjs` (37).
+`node --no-warnings worker/tools/test-van-condition.mjs` (44).
 - **Table `van_condition_checks`** (self-migrating; `reg` = regKey; one draft per van by a unique partial index). `photos` JSON is
   written one slot at a time with json_set; `data` JSON = `{mileage, note, scores, items, marks, below, driverPresent,
   signature}` from the autosave — kept apart so an upload and an autosave can't undo each other.
@@ -2367,6 +2367,7 @@ is meant to be a surprise. Reached from Vehicles → 🛠 Tools → 📸 Conditi
   `equipment` in `vancheck:settings`.
 - Photos: JOB_FILES `vancondition/<tid>/<REG>/<id>/`, opened only by signed GET `/van-condition/photo` (public route, refuses
   without a signing secret). `/vehicle-delete` purges them (`purgeVan`).
+- **Phone-first saving (29 Dec 2026):** every answer and photo goes into IndexedDB `mlVanCond` (`d` drafts, `p` photo queue, keyed by user) BEFORE it is sent; photos send one at a time and retry; reopening the check (even with no signal) restores it all. Each `/save` + `/finish` carries `rev` + `known`; an unseen stored rev → 409 `conflict` and the page asks which version to keep. Uploads carry `pid` (same shot re-sent = same file) + a 400px `thumb` stored at `<key>.thumb`; the page shows ONLY the small copies (`/photo` falls back to the full one). Camera runs in the page (getUserMedia), native picker only as a fallback — never go back to opening the phone's camera app first. A shot on screen when a call comes in is kept.
 - `/notice` pushes the first-check notice to everyone currently assigned a van. A finished check is locked; the newest can be reopened.
 - **Wording rule from Jamie: drivers are asked to KEEP the van clean (a standard), not to clean it (a chargeable task).**
 - Not built: no reminder when a quarter is running out.

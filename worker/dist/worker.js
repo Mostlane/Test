@@ -50961,6 +50961,7 @@ function driversBetween(as, reg, from, to) {
   return out;
 }
 var photoPrefix = (tid, reg, id) => `vancondition/${tid}/${reg}/${id}/`;
+var THUMB = ".thumb";
 async function link(env, origin, key) {
   if (!key || !fileSigningEnabled(env)) return "";
   return signedFileUrl(env, origin, "/van-condition/photo", key, 2 * 86400, { stable: true });
@@ -50969,10 +50970,13 @@ async function shape2(env, origin, r, N) {
   if (!r) return null;
   const d = pj(r.data, {}) || {}, ph = pj(r.photos, {}) || {};
   const nm = (u) => N[u] && N[u].name || u || "";
-  const photos = {};
-  for (const k of Object.keys(ph)) if (SLOT_IDS.has(k) && ph[k]) photos[k] = await link(env, origin, ph[k]);
+  const photos = {}, thumbs = {};
+  for (const k of Object.keys(ph)) if (SLOT_IDS.has(k) && ph[k]) {
+    photos[k] = await link(env, origin, ph[k]);
+    thumbs[k] = await link(env, origin, ph[k] + THUMB);
+  }
   const marks = [];
-  for (const m of d.marks || []) marks.push({ ...m, url: await link(env, origin, m.photo), driverNames: (m.drivers || []).map(nm) });
+  for (const m of d.marks || []) marks.push({ ...m, url: await link(env, origin, m.photo), thumb: m.photo ? await link(env, origin, m.photo + THUMB) : "", driverNames: (m.drivers || []).map(nm) });
   return {
     id: r.id,
     reg: r.reg,
@@ -50991,6 +50995,8 @@ async function shape2(env, origin, r, N) {
     items: d.items || {},
     marks,
     photos,
+    thumbs,
+    rev: d.rev || "",
     driverPresent: d.driverPresent === true,
     signature: d.signature || ""
   };
@@ -51048,7 +51054,8 @@ async function handle33(request, env, ctx, url, sess) {
     const key = q.get("key") || "";
     if (!key.startsWith("vancondition/")) return bad("Bad key");
     if (!fileSigningEnabled(env) || !await verifyFileSig(env, key, q)) return bad("Link expired or invalid", 403);
-    const obj = await env.JOB_FILES.get(key);
+    let obj = await env.JOB_FILES.get(key);
+    if (!obj && key.endsWith(THUMB)) obj = await env.JOB_FILES.get(key.slice(0, -THUMB.length));
     if (!obj) return new Response("Not found", { status: 404, headers: corsHeaders(env, request) });
     return new Response(obj.body, { headers: {
       ...corsHeaders(env, request),
@@ -51211,15 +51218,24 @@ async function handle33(request, env, ctx, url, sess) {
     if (f.size > 15 * 1024 * 1024) return bad("That photo is too big");
     if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type || "")) return bad("That isn't a photo");
     if (slot && !SLOT_IDS.has(slot)) return bad("Unknown photo");
-    const key = `${pre}${slot || "mark"}-${crypto.randomUUID().slice(0, 12)}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
+    const pid = /^[\w-]{8,40}$/.test(fd.get("pid") || "") ? fd.get("pid") : crypto.randomUUID().slice(0, 12);
+    const key = `${pre}${slot || "mark"}-${pid}.${f.type.split("/")[1].replace("jpeg", "jpg")}`;
     await env.JOB_FILES.put(key, await f.arrayBuffer(), { httpMetadata: { contentType: f.type } });
+    const th = fd.get("thumb");
+    if (th && typeof th !== "string" && th.size && th.size < 4e5 && th.type === "image/jpeg") await env.JOB_FILES.put(key + THUMB, await th.arrayBuffer(), { httpMetadata: { contentType: "image/jpeg" } });
     if (slot) await env.DB.prepare(`UPDATE van_condition_checks SET photos=json_set(COALESCE(photos,'{}'),'$.${slot}',?) WHERE id=? AND tenant_id=? AND status='draft'`).bind(key, row.id, tid).run();
-    return out({ ok: true, key, url: await link(env, url.origin, key) });
+    return out({ ok: true, key, url: await link(env, url.origin, key), thumb: await link(env, url.origin, key + THUMB) });
   }
+  const stored = (pj(row.data, {}) || {}).rev || "";
+  const clash = () => out({ ok: false, conflict: true, rev: stored, error: "This check was changed on another device" }, 409);
+  if ((sub === "/save" || sub === "/finish" && b.data) && Array.isArray(b.known) && !b.known.includes(stored)) return clash();
+  const sameRev = "AND COALESCE(json_extract(data,'$.rev'),'')=?";
   if (sub === "/save" && method === "POST") {
     const d = cleanData(b.data || {}, openMarks(prev), pre);
-    await env.DB.prepare("UPDATE van_condition_checks SET data=? WHERE id=? AND tenant_id=? AND status='draft'").bind(JSON.stringify(d), row.id, tid).run();
-    return out({ ok: true });
+    d.rev = str2(b.rev, 40);
+    const r = await env.DB.prepare(`UPDATE van_condition_checks SET data=? WHERE id=? AND tenant_id=? AND status='draft' ${sameRev}`).bind(JSON.stringify(d), row.id, tid, stored).run();
+    if (!(r.meta && r.meta.changes)) return clash();
+    return out({ ok: true, rev: d.rev });
   }
   if (sub === "/finish" && method === "POST") {
     const d = b.data ? cleanData(b.data, openMarks(prev), pre) : pj(row.data, {}), ph = pj(row.photos, {}) || {};
@@ -51241,6 +51257,7 @@ async function handle33(request, env, ctx, url, sess) {
       }
     }
     d.items = kept;
+    d.rev = str2(b.rev, 40) || stored;
     if (missing.length) return out({ ok: false, error: "Not finished yet", missing: [...new Set(missing)] }, 400);
     const between = prev ? driversBetween(await assignments(env, tid), row.reg, prev.done_day, today) : [];
     for (const m of d.marks) {
