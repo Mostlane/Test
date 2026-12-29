@@ -391,5 +391,25 @@ ok("formatPoRef no width → raw", sla.formatPoRef(10011, 0) === "10011");
   ok("alias: sent through jamie@ AS enquiries@", r.ok && r.from === "enquiries@mostlane.com" && am.url.includes("jamie%40mostlane.com") && JSON.parse(am.body).message.from.emailAddress.address === "enquiries@mostlane.com");
 }
 
+// PO for a contractor who is already booked on the job (Job costs → "Raise PO & email")
+{
+  const E = makeEnv();
+  const p = await call(E, "Boss", "/jobs/J-TAP/subcontract-preview", { to: "metrorod", poOnly: true, done: true });
+  ok("poOnly/done preview: a purchase order for work done, never 'please attend', nothing raised", p.status === 200 && /Purchase order for work already done/.test(p.body.html) && /send your invoice quoting/.test(p.body.html) && !/Please attend/.test(p.body.html) && /^Mostlane - Purchase order - Order/.test(p.body.subject) && !p.body.target && !E.poLog.length && !E.sent.length, p.body.subject);
+  const q2 = await call(E, "Boss", "/jobs/J-TAP/subcontract-preview", { to: "metrorod", poOnly: true, done: false });
+  ok("poOnly/still to do: the normal order email", /Please attend the above/.test(q2.body.html) && /to arrange access/.test(q2.body.html));
+  const s1 = await call(E, "Boss", "/jobs/J-TAP/subcontract", { to: "metrorod", poOnly: true, done: true, details: "Tap replaced", phone: "02392 000000" });
+  const saved = E.saved["J-TAP"];
+  ok("poOnly send: one PO tied to the job, one email, the job's status untouched", s1.status === 200 && E.poLog.length === 1 && E.poLog[0].job_id === "J-TAP" && E.poLog[0].cost_category === "subcontractor" && E.sent.length === 1 && /010011/.test(E.sent[0].subject) && /Tap replaced/.test(E.sent[0].html) && saved.status === "Co-op Pending" && saved.subcontract.status === "done" && saved.subcontract.poOnly, JSON.stringify([s1.status, saved && saved.status, E.poLog]));
+  const s2 = await call(E, "Boss", "/jobs/J-TAP/subcontract", { to: "metrorod", poOnly: true, done: true });
+  ok("poOnly pressed twice: nothing more is raised or sent", s2.body.already && E.poLog.length === 1 && E.sent.length === 1);
+  const F = makeEnv(); await call(F, "Boss", "/jobs/J-DRAIN/subcontract", { name: "Handyman In Bristol" });
+  const s3 = await call(F, "Boss", "/jobs/J-DRAIN/subcontract", { to: "metrorod", poOnly: true, done: true });
+  ok("poOnly on a job already with a different firm is refused", s3.status === 409 || F.poLog.length === 0, JSON.stringify([s3.status, F.poLog.length]));
+  const G = makeEnv(); await call(G, "Boss", "/jobs/J-DRAIN/subcontract", { name: "Metro Rod" });
+  const s4 = await call(G, "Boss", "/jobs/J-DRAIN/subcontract", { to: "metrorod", poOnly: true, done: true });
+  ok("poOnly on a job handed to THEM by hand, with no PO yet, goes", s4.status === 200 && !s4.body.already && G.poLog.length === 1);
+}
+
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 process.exit(fail ? 1 : 0);

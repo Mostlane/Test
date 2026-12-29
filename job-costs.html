@@ -57,6 +57,18 @@
   .profit{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:7px 11px;border-radius:10px;font-size:13px;font-weight:600;border:1px solid var(--line2);background:var(--bg)}
   .profit.good{background:var(--okbg);border-color:var(--okln);color:#14532d} .profit.loss{background:var(--badbg);border-color:var(--badln);color:#7f1d1d}
 
+  /* contractors booked with no PO */
+  .np{padding:12px 14px;margin-bottom:12px;border:1px solid var(--warnln);background:var(--warnbg)}
+  .np>summary{cursor:pointer;font-weight:700;font-size:14px;color:#7c3a06}
+  .np .npr{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}
+  .np .npt{flex:1 1 280px;min-width:0;font-size:12.5px;color:var(--muted);line-height:1.45} .np .npt b{color:var(--fg);font-size:13.5px} .np .npt a{color:var(--brand)}
+  .np .npb{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .npm{position:fixed;inset:0;z-index:70;background:rgba(10,20,35,.55);display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 16px) 12px 24px}
+  .npm .box{background:var(--card);border-radius:14px;max-width:680px;width:100%;padding:16px 18px;box-sizing:border-box;font-size:13.5px}
+  .npm h3{margin:0 0 8px;font-size:17px;color:var(--brand)} .npm .meta{line-height:1.6;color:var(--muted);overflow-wrap:anywhere} .npm .meta b{color:var(--fg)}
+  .npm textarea{width:100%;box-sizing:border-box;border:1px solid #ccd5dd;border-radius:10px;padding:9px;font:13.5px/1.45 var(--font);margin-top:4px}
+  .npm iframe{width:100%;height:330px;border:1px solid var(--line);border-radius:10px;margin-top:10px;background:#eef1f5}
+  .npm .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
   /* the list */
   .row{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:13px;box-shadow:var(--shadow);padding:12px 14px;margin-bottom:9px;cursor:pointer}
   .row:hover{border-color:var(--chipln)}
@@ -124,6 +136,7 @@
       <button class="chipbtn" data-type="job">Jobs</button>
       <button class="chipbtn" data-type="site">Sites</button>
     </div>
+    <div id="nopo"></div>
     <div id="notes"></div>
     <div id="summary"></div>
     <div id="rows"></div>
@@ -206,10 +219,67 @@
     loadList();
   }
 
+  // ── contractors who invoice per job, booked on a job with no purchase order ──
+  var NOPO=null;
+  function loadNoPo(){ return api("/labour/nopo").then(function(r){ if(r.ok&&r.j&&r.j.ok) NOPO=r.j; return NOPO; }); }
+  function npRow(x,gone){
+    var state=x.failed?'<span class="wflag">PO '+esc(x.failed)+' was raised but the email didn\'t send.</span>':x.near?'<span class="wflag">⚠ Check first: PO '+esc(x.near.po)+' was raised to them for this site on '+esc(nice(x.near.d))+'.</span>':'';
+    return '<div class="npr"><div class="npt"><b>'+esc(x.ref&&x.ref!==x.name?x.ref+" — "+x.name:x.name||x.ref)+'</b><br>'+esc(x.who)+' · '+esc(x.when?nice(x.when):"no date")+' · '+esc(x.status)+(x.others?' · with '+x.others+' other'+(x.others>1?'s':''):'')+' · <a href="/job-view.html?jobId='+encodeURIComponent(x.jobId)+'">open job</a><br>'+esc(x.desc)+(state?'<br>'+state:'')+'</div><div class="npb">'+
+      (gone?'<button class="linkbtn" data-npback="'+esc(x.jobId)+'">put back</button>':
+      (x.email?'<button class="btn" data-npsend="'+esc(x.jobId)+'">'+(x.failed?'📧 Send it again':'📧 Raise PO &amp; email')+'</button>':'<a href="/subcontractors.html" class="wflag">Add their email first</a>')+'<button class="linkbtn" data-npno="'+esc(x.jobId)+'">No PO needed</button>')+'</div></div>';
+  }
+  // Fills a box with the warning; `match` narrows it to the job or project on screen.
+  function drawNoPo(box,match,after){
+    if(!box) return;
+    var js=((NOPO&&NOPO.jobs)||[]).filter(match||function(){return true;}), gone=match?[]:((NOPO&&NOPO.dismissed)||[]);
+    if(!js.length&&!gone.length){ box.innerHTML=""; return; }
+    var who=js.map(function(x){return x.who;}).filter(function(w,i,a){return a.indexOf(w)===i;});
+    var wasOpen=box.querySelector("details")?box.querySelector("details").open:!!match;
+    box.innerHTML=(js.length?'<details class="card np"'+(wasOpen?" open":"")+'><summary>⚠ '+esc(who.join(", "))+': '+js.length+' job'+(js.length>1?'s have':' has')+' no purchase order — '+(js.length>1?'their costs are':'its cost is')+' missing below</summary>'+js.map(function(x){return npRow(x);}).join("")+'</details>':'')+
+      (gone.length?'<details class="foot" style="margin:0 2px 10px"><summary style="cursor:pointer">'+gone.length+' job'+(gone.length>1?'s':'')+' marked as no PO needed</summary>'+gone.map(function(x){return npRow(x,true);}).join("")+'</details>':'');
+    var by=function(id){ return js.filter(function(x){return x.jobId===id;})[0]; };
+    var again=function(){ return loadNoPo().then(function(){ drawNoPo(box,match,after); }); };
+    box.querySelectorAll("[data-npsend]").forEach(function(b){ b.onclick=function(){ openPo(by(b.dataset.npsend),function(){ again().then(function(){ if(after) after(); }); }); }; });
+    box.querySelectorAll("[data-npno]").forEach(function(b){ b.onclick=function(){ b.disabled=true; post("/labour/nopo/dismiss",{jobId:b.dataset.npno}).then(function(r){ if(!(r.ok&&r.j&&r.j.ok)){ b.disabled=false; alert(errText(r,"Not saved.")); return; } again(); }); }; });
+    box.querySelectorAll("[data-npback]").forEach(function(b){ b.onclick=function(){ b.disabled=true; post("/labour/nopo/dismiss",{jobId:b.dataset.npback,undo:true}).then(function(r){ if(!(r.ok&&r.j&&r.j.ok)){ b.disabled=false; alert(errText(r,"Not saved.")); return; } again(); }); }; });
+  }
+  // See the exact email, then one press raises the PO and sends it.
+  function openPo(x,done){
+    if(!x) return;
+    var w=document.createElement("div"); w.className="npm";
+    w.innerHTML='<div class="box" role="dialog" aria-modal="true"><h3>📧 PO for '+esc(x.who)+'</h3><div class="meta" id="npMeta">Loading the email…</div>'+
+      '<label style="display:block;margin-top:10px;font-weight:700"><input type="checkbox" id="npDone"'+(x.done?" checked":"")+'> The work is already done <span style="font-weight:500;color:var(--muted)">— the email just gives them the PO to invoice against, instead of asking them to attend</span></label>'+
+      '<label style="display:block;margin-top:10px;font-weight:700">What the PO is for <span style="font-weight:500;color:var(--muted)">(shown to them; the job isn\'t changed)</span><textarea id="npDet" rows="4"></textarea></label>'+
+      '<iframe id="npFrame" sandbox="" title="The email they will get"></iframe><div id="npMsg" style="margin-top:8px;font-weight:600;color:var(--bad)"></div>'+
+      '<div class="acts"><button class="btn ghost" id="npCancel">Cancel</button><button class="btn" id="npSend" disabled>Raise PO and send</button></div></div>';
+    document.body.appendChild(w);
+    var q=function(s){return w.querySelector(s);}, first=true, t=null, n=0, busy=false, path="/sla/jobs/"+encodeURIComponent(x.jobId);
+    var body=function(){ var b={to:x.to,poOnly:true,done:q("#npDone").checked}; if(!first) b.details=q("#npDet").value; return b; };
+    var close=function(){ if(!busy) w.remove(); };
+    var load=function(){ var k=++n; q("#npSend").disabled=true; return post(path+"/subcontract-preview",body()).then(function(r){
+      if(k!==n) return;
+      if(!(r.ok&&r.j&&r.j.ok)){ q("#npMeta").textContent=""; q("#npMsg").textContent=(r.status===403||!r.j)?errText(r):(r.j.error||"Couldn't load the email."); return; }
+      var d=r.j; if(first){ q("#npDet").value=d.details||""; first=false; }
+      q("#npMeta").innerHTML='<b>To:</b> '+esc(d.to)+((d.cc||[]).length?' · <b>CC:</b> '+esc(d.cc.join(", ")):'')+'<br><b>From:</b> '+esc(d.from)+'<br><b>Subject:</b> '+esc(d.subject)+'<br>'+esc(d.poNote)+((d.warnings||[]).length?'<br><span class="wflag">⚠ '+d.warnings.map(esc).join(" ")+'</span>':'');
+      q("#npFrame").srcdoc=d.html||""; q("#npMsg").textContent=""; q("#npSend").disabled=false; }); };
+    var soon=function(){ q("#npSend").disabled=true; n++; clearTimeout(t); t=setTimeout(load,400); };
+    q("#npDone").onchange=soon; q("#npDet").oninput=soon; q("#npCancel").onclick=close; w.onclick=function(e){ if(e.target===w) close(); };
+    q("#npSend").onclick=function(){
+      if(busy) return; busy=true; var b=this; b.disabled=true; b.textContent="Sending…"; q("#npMsg").textContent="";
+      post(path+"/subcontract",body()).then(function(r){
+        busy=false;
+        if(!(r.ok&&r.j&&r.j.ok)){ q("#npMsg").textContent=r.status===0?"No reply from the portal — it may still have gone. Close this and check whether the job is still listed before trying again.":(r.j&&r.j.error)||errText(r); b.textContent="Try again"; b.disabled=false; done(); return; }
+        var s=r.j.subcontract||{}; w.remove(); alert(r.j.already?"Already sent"+(s.poRef?" — PO "+s.poRef:"")+".":"PO "+(s.poRef||s.poNumber||"")+" raised and emailed to "+(s.name||x.who)+"."); done();
+      });
+    };
+    load();
+  }
+
   // ── the list ──
   function loadList(){
     $("#oneView").hidden=true; $("#listView").hidden=false;
     $("#rows").innerHTML='<div class="card empty">'+(window.MLUI&&MLUI.loading?MLUI.loading("Loading job costs…"):"Loading job costs…")+'</div>'; $("#summary").innerHTML=""; $("#notes").innerHTML="";
+    loadNoPo().then(function(){ drawNoPo($("#nopo"),null,function(){ loadList(); }); });
     return api("/labour/jobcosts?"+rangeQs()).then(function(r){
       if(!(r.ok&&r.j&&r.j.ok)){ $("#rows").innerHTML='<div class="card empty">'+esc(errText(r,"Couldn't load the costs."))+'</div>'; return; }
       ROWS=r.j.rows||[]; TOT=r.j.totals||{}; PENDING=r.j.pending||0; POLINKED=r.j.poLinked!==false;
@@ -325,7 +395,7 @@
   }
   function renderOne(r,j,allTime){
     var v=$("#oneView");
-    if(!r){ v.innerHTML=backRow()+'<div class="card empty"><b style="color:var(--fg)">Nothing has been costed to this yet.</b><br>Labour appears once a day on it is confirmed in Daily Labour; materials once a purchase order is raised against it.</div>'; wireBack(); return; }
+    if(!r){ v.innerHTML=backRow()+'<div class="card empty"><b style="color:var(--fg)">Nothing has been costed to this yet.</b><br>Labour appears once a day on it is confirmed in Daily Labour; materials once a purchase order is raised against it.</div>'; wireBack(); noPoHere(null); return; }
     var tot=sumAreas(r), links=[];
     if(r.jobId) links.push('<a href="/job-view.html?jobId='+encodeURIComponent(r.jobId)+'">Open the job →</a>');
     if(r.projectId) links.push('<a href="/project-hub.html?id='+encodeURIComponent(r.projectId)+'">Open the project →</a>');
@@ -377,7 +447,14 @@
     if(pos.length>1) h+='<tr class="totr"><td colspan="4">Total priced</td><td class="num">'+money((r.materials||0)+(r.subcon||0))+'</td></tr>';
     h+='</tbody></table></div>';
     h+='<div class="foot">How this is worked out: wages are each confirmed day\'s pay (overtime included), shared across that day\'s jobs by paid time. Time on site stays with its job. Each journey — its driving time and its miles — is charged to the job driven to, and the drive home to the last job of the day. Materials and subcontractors are the purchase orders raised against the job, ex VAT — plus any receipts someone paid for themselves for it. A price-work job costs its agreed price, with no hourly wages on top.</div>';
-    v.innerHTML=h; wireBack(); wireFin(r);
+    v.innerHTML=h; wireBack(); wireFin(r); noPoHere(r);
+  }
+  // The same warning on one job or project, for that job or project only.
+  function noPoHere(r){
+    var sp1=new URLSearchParams(ONEQS), job=(r&&r.jobId)||sp1.get("job")||"", proj=(r&&r.projectId)||sp1.get("project")||"", code=(r&&!r.jobId&&r.code)||sp1.get("code")||"";
+    var box=document.createElement("div"), at=$("#oneView .backrow"); if(!at) return; at.insertAdjacentElement("afterend",box);
+    var m=function(x){ return job?x.jobId===job:proj?(x.projectId===proj||(!x.projectId&&!!code&&x.code===code)):(!!code&&!x.projectId&&x.code===code); };
+    var qs=ONEQS; loadNoPo().then(function(){ if(qs===ONEQS) drawNoPo(box,m,function(){ openOne(qs); }); });
   }
 
   // ── CSV of the list ──

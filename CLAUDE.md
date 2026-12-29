@@ -3475,9 +3475,15 @@ block, THIS BLOCK WINS. Tests: `test-labour-money.mjs`.
 - **`labour:cfg.noHours[username]`** (People → "Invoices per job — never needs hours", director): a contractor with a portal login who is
   booked on jobs but never entered here — off the daily list, suggestions, sheet, reminders and the "every day accounted for" check
   (`notCosted`). Their cost reaches a job or project ONLY through a subcontractor PO; never add a second cost entry for them (double count).
-- **Office bank holidays are PAID (office.js `leaveMark`)**: 8h, taken from their allowance by the holiday system. Only on a weekday they
-  normally work (clocked on it 2+ times in the 12 weeks before; under 6 days' history = assume yes); clocked time that day is topped UP to 8h,
-  not added; marked "worked" in the holiday system → clocked time only. Goes to Xero as kind `bank`.
+- **A contractor booked with no PO (`noPoJobs`, GET `/labour/nopo`, director)**: every job a `noHours` person is assigned to that has no PO to
+  them (matched on `po_log.job_id` + supplier name) — shown at the top of job-costs.html (list, and on that one job/project). Who it goes to = the
+  Subcontractors-page entry with the same EMAIL as their portal login (else same name). `near` = a PO to them at the same site/incident not tied to
+  this job ("check first"); `failed` = PO raised, email didn't send. **📧 Raise PO & email** → preview → the normal `/sla/jobs/{id}/subcontract`
+  route with **`{poOnly:true, done}`**: same PO + email + lock, but the job's STATUS is left alone; `done:true` = "purchase order for work already
+  done" wording (`opts.poDone`), never "please attend". 409 if the job is recorded with a different subcontractor. **No PO needed** → POST
+  `/labour/nopo/dismiss {jobId, undo?}` (app_config `labour:nopo:<tid>`). If the PO system can't be read nothing is listed.
+- **Office bank holidays are PAID (office.js `leaveMark`)**: 8h, taken from their allowance by the holiday system — part-timers too, whichever days
+  they work. Clocked time that day is topped UP to 8h, not added; marked "worked" in the holiday system → clocked time only. Xero kind `bank`.
 - **Fixed:** an office booking spanning a weekend used to pay 8h for the Saturday AND Sunday. Weekend days now count for nothing.
 
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)

@@ -2598,6 +2598,7 @@ export async function handle(request, env, ctx, url, sess) {
       try { const cfg = await getConfig(env, tenantId); hours = (cfg.priorities && cfg.priorities[job.priority] && cfg.priorities[job.priority].hours) || 0; } catch {}
       const edited = typeof b.details === "string" ? b.details.slice(0, 4000) : null;
       const pOpts = edited != null ? { details: edited } : {};
+      if (b.poOnly === true && b.done === true) pOpts.poDone = true;
       if (typeof b.target === "string") pOpts.target = b.target;   // per-email response-time override ("" hides it)
       if (fo.on) {
         if (edited == null) pOpts.details = followOnDefaultDetails(job, foPrevRef);
@@ -2670,7 +2671,13 @@ export async function handle(request, env, ctx, url, sess) {
       const foPrevPo = foPrior ? String(foPrior.poNumber || "") : "";
       const foQuote = fo.on ? String(b.quoteRef != null ? b.quoteRef : (fo.retry && fo.sc.quoteRef) || "").trim().slice(0, 60) : "";
       const foVisit = fo.on ? (job.subcontractHistory || []).length + (foPrior ? 1 : 0) + 1 : 1;   // 2 = first follow-on
-      if (!fo.on && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned") return jsonResponse({ ok: true, already: true, subcontract: job.subcontract }, headers);
+      // {poOnly:true}: they are ALREADY booked on the job (a contractor with a portal
+      // login) — raise their PO and email it, and leave the job's own status alone.
+      const poOnly = b.poOnly === true && !fo.on;
+      const noPoYet = poOnly && job.subcontract && job.subcontract.manual && !job.subcontract.poNumber && (job.subcontract.key === key || job.subcontract.key === subKey(sc.name));   // handed over by hand, never given a PO
+      if (poOnly && !noPoYet && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned" && job.subcontract.key !== key)
+        return jsonResponse({ error: "This job is already recorded as with " + (job.subcontract.name || "another subcontractor") + ", so a second PO can't be sent from here. Raise it in the PO system against this job." }, headers, 409);
+      if (!fo.on && !noPoYet && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned") return jsonResponse({ ok: true, already: true, subcontract: job.subcontract }, headers);
       // Phone gate — some subcontractors (Metro Rod) won't accept a job without a
       // valid phone number. The client may re-send with {phone}; we save it onto
       // the job (so the email carries it + it's kept) and only then proceed. No PO
@@ -2707,7 +2714,7 @@ export async function handle(request, env, ctx, url, sess) {
         const { raiseSubcontractorPO } = await import("./po.js");
         const po = await raiseSubcontractorPO(env, {
           supplier: await poSupplierName(env, sc.name), trade: sc.trade || "", site: job.siteName || job.siteCode || "",
-          description: fo.on ? ("FOLLOW-ON WORKS" + (foQuote ? " — their quote " + foQuote : "") + (foPrevRef ? " — follows PO " + foPrevRef : "") + ". " + foDetails).slice(0, 4000) : (job.description || ""),
+          description: fo.on ? ("FOLLOW-ON WORKS" + (foQuote ? " — their quote " + foQuote : "") + (foPrevRef ? " — follows PO " + foPrevRef : "") + ". " + foDetails).slice(0, 4000) : (poOnly && typeof b.details === "string" && b.details.trim()) ? b.details.slice(0, 4000) : (job.description || ""),
           jobId: id, jobRef: job.helpdeskRef || "",
           userSlug: null, userName: sess.user.username
         });
@@ -2729,6 +2736,7 @@ export async function handle(request, env, ctx, url, sess) {
       try { const cfg = await getConfig(env, tenantId); hours = (cfg.priorities && cfg.priorities[job.priority] && cfg.priorities[job.priority].hours) || 0; } catch {}
       const edited = typeof b.details === "string" ? b.details.slice(0, 4000) : null;
       const sOpts = edited != null ? { details: edited } : {};
+      if (poOnly && b.done === true) sOpts.poDone = true;
       if (typeof b.target === "string") sOpts.target = b.target;   // per-email response-time override ("" hides it)
       if (fo.on) {
         sOpts.details = foDetails;
@@ -2759,6 +2767,10 @@ export async function handle(request, env, ctx, url, sess) {
       keepPrior();
       job.subcontract = { key, name: sc.name, to: sc.to, sentAt: now, sentBy: sess.user.username, subject: mail.subject, ref: mail.ref, poNumber, poRef, status: "open", details: mail.details, via: r.via, from: r.from };
       if (fo.on) Object.assign(job.subcontract, { followOn: true, visit: foVisit, quoteRef: foQuote, followsPo: foPrevRef });
+      if (poOnly) {
+        job.subcontract.poOnly = true; job.subcontract.statusSet = true;      // the job's status is theirs and the office's to move
+        if (b.done === true || (await jobFinishedFor(env, tenantId))(job)) Object.assign(job.subcontract, { status: "done", closedAt: now, closedBy: sess.user.username });
+      }
       if (ab.names && ab.names.length) job.subcontract.attachments = ab.names.slice(0, 20);
       if (r.fallbackReason) job.subcontract.fallbackReason = String(r.fallbackReason).slice(0, 200);
       const attachNote = ab.names && ab.names.length ? ` with ${ab.names.length} attachment${ab.names.length === 1 ? "" : "s"} (${ab.names.join(", ")})` : "";
@@ -4580,7 +4592,7 @@ export async function getJob(env, tenantId, id) {
   return row ? JSON.parse(row.data) : null;
 }
 /* Is this job finished (built-in done states or a custom "done" category)? */
-async function jobFinishedFor(env, tenantId) {
+export async function jobFinishedFor(env, tenantId) {
   let done = new Set();
   try { done = new Set((await getCategories(env, tenantId)).filter(c => c && c.done).map(c => String(c.name || "").toLowerCase())); } catch {}
   return j => { const st = String((j && j.status) || "").toLowerCase(); return DONE_STATES.has(st) || done.has(st); };
@@ -7515,7 +7527,7 @@ function normSubcon(sc, key) {
     fields
   };
 }
-async function getSubconConfig(env, tid) {
+export async function getSubconConfig(env, tid) {
   let v = {};
   try {
     const row = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, "sla:subcontractors:" + tid).first();
@@ -7744,11 +7756,14 @@ export function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
   const hrs = Number(hours) || 0;
   const autoTarget = hrs ? (hrs % 24 === 0 && hrs >= 48 ? (hrs / 24) + " Days" : hrs + " Hours") : "";
   // The office can override the response time per email (opts.target); "" hides it.
-  const target = (opts.target != null) ? String(opts.target).trim().slice(0, 60) : autoTarget;
+  const target = opts.poDone ? "" : (opts.target != null) ? String(opts.target).trim().slice(0, 60) : autoTarget;
   // Follow-on works (opts.followOn): a second order on the SAME job after their
   // first visit — "proceed with your quote". Never worded as an emergency call-out.
   const fo = opts.followOn ? opts.followOn : null;
-  const urgency = fo ? "Follow-on works" : /priority\s*1/i.test(job.priority || "") ? "Emergency" : (job.priority || "Job");
+  // A PO sent after the event (opts.poDone): they have already done the work, so
+  // this only gives them our PO number to invoice against — never "please attend".
+  const poDone = !!opts.poDone && !fo;
+  const urgency = fo ? "Follow-on works" : poDone ? "Purchase order" : /priority\s*1/i.test(job.priority || "") ? "Emergency" : (job.priority || "Job");
   const subject = `Mostlane - ${urgency} - Order ${ref}${pc ? " at " + pc : ""}${incident ? ` [${incident}]` : ""}`;
   const code = String(job.siteCode || "").trim();
   const codePart = /^\d{1,3}$/.test(code) ? code.padStart(4, "0") : code;
@@ -7783,11 +7798,11 @@ export function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
   ].filter(Boolean).join("");
   const headPriority = (on("priority") || on("target"));
   const invoiceBox = ref ? `<table style="width:100%;background:#fff7e6;border:1px solid #f3c969;border-radius:12px;margin:4px 0 10px 0"><tr><td style="padding:14px 18px;font-size:14px;color:#5c3d00;line-height:1.5"><b>Invoicing:</b> all invoices for this job <b>must quote our PO number ${escH(ref)}</b>. Invoices without it cannot be processed.</td></tr></table>` : "";
-  const declineBox = opts.declineUrl ? `<tr><td style="padding:16px 28px 0 28px"><table style="width:100%;border:1px solid #e2e6ec;border-radius:12px"><tr><td style="padding:14px 18px;font-size:14px;color:#33424f;line-height:1.5">We'll take it that you've <b>accepted this job</b> unless you tell us otherwise. If you're unable to attend, please let us know straight away so we can arrange cover:<div style="margin-top:12px"><a href="${escH(opts.declineUrl)}" style="display:inline-block;background:#ffffff;color:#15599d;border:2px solid #15599d;border-radius:10px;padding:10px 18px;font-weight:600;text-decoration:none">We can't take this job</a></div></td></tr></table></td></tr>` : "";
+  const declineBox = (opts.declineUrl && !poDone) ? `<tr><td style="padding:16px 28px 0 28px"><table style="width:100%;border:1px solid #e2e6ec;border-radius:12px"><tr><td style="padding:14px 18px;font-size:14px;color:#33424f;line-height:1.5">We'll take it that you've <b>accepted this job</b> unless you tell us otherwise. If you're unable to attend, please let us know straight away so we can arrange cover:<div style="margin-top:12px"><a href="${escH(opts.declineUrl)}" style="display:inline-block;background:#ffffff;color:#15599d;border:2px solid #15599d;border-radius:10px;padding:10px 18px;font-weight:600;text-decoration:none">We can't take this job</a></div></td></tr></table></td></tr>` : "";
   const html = `<table style="width:100%;background:#eef1f5;margin:0;padding:24px 0"><tr><td align="center"><table style="width:600px;max-width:600px;background:#ffffff;border:1px solid #e2e6ec;border-radius:16px;overflow:hidden;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-<tr><td style="padding:24px 28px 0 28px"><table style="width:100%;background:#15599d;border-radius:12px;color:#ffffff;font-weight:600"><tr><td style="padding:16px 20px">${fo ? "Follow-on works — please proceed" : headPriority ? (target ? "SLA Response Time Within " + escH(target) : escH(job.priority || "")) : "Mostlane"}</td><td style="padding:16px 20px;text-align:right">Order No ${escH(ref)}</td></tr></table></td></tr>
+<tr><td style="padding:24px 28px 0 28px"><table style="width:100%;background:#15599d;border-radius:12px;color:#ffffff;font-weight:600"><tr><td style="padding:16px 20px">${fo ? "Follow-on works — please proceed" : poDone ? "Purchase order for work already done" : headPriority ? (target ? "SLA Response Time Within " + escH(target) : escH(job.priority || "")) : "Mostlane"}</td><td style="padding:16px 20px;text-align:right">Order No ${escH(ref)}</td></tr></table></td></tr>
 <tr><td style="padding:18px 28px 4px 28px">${boxes}${invoiceBox}</td></tr>
-<tr><td style="padding:14px 28px 0 28px"><div style="font-size:14px;color:#52606d;line-height:1.5">${fo ? "Please proceed with the works above and confirm the date you will attend." : opts.declineUrl ? "Please attend the above." : "Please attend the above and confirm receipt."} Contact the site on the number above to arrange access.</div></td></tr>${declineBox}
+<tr><td style="padding:14px 28px 0 28px"><div style="font-size:14px;color:#52606d;line-height:1.5">${poDone ? "This is our purchase order for the work above, which you have already carried out. Please send your invoice quoting the PO number.</div></td></tr>" : (fo ? "Please proceed with the works above and confirm the date you will attend." : opts.declineUrl ? "Please attend the above." : "Please attend the above and confirm receipt.") + " Contact the site on the number above to arrange access.</div></td></tr>"}${declineBox}
 <tr><td style="padding:22px 28px 28px 28px"><div style="border-top:1px solid #e2e6ec;padding-top:16px;font-size:12px;color:#9aa5b1;line-height:1.6">Mostlane Ltd · Segensworth Business Centre, Fareham, PO15 5RQ<br>Sent from the Mostlane portal.${incident ? "<br>Our job reference: " + escH(incident) : ""}</div></td></tr>
 </table></td></tr></table>`;
   return { subject, html, ref, details, target };
