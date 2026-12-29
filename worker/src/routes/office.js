@@ -209,38 +209,28 @@ const leaveSeconds = (h) => {
 //   · a booking that runs over a WEEKEND is worth nothing on the Saturday/Sunday
 //     (a Friday-to-Monday holiday is two days, not four);
 //   · a BANK HOLIDAY (or shutdown day) is a paid day taken from their holiday
-//     allowance — so it is paid here as a standard day, on a weekday they normally
-//     work. Somebody who came in is paid what they clocked, topped up to the
+//     allowance — so it is paid here as a standard day, part-timers included
+//     (whichever days they work). Somebody who came in is paid what they clocked, topped up to the
 //     standard day; if the holiday system has it marked as WORKED (the day given
 //     back to them) only the clocked time is paid.
 const isWeekendDate = d => { const w = new Date(d + "T12:00:00Z").getUTCDay(); return w === 0 || w === 6; };
 async function bankContext(env, tenantId, from, to) {
   const all = await bankHolidaysInRange(env, tenantId, from, to), bank = {};
   for (const d of Object.keys(all || {})) if (!isWeekendDate(d)) bank[d] = all[d];
-  const out = { bank, worked: new Set(), usual: () => true };
+  const out = { bank, worked: new Set() };
   const dates = Object.keys(bank); if (!dates.length) return out;
   const soft = e => { if (env.__labourStrict && !/no such table/i.test(String((e && e.message) || e))) throw e; };
   try {
     const { results } = await env.DB.prepare("SELECT username, date FROM holiday_system_days WHERE tenant_id=? AND date>=? AND date<=? AND (worked=1 OR status='Credited')").bind(tenantId, from, to).all();
     for (const r of results || []) out.worked.add(r.username + "|" + r.date);
   } catch (e) { soft(e); }
-  // Which weekdays each person works, from the 12 weeks before. (Too little to go
-  // on — a new starter — counts as a normal working day.)
-  const back = new Date(dates.sort()[0] + "T12:00:00Z"); back.setUTCDate(back.getUTCDate() - 84);
-  const seen = {};
-  try {
-    const { results } = await env.DB.prepare("SELECT DISTINCT username, date FROM office_shifts WHERE tenant_id=? AND date>=? AND date<? AND COALESCE(voided,0)=0").bind(tenantId, back.toISOString().slice(0, 10), dates[0]).all();
-    for (const r of results || []) { const s = seen[r.username] || (seen[r.username] = { n: 0, dow: {} }); s.n++; const w = new Date(r.date + "T12:00:00Z").getUTCDay(); s.dow[w] = (s.dow[w] || 0) + 1; }
-  } catch (e) { soft(e); }
-  out.usual = (u, d) => { const s = seen[u]; return !s || s.n < 6 || (s.dow[new Date(d + "T12:00:00Z").getUTCDay()] || 0) >= 2; };
   return out;
 }
 function leaveMark(ctx, username, d, booked, clockedSecs) {
   const b = ctx.bank[d];
   if (b) {
     if (ctx.worked.has(username + "|" + d)) return null;
-    const usual = ctx.usual(username, d);
-    return { type: b.label || "Bank holiday", half: "", bank: true, paid: usual, notUsual: !usual, seconds: usual ? Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) : 0 };
+    return { type: b.label || "Bank holiday", half: "", bank: true, paid: true, seconds: Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) };
   }
   if (!booked || isWeekendDate(d)) return null;
   return { type: booked.type || "Holiday", half: booked.half || "", seconds: leaveSeconds(booked), paid: isPaidLeave(booked.type) };

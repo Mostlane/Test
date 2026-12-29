@@ -9538,7 +9538,7 @@ function weekDays(monday) {
 async function bankContext(env, tenantId, from, to) {
   const all = await bankHolidaysInRange(env, tenantId, from, to), bank = {};
   for (const d of Object.keys(all || {})) if (!isWeekendDate(d)) bank[d] = all[d];
-  const out = { bank, worked: /* @__PURE__ */ new Set(), usual: () => true };
+  const out = { bank, worked: /* @__PURE__ */ new Set() };
   const dates = Object.keys(bank);
   if (!dates.length) return out;
   const soft2 = (e) => {
@@ -9550,32 +9550,13 @@ async function bankContext(env, tenantId, from, to) {
   } catch (e) {
     soft2(e);
   }
-  const back = /* @__PURE__ */ new Date(dates.sort()[0] + "T12:00:00Z");
-  back.setUTCDate(back.getUTCDate() - 84);
-  const seen = {};
-  try {
-    const { results } = await env.DB.prepare("SELECT DISTINCT username, date FROM office_shifts WHERE tenant_id=? AND date>=? AND date<? AND COALESCE(voided,0)=0").bind(tenantId, back.toISOString().slice(0, 10), dates[0]).all();
-    for (const r of results || []) {
-      const s = seen[r.username] || (seen[r.username] = { n: 0, dow: {} });
-      s.n++;
-      const w = (/* @__PURE__ */ new Date(r.date + "T12:00:00Z")).getUTCDay();
-      s.dow[w] = (s.dow[w] || 0) + 1;
-    }
-  } catch (e) {
-    soft2(e);
-  }
-  out.usual = (u, d) => {
-    const s = seen[u];
-    return !s || s.n < 6 || (s.dow[(/* @__PURE__ */ new Date(d + "T12:00:00Z")).getUTCDay()] || 0) >= 2;
-  };
   return out;
 }
 function leaveMark(ctx, username, d, booked, clockedSecs) {
   const b = ctx.bank[d];
   if (b) {
     if (ctx.worked.has(username + "|" + d)) return null;
-    const usual = ctx.usual(username, d);
-    return { type: b.label || "Bank holiday", half: "", bank: true, paid: usual, notUsual: !usual, seconds: usual ? Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) : 0 };
+    return { type: b.label || "Bank holiday", half: "", bank: true, paid: true, seconds: Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) };
   }
   if (!booked || isWeekendDate(d)) return null;
   return { type: booked.type || "Holiday", half: booked.half || "", seconds: leaveSeconds(booked), paid: isPaidLeave(booked.type) };
@@ -10118,9 +10099,8 @@ function dayItems(src, date, bank, absTypes) {
     const h = (o.holidays || {})[date];
     if (h) {
       const label2 = h.type || "Holiday";
-      if (h.bank && !h.notUsual && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label2 + ")", hours: Number(h.seconds) / 3600 });
+      if (h.bank && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label2 + ")", hours: Number(h.seconds) / 3600 });
       else if (h.bank) {
-        if (h.notUsual && !secs) notes.push(`${niceDay(date)}: ${label2} \u2014 not one of their normal working days, nothing sent.`);
       } else if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label2} \u2014 not paid, nothing sent.`);
       else items.push({ kind: /holiday/i.test(label2) ? "holiday" : "leave", label: label2 + (h.half ? " (half day)" : ""), hours: Number(h.seconds) / 3600 });
     } else if (bank[date] && !secs && !isWeekend(date) && !pd)
@@ -13613,6 +13593,71 @@ async function directorVisits(env, tid, P, from, to, projByCode) {
   for (const [k, m] of out) out.set(k, [...m.values()].sort((x, y) => y.mins - x.mins || y.visits - x.visits));
   return out;
 }
+async function noPoDismissed(env, tid) {
+  const r = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, NOPO_KEY(tid)).first();
+  return r && r.value && safeParse2(r.value) || {};
+}
+async function noPoJobs(env, tid, cfg, P) {
+  const who = P.all.filter((u) => P.noHours.has(lc2(u.username)));
+  const out = { jobs: [], dismissed: [], poLinked: !!env.PO_DB };
+  if (!who.length || !env.PO_DB) return out;
+  const db = tenantDB(env, tid), sla = await Promise.resolve().then(() => (init_sla(), sla_exports));
+  const key = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const subs = await sla.getSubconConfig(env, tid), finished = await sla.jobFinishedFor(env, tid), gone = await noPoDismissed(env, tid);
+  let pos;
+  try {
+    pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, incident_no, job_id, cost_category, substr(issued_at,1,10) AS d FROM po_log WHERE (deleted IS NULL OR deleted=0)").all()).results || [];
+  } catch {
+    out.poLinked = false;
+    return out;
+  }
+  for (const u of who) {
+    const list = Object.keys(subs).map((k) => Object.assign({ key: k }, subs[k])).filter((x) => x.active !== false);
+    const sc = list.find((x) => u.email && lc2(x.to).trim() === lc2(u.email).trim()) || list.find((x) => key(x.name) === key(u.name)) || null;
+    const names = [u.name, u.username, sc && sc.name].map(key).filter((x) => x.length >= 2);
+    const theirs = pos.filter((p) => {
+      const s = key(p.supplier);
+      return !!s && names.some((n) => s === n || n.length >= 5 && s.includes(n) || s.length >= 5 && n.includes(s));
+    });
+    const like = "%" + u.username.replace(/[\s._%]/g, "_") + "%";
+    const rows = (await db.prepare("SELECT id, helpdesk_ref, site_code, status, scheduled_at, created_at, assigned_to, description, data FROM sla_jobs WHERE tenant_id=? AND (assigned_to LIKE ? OR data LIKE ?)").bind(tid, like, like).all()).results || [];
+    for (const r of rows) {
+      const j = safeParse2(r.data) || {};
+      if (DEAD_JOB(r.status) || j.fallbackTemplate || j.seriesSkipped || j.college) continue;
+      const engs = Array.isArray(j.assignedEngineers) && j.assignedEngineers.length ? j.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
+      if (!engs.some((e) => P.nameMap[normId(e)] === u.username)) continue;
+      const id = String(r.id), failed = j.subcontract && j.subcontract.failedAt && !j.subcontract.sentAt && sc && j.subcontract.key === sc.key;
+      const has = theirs.some((p) => String(p.job_id || "") === id) || sc && j.subconPO && j.subconPO.key === sc.key && j.subconPO.poNumber;
+      if (has && !failed) continue;
+      const inc = (String(r.helpdesk_ref || "").match(/^0*(\d{5,})/) || [])[1] || "", site = key(j.siteName);
+      const near = failed ? null : theirs.filter((p) => inc && (String(p.incident_no || "").includes(inc) || String(p.job_id || "").includes(inc)) || site.length >= 6 && key(p.site) === site).sort((a, b) => String(b.d).localeCompare(String(a.d)))[0];
+      const when = String(r.scheduled_at || "").slice(0, 10);
+      const item = {
+        jobId: id,
+        ref: r.helpdesk_ref || "",
+        name: j.siteName || r.site_code || "",
+        code: String(r.site_code || "").trim(),
+        projectId: j.projectId || "",
+        status: r.status || "",
+        when,
+        done: finished({ status: r.status }) || !!when && when < londonDay2(),
+        desc: String(r.description || j.description || "").replace(/\s+/g, " ").trim().slice(0, 140),
+        username: u.username,
+        who: sc && sc.name || u.name,
+        to: sc ? sc.key : "",
+        email: sc ? sc.to || "" : "",
+        others: engs.length - 1
+      };
+      if (failed) item.failed = String(j.subcontract.poRef || j.subcontract.poNumber || "");
+      if (near) item.near = { po: near.po_number, d: near.d };
+      (gone[id] ? out.dismissed : out.jobs).push(item);
+    }
+  }
+  const at = (x) => x.when || "9999";
+  out.jobs.sort((a, b) => at(b).localeCompare(at(a)));
+  out.dismissed.sort((a, b) => at(b).localeCompare(at(a)));
+  return out;
+}
 async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
@@ -15950,6 +15995,24 @@ async function handle9(request, env, ctx, url, sess) {
     const agg = await buildSheet(env, tid, from, to, cfg, P);
     return reply({ ok: true, from, to, people: agg.sheet, totals: agg.totals });
   }
+  if (sub === "/nopo" && method === "GET") {
+    if (!canMoney2) return error("Directors only", 403, env, request);
+    const cfg = await getCfg3(env, tid);
+    const P = await loadPeople(env, tid, cfg);
+    return reply(Object.assign({ ok: true }, await noPoJobs(env, tid, cfg, P)));
+  }
+  if (sub === "/nopo/dismiss" && method === "POST") {
+    if (!canMoney2) return error("Directors only", 403, env, request);
+    const b = await readBody(), jobId = str(b.jobId, 120);
+    if (!jobId) return error("jobId required", 400, env, request);
+    const row = await db.prepare("SELECT helpdesk_ref FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first();
+    if (!row) return error("Job not found", 404, env, request);
+    const map = await noPoDismissed(env, tid);
+    if (b.undo) delete map[jobId];
+    else map[jobId] = { at: (/* @__PURE__ */ new Date()).toISOString(), by: me };
+    await db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, NOPO_KEY(tid), JSON.stringify(map)).run();
+    return reply({ ok: true }, 200, (b.undo ? "Put back: needs a PO \u2014 " : "Marked as no PO needed \u2014 ") + (row.helpdesk_ref || jobId));
+  }
   if (sub === "/jobcosts" && method === "GET") {
     if (!canMoney2) return error("Directors only", 403, env, request);
     const one = q.get("job") || q.get("code") || q.get("key") || q.get("project");
@@ -16027,7 +16090,7 @@ async function handle9(request, env, ctx, url, sess) {
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, DAY_RATE_SHORT, THIN_DAY_MINS, LONG_STOP_MINS, notCosted, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, strictEnv, soft, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, stdLeave, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, PRICE_SPAN, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
+var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, DAY_RATE_SHORT, THIN_DAY_MINS, LONG_STOP_MINS, notCosted, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, strictEnv, soft, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, stdLeave, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, PRICE_SPAN, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, NOPO_KEY, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -16339,6 +16402,7 @@ var init_labour = __esm({
       if (code) return { type: "site", key: "c:" + code };
       return { type: "site", key: "n:" + String(s.name || "").trim().toLowerCase() };
     };
+    NOPO_KEY = (tid) => `labour:nopo:${tid}`;
     preOf = (d) => d && d.status === "none" && d.pre && d.pre.kind ? d.pre : null;
     realDay = (d) => {
       if (!DATE_RE2.test(d || "")) return false;
@@ -32365,12 +32429,14 @@ __export(sla_exports, {
   followOnState: () => followOnState,
   formatPoRef: () => formatPoRef,
   getJob: () => getJob,
+  getSubconConfig: () => getSubconConfig,
   getSubconSender: () => getSubconSender,
   getSubconSenderCfg: () => getSubconSenderCfg,
   handle: () => handle16,
   incidentKey: () => incidentKey,
   isDrainageJob: () => isDrainageJob,
   isKnownSubcon: () => isKnownSubcon,
+  jobFinishedFor: () => jobFinishedFor,
   linkOrderToExistingJob: () => linkOrderToExistingJob,
   linkOrderToJobById: () => linkOrderToJobById,
   listFallbackTemplates: () => listFallbackTemplates,
@@ -34834,6 +34900,7 @@ async function handle16(request, env, ctx, url, sess) {
       }
       const edited = typeof b.details === "string" ? b.details.slice(0, 4e3) : null;
       const pOpts = edited != null ? { details: edited } : {};
+      if (b.poOnly === true && b.done === true) pOpts.poDone = true;
       if (typeof b.target === "string") pOpts.target = b.target;
       if (fo.on) {
         if (edited == null) pOpts.details = followOnDefaultDetails(job, foPrevRef);
@@ -34917,7 +34984,11 @@ async function handle16(request, env, ctx, url, sess) {
       const foPrevPo = foPrior ? String(foPrior.poNumber || "") : "";
       const foQuote = fo.on ? String(b.quoteRef != null ? b.quoteRef : fo.retry && fo.sc.quoteRef || "").trim().slice(0, 60) : "";
       const foVisit = fo.on ? (job.subcontractHistory || []).length + (foPrior ? 1 : 0) + 1 : 1;
-      if (!fo.on && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned") return jsonResponse({ ok: true, already: true, subcontract: job.subcontract }, headers);
+      const poOnly = b.poOnly === true && !fo.on;
+      const noPoYet = poOnly && job.subcontract && job.subcontract.manual && !job.subcontract.poNumber && (job.subcontract.key === key || job.subcontract.key === subKey(sc.name));
+      if (poOnly && !noPoYet && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned" && job.subcontract.key !== key)
+        return jsonResponse({ error: "This job is already recorded as with " + (job.subcontract.name || "another subcontractor") + ", so a second PO can't be sent from here. Raise it in the PO system against this job." }, headers, 409);
+      if (!fo.on && !noPoYet && job.subcontract && job.subcontract.sentAt && job.subcontract.status !== "returned") return jsonResponse({ ok: true, already: true, subcontract: job.subcontract }, headers);
       if (sc.requirePhone) {
         const provided = String(b.phone || "").trim();
         if (provided && provided !== String(job.telephone || "").trim()) {
@@ -34947,7 +35018,7 @@ async function handle16(request, env, ctx, url, sess) {
           supplier: await poSupplierName(env, sc.name),
           trade: sc.trade || "",
           site: job.siteName || job.siteCode || "",
-          description: fo.on ? ("FOLLOW-ON WORKS" + (foQuote ? " \u2014 their quote " + foQuote : "") + (foPrevRef ? " \u2014 follows PO " + foPrevRef : "") + ". " + foDetails).slice(0, 4e3) : job.description || "",
+          description: fo.on ? ("FOLLOW-ON WORKS" + (foQuote ? " \u2014 their quote " + foQuote : "") + (foPrevRef ? " \u2014 follows PO " + foPrevRef : "") + ". " + foDetails).slice(0, 4e3) : poOnly && typeof b.details === "string" && b.details.trim() ? b.details.slice(0, 4e3) : job.description || "",
           jobId: id,
           jobRef: job.helpdeskRef || "",
           userSlug: null,
@@ -34976,6 +35047,7 @@ async function handle16(request, env, ctx, url, sess) {
       }
       const edited = typeof b.details === "string" ? b.details.slice(0, 4e3) : null;
       const sOpts = edited != null ? { details: edited } : {};
+      if (poOnly && b.done === true) sOpts.poDone = true;
       if (typeof b.target === "string") sOpts.target = b.target;
       if (fo.on) {
         sOpts.details = foDetails;
@@ -35003,6 +35075,11 @@ async function handle16(request, env, ctx, url, sess) {
       keepPrior();
       job.subcontract = { key, name: sc.name, to: sc.to, sentAt: now2, sentBy: sess.user.username, subject: mail2.subject, ref: mail2.ref, poNumber, poRef, status: "open", details: mail2.details, via: r.via, from: r.from };
       if (fo.on) Object.assign(job.subcontract, { followOn: true, visit: foVisit, quoteRef: foQuote, followsPo: foPrevRef });
+      if (poOnly) {
+        job.subcontract.poOnly = true;
+        job.subcontract.statusSet = true;
+        if (b.done === true || (await jobFinishedFor(env, tenantId))(job)) Object.assign(job.subcontract, { status: "done", closedAt: now2, closedBy: sess.user.username });
+      }
       if (ab.names && ab.names.length) job.subcontract.attachments = ab.names.slice(0, 20);
       if (r.fallbackReason) job.subcontract.fallbackReason = String(r.fallbackReason).slice(0, 200);
       const attachNote = ab.names && ab.names.length ? ` with ${ab.names.length} attachment${ab.names.length === 1 ? "" : "s"} (${ab.names.join(", ")})` : "";
@@ -39825,9 +39902,10 @@ function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
   const pc = String(job.postcode || "").trim().toUpperCase();
   const hrs = Number(hours) || 0;
   const autoTarget = hrs ? hrs % 24 === 0 && hrs >= 48 ? hrs / 24 + " Days" : hrs + " Hours" : "";
-  const target = opts.target != null ? String(opts.target).trim().slice(0, 60) : autoTarget;
+  const target = opts.poDone ? "" : opts.target != null ? String(opts.target).trim().slice(0, 60) : autoTarget;
   const fo = opts.followOn ? opts.followOn : null;
-  const urgency = fo ? "Follow-on works" : /priority\s*1/i.test(job.priority || "") ? "Emergency" : job.priority || "Job";
+  const poDone = !!opts.poDone && !fo;
+  const urgency = fo ? "Follow-on works" : poDone ? "Purchase order" : /priority\s*1/i.test(job.priority || "") ? "Emergency" : job.priority || "Job";
   const subject = `Mostlane - ${urgency} - Order ${ref}${pc ? " at " + pc : ""}${incident ? ` [${incident}]` : ""}`;
   const code = String(job.siteCode || "").trim();
   const codePart = /^\d{1,3}$/.test(code) ? code.padStart(4, "0") : code;
@@ -39856,11 +39934,11 @@ function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
   ].filter(Boolean).join("");
   const headPriority = on("priority") || on("target");
   const invoiceBox = ref ? `<table style="width:100%;background:#fff7e6;border:1px solid #f3c969;border-radius:12px;margin:4px 0 10px 0"><tr><td style="padding:14px 18px;font-size:14px;color:#5c3d00;line-height:1.5"><b>Invoicing:</b> all invoices for this job <b>must quote our PO number ${escH2(ref)}</b>. Invoices without it cannot be processed.</td></tr></table>` : "";
-  const declineBox = opts.declineUrl ? `<tr><td style="padding:16px 28px 0 28px"><table style="width:100%;border:1px solid #e2e6ec;border-radius:12px"><tr><td style="padding:14px 18px;font-size:14px;color:#33424f;line-height:1.5">We'll take it that you've <b>accepted this job</b> unless you tell us otherwise. If you're unable to attend, please let us know straight away so we can arrange cover:<div style="margin-top:12px"><a href="${escH2(opts.declineUrl)}" style="display:inline-block;background:#ffffff;color:#15599d;border:2px solid #15599d;border-radius:10px;padding:10px 18px;font-weight:600;text-decoration:none">We can't take this job</a></div></td></tr></table></td></tr>` : "";
+  const declineBox = opts.declineUrl && !poDone ? `<tr><td style="padding:16px 28px 0 28px"><table style="width:100%;border:1px solid #e2e6ec;border-radius:12px"><tr><td style="padding:14px 18px;font-size:14px;color:#33424f;line-height:1.5">We'll take it that you've <b>accepted this job</b> unless you tell us otherwise. If you're unable to attend, please let us know straight away so we can arrange cover:<div style="margin-top:12px"><a href="${escH2(opts.declineUrl)}" style="display:inline-block;background:#ffffff;color:#15599d;border:2px solid #15599d;border-radius:10px;padding:10px 18px;font-weight:600;text-decoration:none">We can't take this job</a></div></td></tr></table></td></tr>` : "";
   const html = `<table style="width:100%;background:#eef1f5;margin:0;padding:24px 0"><tr><td align="center"><table style="width:600px;max-width:600px;background:#ffffff;border:1px solid #e2e6ec;border-radius:16px;overflow:hidden;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-<tr><td style="padding:24px 28px 0 28px"><table style="width:100%;background:#15599d;border-radius:12px;color:#ffffff;font-weight:600"><tr><td style="padding:16px 20px">${fo ? "Follow-on works \u2014 please proceed" : headPriority ? target ? "SLA Response Time Within " + escH2(target) : escH2(job.priority || "") : "Mostlane"}</td><td style="padding:16px 20px;text-align:right">Order No ${escH2(ref)}</td></tr></table></td></tr>
+<tr><td style="padding:24px 28px 0 28px"><table style="width:100%;background:#15599d;border-radius:12px;color:#ffffff;font-weight:600"><tr><td style="padding:16px 20px">${fo ? "Follow-on works \u2014 please proceed" : poDone ? "Purchase order for work already done" : headPriority ? target ? "SLA Response Time Within " + escH2(target) : escH2(job.priority || "") : "Mostlane"}</td><td style="padding:16px 20px;text-align:right">Order No ${escH2(ref)}</td></tr></table></td></tr>
 <tr><td style="padding:18px 28px 4px 28px">${boxes}${invoiceBox}</td></tr>
-<tr><td style="padding:14px 28px 0 28px"><div style="font-size:14px;color:#52606d;line-height:1.5">${fo ? "Please proceed with the works above and confirm the date you will attend." : opts.declineUrl ? "Please attend the above." : "Please attend the above and confirm receipt."} Contact the site on the number above to arrange access.</div></td></tr>${declineBox}
+<tr><td style="padding:14px 28px 0 28px"><div style="font-size:14px;color:#52606d;line-height:1.5">${poDone ? "This is our purchase order for the work above, which you have already carried out. Please send your invoice quoting the PO number.</div></td></tr>" : (fo ? "Please proceed with the works above and confirm the date you will attend." : opts.declineUrl ? "Please attend the above." : "Please attend the above and confirm receipt.") + " Contact the site on the number above to arrange access.</div></td></tr>"}${declineBox}
 <tr><td style="padding:22px 28px 28px 28px"><div style="border-top:1px solid #e2e6ec;padding-top:16px;font-size:12px;color:#9aa5b1;line-height:1.6">Mostlane Ltd \xB7 Segensworth Business Centre, Fareham, PO15 5RQ<br>Sent from the Mostlane portal.${incident ? "<br>Our job reference: " + escH2(incident) : ""}</div></td></tr>
 </table></td></tr></table>`;
   return { subject, html, ref, details, target };

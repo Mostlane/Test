@@ -271,7 +271,7 @@ clear(); db.prepare("DELETE FROM office_shifts").run();
   db.prepare("INSERT INTO app_config VALUES (1,?,?)").run("holiday:bankholidays:" + MON.slice(0, 4), JSON.stringify([{ date: MON, label: "Test Bank Holiday" }]));
   const row = async n => (await L(DIR, "GET", "/week?week=" + WK)).j.office.find(o => o.username === n);
   ok("office: a bank holiday is a paid 8-hour day", (await row(OFF)).paid === 8 * 3600, await row(OFF));
-  ok("…not on a day somebody doesn't normally work", (await row(TIAc)).paid === 0, await row(TIAc));
+  ok("…for a part-timer too, whichever days they work", (await row(TIAc)).paid === 8 * 3600, await row(TIAc));
   clk(OFF, MON, "09:00", "12:00"); ok("…somebody who came in for 3h still gets 8, not 11", (await row(OFF)).paid === 8 * 3600);
   ok("…My Hours says the same", (await O(OFF, "GET", "/my?week=" + WK)).j.paidTotal === 8 * 3600);
   db.exec("CREATE TABLE holiday_system_days (tenant_id INTEGER, username TEXT, date TEXT, worked INTEGER, status TEXT)");
@@ -322,5 +322,27 @@ r = await T(SOL, "POST", "/invoice/delete", { id: inv.id });
 ok("an engineer can't delete an invoice accounts already have (a second one could be paid twice)", r.status === 409, r.j);
 r = await T(TIA, "POST", "/invoice/delete", { id: inv.id });
 ok("…the office still can", r.j.ok === true, r.j);
+
+// a contractor booked on a job with no PO
+{ const pdb = new DatabaseSync(":memory:");
+  pdb.exec("CREATE TABLE po_log (po_number INTEGER, supplier TEXT, site TEXT, incident_no TEXT, job_id TEXT, cost_category TEXT, issued_at TEXT, deleted INTEGER)");
+  const po = pdb.prepare("INSERT INTO po_log VALUES (?,?,?,?,?,'subcontractor',?,?)");
+  cfgSet("sla:subcontractors:1", { solco: { name: "Solco Plumbing", active: true, to: "SOL@x.test" } });
+  const book = (id, st, when, eng) => db.prepare("UPDATE sla_jobs SET status=?, scheduled_at=?, assigned_to=?, data=json_set(data,'$.assignedEngineers',json(?)) WHERE id=?").run(st, when ? when + "T09:00:00Z" : null, eng[0], JSON.stringify(eng), id);
+  book("job1", "Complete", MON, [SOL]); book("job2", "Scheduled", FUTURE, [SOL, EVE]); book("job3", "Cancelled", MON, [SOL]); book("job4", "Complete", MON, [EVE]); book("job5", "Complete", MON, [SOL]);
+  po.run(501, "Solco Plumbing", "Made Up Store 5", "", "job5", MON, 0); po.run(502, "Somebody Else", "Made Up Store 1", "", "job1", MON, 0); po.run(503, "Solco Plumbing", "Made Up Store 2", "", "", MON, 0);
+  await L(DIR, "POST", "/person", { username: SOL, noHours: true });
+  env.PO_DB = d1(pdb);
+  r = await L(DIR, "GET", "/nopo"); const ids = r.j.jobs.map(x => x.jobId).sort().join();
+  ok("no PO: lists the contractor's jobs with none — not cancelled ones, others' jobs, or one with their PO; another firm's PO doesn't count", ids === "job1,job2", r.j);
+  const j1 = r.j.jobs.find(x => x.jobId === "job1"), j2 = r.j.jobs.find(x => x.jobId === "job2");
+  ok("…it goes to the subcontractor with the same email as their login", j1.to === "solco" && j1.email === "SOL@x.test" && j1.who === "Solco Plumbing", j1);
+  ok("…done / still to come, and a PO to them at that site not tied to the job is pointed out", j1.done && !j2.done && !j1.near && j2.near && j2.near.po === 503, { j1, j2 });
+  r = await L(OFF, "GET", "/nopo"); ok("…directors only", r.status === 403);
+  await L(DIR, "POST", "/nopo/dismiss", { jobId: "job1" }); r = await L(DIR, "GET", "/nopo");
+  ok("…'no PO needed' takes it off, and it can be put back", r.j.jobs.length === 1 && r.j.dismissed.length === 1 && (await L(DIR, "POST", "/nopo/dismiss", { jobId: "job1", undo: true })).j.ok && (await L(DIR, "GET", "/nopo")).j.jobs.length === 2);
+  env.PO_DB = { prepare() { throw new Error("down"); } }; r = await L(DIR, "GET", "/nopo");
+  ok("…if the POs can't be read it warns about nothing", r.j.ok && !r.j.jobs.length && r.j.poLinked === false);
+  delete env.PO_DB; }
 
 console.log(`\n${n - fail}/${n} passed`); process.exit(fail ? 1 : 0);

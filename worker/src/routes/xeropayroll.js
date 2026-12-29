@@ -200,8 +200,8 @@ function dayItems(src, date, bank, absTypes) {
     const h = (o.holidays || {})[date];
     if (h) {
       const label = h.type || "Holiday";
-      if (h.bank && !h.notUsual && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label + ")", hours: Number(h.seconds) / 3600 });
-      else if (h.bank) { if (h.notUsual && !secs) notes.push(`${niceDay(date)}: ${label} — not one of their normal working days, nothing sent.`); }
+      if (h.bank && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label + ")", hours: Number(h.seconds) / 3600 });
+      else if (h.bank) { /* worked the full day: their clocked hours cover it */ }
       else if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label} — not paid, nothing sent.`);
       else items.push({ kind: /holiday/i.test(label) ? "holiday" : "leave", label: label + (h.half ? " (half day)" : ""), hours: Number(h.seconds) / 3600 });
     } else if (bank[date] && !secs && !isWeekend(date) && !pd)

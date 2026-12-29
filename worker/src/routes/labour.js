@@ -2306,6 +2306,57 @@ async function directorVisits(env, tid, P, from, to, projByCode) {
 
 // Labour + what was bought for the job: every PO (materials and subcontractors)
 // from the PO system lands on its job (job_id), else the site/project it names.
+// ── Contractors who invoice per job (`cfg.noHours`): jobs with no PO ─────────
+// Their only cost is a subcontractor PO, so a job they are booked on without one
+// looks cheaper than it was. Lists every such job (not cancelled, not marked "no
+// PO needed"), with who the PO would go to: the subcontractor on the Subcontractors
+// page with the same EMAIL as their portal login, else the same name.
+const NOPO_KEY = tid => `labour:nopo:${tid}`;
+async function noPoDismissed(env, tid) {
+  const r = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, NOPO_KEY(tid)).first();
+  return (r && r.value && safeParse(r.value)) || {};
+}
+async function noPoJobs(env, tid, cfg, P) {
+  const who = P.all.filter(u => P.noHours.has(lc(u.username)));
+  const out = { jobs: [], dismissed: [], poLinked: !!env.PO_DB };
+  if (!who.length || !env.PO_DB) return out;
+  const db = tenantDB(env, tid), sla = await import("./sla.js");
+  const key = t => String(t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const subs = await sla.getSubconConfig(env, tid), finished = await sla.jobFinishedFor(env, tid), gone = await noPoDismissed(env, tid);
+  let pos;
+  try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, incident_no, job_id, cost_category, substr(issued_at,1,10) AS d FROM po_log WHERE (deleted IS NULL OR deleted=0)").all()).results || []; }
+  catch { out.poLinked = false; return out; }                            // can't tell → warn about nothing rather than everything
+  for (const u of who) {
+    const list = Object.keys(subs).map(k => Object.assign({ key: k }, subs[k])).filter(x => x.active !== false);
+    const sc = list.find(x => u.email && lc(x.to).trim() === lc(u.email).trim()) || list.find(x => key(x.name) === key(u.name)) || null;
+    const names = [u.name, u.username, sc && sc.name].map(key).filter(x => x.length >= 2);
+    const theirs = pos.filter(p => { const s = key(p.supplier); return !!s && names.some(n => s === n || (n.length >= 5 && s.includes(n)) || (s.length >= 5 && n.includes(s))); });
+    const like = "%" + u.username.replace(/[\s._%]/g, "_") + "%";
+    const rows = (await db.prepare("SELECT id, helpdesk_ref, site_code, status, scheduled_at, created_at, assigned_to, description, data FROM sla_jobs WHERE tenant_id=? AND (assigned_to LIKE ? OR data LIKE ?)").bind(tid, like, like).all()).results || [];
+    for (const r of rows) {
+      const j = safeParse(r.data) || {}; if (DEAD_JOB(r.status) || j.fallbackTemplate || j.seriesSkipped || j.college) continue;
+      const engs = (Array.isArray(j.assignedEngineers) && j.assignedEngineers.length) ? j.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
+      if (!engs.some(e => P.nameMap[normId(e)] === u.username)) continue;
+      const id = String(r.id), failed = j.subcontract && j.subcontract.failedAt && !j.subcontract.sentAt && sc && j.subcontract.key === sc.key;
+      const has = theirs.some(p => String(p.job_id || "") === id) || (sc && j.subconPO && j.subconPO.key === sc.key && j.subconPO.poNumber);
+      if (has && !failed) continue;
+      // A PO to them at the same place, or for the same incident, that isn't tied to THIS job — said so nobody raises a second one by mistake.
+      const inc = (String(r.helpdesk_ref || "").match(/^0*(\d{5,})/) || [])[1] || "", site = key(j.siteName);
+      const near = failed ? null : theirs.filter(p => (inc && (String(p.incident_no || "").includes(inc) || String(p.job_id || "").includes(inc))) || (site.length >= 6 && key(p.site) === site)).sort((a, b) => String(b.d).localeCompare(String(a.d)))[0];
+      const when = String(r.scheduled_at || "").slice(0, 10);
+      const item = { jobId: id, ref: r.helpdesk_ref || "", name: j.siteName || r.site_code || "", code: String(r.site_code || "").trim(), projectId: j.projectId || "", status: r.status || "", when,
+        done: finished({ status: r.status }) || (!!when && when < londonDay()), desc: String(r.description || j.description || "").replace(/\s+/g, " ").trim().slice(0, 140),
+        username: u.username, who: (sc && sc.name) || u.name, to: sc ? sc.key : "", email: sc ? sc.to || "" : "", others: engs.length - 1 };
+      if (failed) item.failed = String(j.subcontract.poRef || j.subcontract.poNumber || "");
+      if (near) item.near = { po: near.po_number, d: near.d };
+      (gone[id] ? out.dismissed : out.jobs).push(item);
+    }
+  }
+  const at = x => x.when || "9999";
+  out.jobs.sort((a, b) => at(b).localeCompare(at(a))); out.dismissed.sort((a, b) => at(b).localeCompare(at(a)));
+  return out;
+}
+
 async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   const db = tenantDB(env, tid);
   const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, from, to).all()).results || [];
@@ -4148,6 +4199,22 @@ export async function handle(request, env, ctx, url, sess) {
   // ── job costs (director): what each project / job is costing, by area ──
   //   list:   ?from=&to=  (or ?all=1)          → every project/job/site with a cost
   //   one:    ?job=<job id> | ?project=<project id>[&code=] | ?code=<site or project number> | ?key=   → its full breakdown (all time unless a range is given)
+  // ── contractors who invoice per job, booked on a job with no PO (director) ──
+  if (sub === "/nopo" && method === "GET") {
+    if (!canMoney) return error("Directors only", 403, env, request);
+    const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid, cfg);
+    return reply(Object.assign({ ok: true }, await noPoJobs(env, tid, cfg, P)));
+  }
+  // "No PO needed" on one job (or put it back): { jobId, undo? }
+  if (sub === "/nopo/dismiss" && method === "POST") {
+    if (!canMoney) return error("Directors only", 403, env, request);
+    const b = await readBody(), jobId = str(b.jobId, 120); if (!jobId) return error("jobId required", 400, env, request);
+    const row = await db.prepare("SELECT helpdesk_ref FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, jobId).first(); if (!row) return error("Job not found", 404, env, request);
+    const map = await noPoDismissed(env, tid);
+    if (b.undo) delete map[jobId]; else map[jobId] = { at: new Date().toISOString(), by: me };
+    await db.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, NOPO_KEY(tid), JSON.stringify(map)).run();
+    return reply({ ok: true }, 200, (b.undo ? "Put back: needs a PO — " : "Marked as no PO needed — ") + (row.helpdesk_ref || jobId));
+  }
   if (sub === "/jobcosts" && method === "GET") {
     if (!canMoney) return error("Directors only", 403, env, request);
     const one = q.get("job") || q.get("code") || q.get("key") || q.get("project");
