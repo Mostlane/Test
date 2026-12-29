@@ -10809,6 +10809,10 @@ async function getCfg3(env, tid) {
   cfg.priceAlways = cfg.priceAlways && typeof cfg.priceAlways === "object" ? cfg.priceAlways : {};
   cfg.basePostcode = PC_RE.test(normPc(cfg.basePostcode)) ? prettyPc(cfg.basePostcode) : "PO15 5RQ";
   cfg.autoMiles = cfg.autoMiles !== false;
+  {
+    const n = Number(cfg.leaveDayHours);
+    cfg.leaveDayHours = cfg.leaveDayHours != null && cfg.leaveDayHours !== "" && n > 0 && n <= 24 ? n : null;
+  }
   cfg.startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.startDate || "")) ? cfg.startDate : "";
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf5(cfg.officeEntryFrom) : "";
   cfg.mustAccount = cfg.mustAccount !== false;
@@ -12999,7 +13003,8 @@ async function buildSheet(env, tid, from, to, cfg, P) {
         if (pp && pp.perDay[date] && pp.perDay[date].absence) continue;
       }
       const has = stored[date] != null ? stored[date] : ts[date] != null ? ts[date] : null;
-      if (workedOn.has(k + "|" + date) && has == null) {
+      const halfWorked = workedOn.has(k + "|" + date) && !!(lv && lv.half) && !bh && !/unpaid/i.test(lv.type || "");
+      if (workedOn.has(k + "|" + date) && has == null && !(halfWorked && stdLeave(cfg, e, date, true) != null)) {
         if (lv && lv.half && !bh && !e.selfEmployed && !/unpaid/i.test(lv.type || "")) {
           const p3 = rowFor(username);
           p3.leaveDays += 0.5;
@@ -13012,7 +13017,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       const type = bh ? bh.label : lv.type || "Holiday";
       const half = !bh && lv && lv.half || "";
       const unpaid = !bh && /unpaid/i.test(type);
-      const hours = has != null ? has : unpaid || e.selfEmployed ? 0 : null;
+      const hours = has != null ? has : unpaid || e.selfEmployed ? 0 : stdLeave(cfg, e, date, half);
       const p = rowFor(username);
       p.leaveDays += half ? 0.5 : 1;
       if (hours == null) p.leaveMissing++;
@@ -13220,12 +13225,14 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
       }
     }
     if (o.state !== "entered" && !o.absence && (lv || bh)) {
-      const hours = fd && fd.status === "off" ? fd.hours : d && d.leaveHours != null ? Number(d.leaveHours) : null;
+      const hours = fd && fd.status === "off" ? fd.hours : d && d.leaveHours != null ? Number(d.leaveHours) : !bh && /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, !bh && lv && lv.half);
       o.state = "leave";
       o.leave = { type: bh ? bh.label || "Bank holiday" : lv.type || "Holiday", half: !bh && lv && lv.half || "", hours: hours == null ? null : hours };
       if (hours != null) tot.leaveHours += Number(hours) || 0;
     } else if (o.state === "entered" && lv && lv.half) {
-      o.leave = { type: lv.type || "Holiday", half: lv.half, hours: d && d.leaveHours != null ? Number(d.leaveHours) : null };
+      const h2 = d && d.leaveHours != null ? Number(d.leaveHours) : /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, true);
+      o.leave = { type: lv.type || "Holiday", half: lv.half, hours: h2 };
+      if (h2 != null) tot.leaveHours += h2;
     }
     out.push(o);
   }
@@ -14783,6 +14790,7 @@ async function handle9(request, env, ctx, url, sess) {
         if (!list) return error("Keep at least one reason on the list.", 400, env, request);
         next.absenceTypes = list;
       }
+      if ("leaveDayHours" in b) next.leaveDayHours = b.leaveDayHours == null || b.leaveDayHours === "" ? null : numIn(b.leaveDayHours, 0, 24) || null;
       if ("startDate" in b) next.startDate = DATE_RE2.test(String(b.startDate || "")) ? b.startDate : "";
       if ("officeEntryFrom" in b) next.officeEntryFrom = DATE_RE2.test(String(b.officeEntryFrom || "")) ? mondayOf5(b.officeEntryFrom) : "";
       if ("autoMiles" in b) next.autoMiles = b.autoMiles !== false;
@@ -15929,7 +15937,7 @@ async function handle9(request, env, ctx, url, sess) {
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, DAY_RATE_SHORT, THIN_DAY_MINS, LONG_STOP_MINS, notCosted, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, strictEnv, soft, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, PRICE_SPAN, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
+var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, DAY_RATE_SHORT, THIN_DAY_MINS, LONG_STOP_MINS, notCosted, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, strictEnv, soft, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, stdLeave, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, PRICE_SPAN, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -15987,6 +15995,8 @@ var init_labour = __esm({
       // London
       noCost: {},
       // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
+      leaveDayHours: null,
+      // paid hours a holiday / bank holiday fills in as, for an employed hourly person (half for a half day); null = the office types it
       startDate: "",
       // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
       officeEntryFrom: "",
@@ -16069,6 +16079,7 @@ var init_labour = __esm({
         return false;
       }
     };
+    stdLeave = (cfg, e, day, half) => cfg.leaveDayHours && !e.selfEmployed && e.rateType !== "day" && !isWeekend2(day) ? cfg.leaveDayHours / (half ? 2 : 1) : null;
     absenceOf = (d) => d && d.absence && d.absence.type ? d.absence : null;
     rulesOf = (e) => ({
       rateType: e.rateType === "day" ? "day" : "hour",
