@@ -18,12 +18,12 @@
 // it steps aside if the office books them on something else, comes back if that is
 // taken away again, and closes itself that evening.
 //
-// PROJECT TEAMS live here too: who may see a project in "My projects" and raise a
+// PROJECT TEAMS live here too: who gets Raise PO for a project on the Projects page and may raise a
 // PO against it — anyone who has had a job on it, anyone parked on it here, and
 // anyone the office ticks on the project page (minus anyone they untick).
 //
 // It goes live SWITCHED OFF (config.enabled=false): the screen, the settings, the
-// teams and My projects all work; nothing is made or sent until a director
+// teams and Raise PO on the Projects page all work; nothing is made or sent until a director
 // switches it on, and from then the old Fallback run stops (sla.tomorrowIsOn).
 
 import { json, error } from "../lib/http.js";
@@ -504,7 +504,7 @@ async function makeDayJob(env, tid, ctx, u, place, by) {
   if (place.kind === "project") {
     const p = ctx.P.byId.get(place.project.id); if (!p) return null;
     const base = await projectJobBase(env, tid, p.row, p.data);
-    payload = { ...base, reference: p.number || undefined, description: `${p.name} — ${label}.\nYour day on this project. Raise any purchase order for it from this job, or from My projects.\nThis job closes by itself at the end of the day.`,
+    payload = { ...base, reference: p.number || undefined, description: `${p.name} — ${label}.\nYour day on this project. Raise any purchase order for it from this job, or from Projects on the menu.\nThis job closes by itself at the end of the day.`,
       tomorrow: { day: ctx.day, kind: "project", for: u.username, by } };
   } else {
     payload = { siteName: "Yard", storeType: "projects", postcode: HQ_POSTCODE, address: "",

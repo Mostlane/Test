@@ -237,7 +237,7 @@ function poJobIdFromHash(){
     var d = JSON.parse(json); return d && d.jobId ? String(d.jobId) : "";
   }catch(e){ return ""; }
 }
-// …or a PROJECT, from "My projects" — the other sanctioned way in: the PO is tied
+// …or a PROJECT, from the Projects page — the other sanctioned way in: the PO is tied
 // to that project itself (and the portal checks the engineer is on its team).
 function poLinkFromHash(){
   try{
@@ -274,7 +274,7 @@ async function boot(){
       '<div style="max-width:420px;margin:40px auto 0;text-align:center">'
       + '<div style="font-size:42px;margin-bottom:10px">🧾</div>'
       + '<h2 style="color:#003366;margin:0 0 10px">Raise a PO from the job</h2>'
-      + '<p style="color:#5b6b78;font-size:15px;line-height:1.5">For a <b>project</b>, open <a href="my-projects.html" style="color:#0066cc;font-weight:700;text-decoration:none">My projects</a> and tap <b>Raise PO</b> on the project.</p>'
+      + '<p style="color:#5b6b78;font-size:15px;line-height:1.5">For a <b>project</b>, open <a href="projects-live.html" style="color:#0066cc;font-weight:700;text-decoration:none">Projects</a> and tap <b>Raise PO</b> on the project.</p>'
       + '<p style="color:#5b6b78;font-size:15px;line-height:1.5">Open the job you’re working on and tap <b>“Raise PO for this job”</b>. That ties the purchase order to the job so it’s costed correctly.</p>'
       + '<p style="margin-top:18px"><a href="route.html" style="color:#0066cc;font-weight:700;text-decoration:none">Go to my jobs →</a></p>'
       + '</div>';
@@ -370,7 +370,7 @@ function prefillFromJobLink() {
     // reference so the engineer sees what it's tied to. Fresh manual opens keep
     // it hidden (reactive POs must come from the job card).
     if (d.jobId) { const f = document.getElementById('incident-field'); if (f) f.style.display = 'block'; }
-    // From "My projects": the project is fixed — filled in and locked, so the PO
+    // From the Projects page: the project is fixed — filled in and locked, so the PO
     // can only go against that project.
     if (d.projectId && !d.jobId) {
       const pr = PROJECTS.find(p => String(p.id || '') === String(d.projectId));
@@ -400,7 +400,7 @@ function prefillFromJobLink() {
 // Typing by hand clears any vehicle tag, so a PO can't keep a stale van
 // attached after the engineer edits the box.
 let pickedVehicleLabel = null;
-let LOCKED_PROJECT = '';     // set when the page was opened for one project (My projects)
+let LOCKED_PROJECT = '';     // set when the page was opened for one project (the Projects page)
 function onSiteInput() {
   const input = document.getElementById('site');
   if (LOCKED_PROJECT) return;
@@ -606,7 +606,7 @@ async function submitPO(btn) {
           ${escapeHtml(supplier)}${isSub ? ' <span style="color:#7a4ca0;font-weight:600">👷 ' + escapeHtml(trade || 'Subcontractor') + '</span>' : ''}<br><span style="font-size:13px">${escapeHtml(description)}</span>
         </div>
         <button class="ghost" onclick="location.reload()">Raise Another</button>
-        ${LOCKED_PROJECT ? '<p style="margin-top:14px"><a href="my-projects.html" style="color:#0066cc;font-weight:700;text-decoration:none">‹ Back to My projects</a></p>' : ''}
+        ${LOCKED_PROJECT ? '<p style="margin-top:14px"><a href="projects-live.html" style="color:#0066cc;font-weight:700;text-decoration:none">‹ Back to Projects</a></p>' : ''}
       </div>`;
   } catch (err) { alert('Error: ' + err.message); if (btn) { btn.disabled = false; btn.textContent = 'Issue PO Number'; } submittingEngineerPO = false; }
 }

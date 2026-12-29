@@ -404,7 +404,7 @@
       return sectCard("visibility", "👥 Who can see this project", body, false);
     }
 
-    // ── Team: which engineers see this project in "My projects" and may raise a
+    // ── Team: which engineers get Raise PO for this project (Projects page) and may raise a
     // PO against it. Automatic for anyone who has had a job here or is set to stay
     // here in Tomorrow; the office can add or take off anyone else. ──
     function teamCard() {
@@ -424,7 +424,7 @@
       const rows = (d.members || []).map(m => `<div class="frow" style="align-items:center;gap:8px;"><span style="flex:1;min-width:0;"><b>${esc(m.name)}</b> <span class="muted" style="font-size:12px;">— ${esc(TEAM_HOW[m.how] || m.how)}</span></span>
         <button class="btn small ghost" data-teamoff="${esc(m.username)}" title="Take off the team">Take off</button></div>`).join("");
       const opts = (d.others || []).map(o => `<option value="${esc(o.username)}">${esc(o.name)}${o.removed ? " (taken off)" : ""}</option>`).join("");
-      box.innerHTML = `<p class="muted" style="font-size:12.5px;margin:0 0 8px;">Engineers on the team see this project under <b>My projects</b> on their phone and can raise a purchase order against it on any day, without needing a job that day. Anyone who has a job here joins by themselves.${live ? "" : " <b>This project isn't live, so nobody can raise a PO against it.</b>"}</p>
+      box.innerHTML = `<p class="muted" style="font-size:12.5px;margin:0 0 8px;">Engineers on the team get a <b>Raise PO</b> button for this project under <b>Projects</b> on their phone, and can raise a purchase order against it on any day, without needing a job that day. Anyone who has a job here joins by themselves.${live ? "" : " <b>This project isn't live, so nobody can raise a PO against it.</b>"}</p>
         ${rows || `<p class="muted" style="margin:6px 0;">Nobody yet.</p>`}
         <div class="editrow" style="margin-top:10px;gap:8px;"><select id="teamAddSel" style="flex:1;min-width:0;"><option value="">Add someone…</option>${opts}</select><button class="btn small" id="teamAddBtn">Add</button></div>
         <span class="msg" id="teamMsg" style="display:inline;"></span>`;
