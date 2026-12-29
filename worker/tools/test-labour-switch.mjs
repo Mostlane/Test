@@ -32,7 +32,7 @@ const MON = WK, TUE = add(WK, 1), WED = add(WK, 2), SAT = add(WK, 5), FUTURE = a
 
 const pushes = [], files = new Map();
 const db = new DatabaseSync(":memory:");
-db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, last_name TEXT, email TEXT, status TEXT, employment_type TEXT, profile TEXT);
+db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, last_name TEXT, email TEXT, status TEXT, employment_type TEXT, profile TEXT, vehicle_assigned TEXT);
   CREATE TABLE user_permissions (tenant_id INTEGER, username TEXT, permission TEXT, value INTEGER);
   CREATE TABLE app_config (tenant_id INTEGER, key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE sla_jobs (id TEXT PRIMARY KEY, tenant_id INTEGER, helpdesk_ref TEXT, description TEXT, status TEXT, assigned_to TEXT, site_code TEXT, scheduled_at TEXT, created_at TEXT, data TEXT);
@@ -43,7 +43,7 @@ db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, 
   CREATE TABLE audit_log (tenant_id INTEGER, username TEXT, at TEXT);
   CREATE TABLE office_shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, tenant_id INTEGER, date TEXT, clock_in TEXT, clock_out TEXT, device_id TEXT, updated_at TEXT,
     edited_in TEXT, edited_out TEXT, edited_by TEXT, edited_at TEXT, edit_note TEXT, voided INTEGER DEFAULT 0);`);
-const u = db.prepare("INSERT INTO users VALUES (1,?,?,?,?,'Active',?,?)");
+const u = db.prepare("INSERT INTO users (tenant_id,username,first_name,last_name,email,status,employment_type,profile) VALUES (1,?,?,?,?,'Active',?,?)");
 const person = (first, last, type, emp) => u.run(first + " " + last, first, last, first.toLowerCase() + "@x.test", emp || "Employed", JSON.stringify({ staffType: type }));
 person("Dee", "Director", "office"); person("Olly", "Office", "office"); person("Tia", "Tsadmin", "office");
 person("Eve", "Engineer", "field"); person("Sol", "Selfemp", "field", "Self Employed");

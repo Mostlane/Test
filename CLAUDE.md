@@ -2728,7 +2728,7 @@ payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
 (28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week, with reminders, the every-day rule and auto-invoice — see the last two blocks of this section.)
-Tests: `test-labour-extras.mjs` (miles / price work / receipts / job value — the ninth-build block below) and **`node --no-warnings worker/tools/test-labour.mjs`** (216 cases, real SQLite +
+Tests: `test-labour-extras.mjs` (miles / price work / receipts / job value — the ninth-build block below) and **`node --no-warnings worker/tools/test-labour.mjs`** (222 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -3339,6 +3339,17 @@ Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node 
   ("nearly all price work · £N a job", "no hourly rate" without the ⚠), new stops for such a person start ticked, the price box says
   "their usual price", weekly table "usual" / "⚠ also priced on…". Weekly payroll notes and headings got a light backing
   (`#wkWrap .hint/.costh`) so they read over the page background. Tests in `test-labour-extras.mjs` (156 cases).
+- **Van drivers head the daily list (29 Dec 2026, eleventh build — Jamie: "the guys who are allocated vans in vehicles are
+  automatically the top people to enter their hours first").** `loadPeople` now reads `users.vehicle_assigned` (the field /fleet/assign
+  keeps in step) → `p.van` = the registration, upper-cased, active portal users only (never an Additional person or a leaver). It rides
+  on the day card (`finishDay` → `d.van`), GET /day `allUsers[].van` (so someone added by hand carries it) and `personOut.van` (People
+  chip "🚐 REG — listed first each day"). It is derived every time, NEVER stored (`cleanDay` whitelists the day; a posted `van` is
+  dropped). labour-log.html `renderDay`: sort = **van first**, then still-to-do, then everyday, then name; when anyone has a van the
+  list gets two `.grphead` headings — "🚐 Van drivers · N to do / X of N still to do / all N done ✓" and "Everyone else · …" — and each
+  van driver's card header shows a "🚐 REG" pill (the office finds the tracker by it). No setting: allocate or remove the van in
+  Vehicles and the person moves. A van does NOT put anyone on the Everyday list (that is still People → ✓ Everyday). The five labour /
+  Xero test files' `users` table gained `vehicle_assigned` and their user INSERTs name their columns. Tests: "van drivers" block in
+  `test-labour.mjs` (222 cases).
 - **Not built / to know:** a day-rate person on a mixed day gets the day
   rate plus the price; the 5 Chapplins sites with no postcode or pin will ask for one the first time they are used; the tracker's
   journey file is still not imported (times are typed; miles no longer are).

@@ -249,7 +249,7 @@ async function loadPeople(env, tid, cfg) {
   // count, but their labour is £0 here (the cost is the subcontractor's PO).
   let noCost = new Set();
   try { const c = cfg || await getCfg(env, tid); noCost = new Set(Object.keys(c.noCost || {}).filter(k => c.noCost[k] === true).map(lc)); } catch {}
-  const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
+  const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile, vehicle_assigned FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
   let engCfg = { defaults: {}, byUser: {} };
   try { engCfg = await getEngCfg(env, tid); } catch {}
   const all = [], byLc = new Map(), eff = new Map(), nameMap = {}, leftMap = {};
@@ -260,7 +260,9 @@ async function loadPeople(env, tid, cfg) {
     let e = NO_EFF; try { e = effectiveCfg(engCfg, r) || NO_EFF; } catch {}
     const active = String(r.status || "Active").toLowerCase() !== "disabled" && staffType !== "client";
     const p = { username: r.username, name, role: staffType === "office" ? "Office" : "Field", staffType,
-      employment: e.selfEmployed ? "Self-employed" : "Employed", email: r.email || "", active, homePc: pcOr(prof.homePostcode) };
+      employment: e.selfEmployed ? "Self-employed" : "Employed", email: r.email || "", active, homePc: pcOr(prof.homePostcode),
+      // The van allocated to them in Vehicles (the registration). Their day is entered from that van's tracker, so they head the daily list.
+      van: active ? String(r.vehicle_assigned || "").trim().toUpperCase() : "" };
     const k = lc(r.username);
     byLc.set(k, p); eff.set(k, e);
     if (active) { all.push(p); nameMap[normId(r.username)] = r.username; if (name) nameMap[normId(name)] = r.username; }
@@ -334,7 +336,7 @@ function personOut(u, cfg, P, money, ev) {
   const o = { username: u.username, name: u.name, role: u.role, employment: u.employment, extra: !!u.extra, company: u.company || "", sitelog: !!u.sitelogId,
     active: u.active !== false, everyday: (ev || everydaySet(cfg, P)).has(lc(u.username)), payRule: defRule(cfg, P, u.username),
     fuel: fuelDefaultFor(cfg, u.username, e, u.extra), rules: rulesOf(e), noRate: !e.rate && !e.noCost, noCost: !!e.noCost,
-    milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office", homeSet: !!u.homePc, priceWork: cfg.priceWork[u.username] === true, priceAlways: alwaysPrice(cfg, u.username),
+    van: u.van || "", milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office", homeSet: !!u.homePc, priceWork: cfg.priceWork[u.username] === true, priceAlways: alwaysPrice(cfg, u.username),
     set: { travel: !!e.commute, travelMins: e.commuteMins || 30, lunch: !!e.lunch, lunchMins: e.lunchMins || 30,
       otMult: e.overtimeMult || null, otAfterH: e.overtimeThresholdH || 8, rateType: e.rateType === "day" ? "day" : "hour" } };
   o.pinned = o.everyday;
@@ -1621,6 +1623,7 @@ function finishDay(d, cfg, P) {
   d.extra = !!(p && p.extra); if (p && p.company) d.company = p.company;
   d.name = (p && p.name) || d.name || d.username;
   d.role = (p && p.role) || d.role || "Field";
+  d.van = (p && p.van) || "";                             // allocated a van in Vehicles → listed first (their day comes off the tracker)
   d.employment = (p && p.employment) || "Employed";
   d.stops = Array.isArray(d.stops) ? d.stops : [];
   d.computed = computeDay(d, d.payRule, e, cfg);
@@ -3117,7 +3120,7 @@ export async function handle(request, env, ctx, url, sess) {
     let bank = {}; try { bank = await bankHolidaysInRange(env, tid, dayStr, dayStr); } catch {}
     const wk = await weekStatus(env, tid, dayStr);
     return reply({ ok: true, date: dayStr, days: days.map(d => canMoney ? d : stripMoney(d)), suggestions,
-      allUsers: P.all.map(u => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "" })), canMoney,
+      allUsers: P.all.map(u => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })), canMoney,
       week: wk, locked: wk !== "open" && !isDirector, bankHoliday: (bank[dayStr] && bank[dayStr].label) || "" });
   }
 

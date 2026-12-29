@@ -10847,7 +10847,7 @@ async function loadPeople(env, tid, cfg) {
     noCost = new Set(Object.keys(c.noCost || {}).filter((k) => c.noCost[k] === true).map(lc2));
   } catch {
   }
-  const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
+  const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile, vehicle_assigned FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
   let engCfg = { defaults: {}, byUser: {} };
   try {
     engCfg = await getCfg2(env, tid);
@@ -10876,7 +10876,9 @@ async function loadPeople(env, tid, cfg) {
       employment: e.selfEmployed ? "Self-employed" : "Employed",
       email: r.email || "",
       active,
-      homePc: pcOr(prof.homePostcode)
+      homePc: pcOr(prof.homePostcode),
+      // The van allocated to them in Vehicles (the registration). Their day is entered from that van's tracker, so they head the daily list.
+      van: active ? String(r.vehicle_assigned || "").trim().toUpperCase() : ""
     };
     const k = lc2(r.username);
     byLc.set(k, p);
@@ -10992,6 +10994,7 @@ function personOut(u, cfg, P, money3, ev) {
     rules: rulesOf(e),
     noRate: !e.rate && !e.noCost,
     noCost: !!e.noCost,
+    van: u.van || "",
     milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office",
     homeSet: !!u.homePc,
     priceWork: cfg.priceWork[u.username] === true,
@@ -12579,6 +12582,7 @@ function finishDay(d, cfg, P) {
   if (p && p.company) d.company = p.company;
   d.name = p && p.name || d.name || d.username;
   d.role = p && p.role || d.role || "Field";
+  d.van = p && p.van || "";
   d.employment = p && p.employment || "Employed";
   d.stops = Array.isArray(d.stops) ? d.stops : [];
   d.computed = computeDay(d, d.payRule, e, cfg);
@@ -14597,7 +14601,7 @@ async function handle9(request, env, ctx, url, sess) {
       date: dayStr,
       days: days.map((d) => canMoney2 ? d : stripMoney(d)),
       suggestions,
-      allUsers: P.all.map((u) => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "" })),
+      allUsers: P.all.map((u) => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })),
       canMoney: canMoney2,
       week: wk,
       locked: wk !== "open" && !isDirector,

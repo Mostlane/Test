@@ -24,7 +24,7 @@ const MON2 = "2026-11-09", TUE2 = "2026-11-10", SAT2 = "2026-11-14";            
 const mails = [], pushes = [];
 function makeEnv() {
   const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, last_name TEXT, email TEXT, status TEXT, employment_type TEXT, profile TEXT);
+  db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, last_name TEXT, email TEXT, status TEXT, employment_type TEXT, profile TEXT, vehicle_assigned TEXT);
     CREATE TABLE user_permissions (tenant_id INTEGER, username TEXT, permission TEXT, value INTEGER);
     CREATE TABLE app_config (tenant_id INTEGER, key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE sla_jobs (id TEXT PRIMARY KEY, tenant_id INTEGER, helpdesk_ref TEXT, description TEXT, status TEXT, assigned_to TEXT, site_code TEXT, scheduled_at TEXT, created_at TEXT, data TEXT);
@@ -38,7 +38,7 @@ function makeEnv() {
   const sl = new DatabaseSync(":memory:");
   sl.exec(`CREATE TABLE people (id TEXT, portal_username TEXT, first_name TEXT, last_name TEXT, company TEXT, is_transfer_pending INTEGER DEFAULT 0, hourly_rate REAL);
     CREATE TABLE visits (id TEXT, person_id TEXT, site_code TEXT, check_in_at TEXT, check_out_at TEXT, auto_checkout INTEGER, provided_site_name TEXT);`);
-  const u = db.prepare("INSERT INTO users VALUES (1,?,?,?,?,'Active',?,?)");
+  const u = db.prepare("INSERT INTO users (tenant_id,username,first_name,last_name,email,status,employment_type,profile) VALUES (1,?,?,?,?,'Active',?,?)");
   const add = (first, last, type, emp) => u.run(first + " " + last, first, last, first.toLowerCase() + "@x.test", emp || "Employed", JSON.stringify({ staffType: type }));
   add("Dee", "Director", "office"); add("Olly", "Office", "office"); add("Tom", "Taps", "field"); add("Sam", "Sheet", "field", "Self Employed");
   add("Dana", "Dayrate", "field", "Self Employed"); add("Nia", "Norate", "field"); add("Sid", "Sitelog", "field"); add("Mo", "Mate", "field");
@@ -116,7 +116,7 @@ function makeEnv() {
   // scans in: Monday in and out, Tuesday in but never out. Lee has since LEFT (his
   // login is disabled) — his scan from back then is still his. And a director
   // popped onto site and never signed out.
-  db.prepare("INSERT INTO users VALUES (1,'Lee Leaver','Lee','Leaver','lee@x.test','Disabled','Employed',?)").run(JSON.stringify({ staffType: "field" }));
+  db.prepare("INSERT INTO users (tenant_id,username,first_name,last_name,email,status,employment_type,profile) VALUES (1,'Lee Leaver','Lee','Leaver','lee@x.test','Disabled','Employed',?)").run(JSON.stringify({ staffType: "field" }));
   { const row = db.prepare("SELECT value FROM app_config WHERE key='engts:cfg:1'").get(); const c = JSON.parse(row.value); c.byUser["Lee Leaver"] = { rate: 15, rateType: "hour" };
     db.prepare("UPDATE app_config SET value=? WHERE key='engts:cfg:1'").run(JSON.stringify(c)); }
   sl.prepare("INSERT INTO people (id,portal_username,first_name,last_name,company) VALUES ('p5','Mo Mate','Mo','Mate','Mostlane')").run();
@@ -661,6 +661,27 @@ for (const [d, u] of [[M4, "Mo Mate"], [T4, "Mo Mate"], [TH4, "Mo Mate"], [M4, "
   r = await call(env, DIR, "GET", "/labour/day?date=" + L3);
   ok("booked off with nothing recorded is still just off", who(r, "Mo Mate") && who(r, "Mo Mate").status === "off");
   await call(env, DIR, "POST", "/labour/day/remove", { date: L1, username: "Mo Mate" });
+}
+
+// ── van drivers: a van allocated in Vehicles marks the person — the daily list puts them first ──
+{
+  const V = "2026-12-01";
+  db.prepare("UPDATE users SET vehicle_assigned=' ab12 cde ' WHERE username='Tom Taps'").run();
+  let r = await call(env, OFF, "GET", "/labour/day?date=" + MON);
+  ok("someone with a van allocated in Vehicles carries its registration on their day card", who(r, "Tom Taps") && who(r, "Tom Taps").van === "AB12 CDE", who(r, "Tom Taps") && who(r, "Tom Taps").van);
+  ok("…and someone with no van doesn't", who(r, "Sam Sheet") && who(r, "Sam Sheet").van === "", who(r, "Sam Sheet") && who(r, "Sam Sheet").van);
+  const au = n => (r.j.allUsers || []).find(u => u.username === n) || {};
+  ok("the add-someone list carries it too", au("Tom Taps").van === "AB12 CDE" && au("Sam Sheet").van === "", [au("Tom Taps").van, au("Sam Sheet").van]);
+  r = await call(env, OFF, "GET", "/labour/people");
+  const pp = n => (r.j.people || []).find(u => u.username === n) || {};
+  ok("People shows who has a van", pp("Tom Taps").van === "AB12 CDE" && pp("Sam Sheet").van === "", [pp("Tom Taps").van, pp("Sam Sheet").van]);
+  r = await call(env, OFF, "POST", "/labour/day", { date: V, username: "Tom Taps", mode: "save", day: { stops: [stop("08:00", "12:00")], leftHome: "07:30", gotHome: "12:30", van: "ZZ99 ZZZ" } });
+  const raw = db.prepare("SELECT data FROM labour_days WHERE day=? AND username='Tom Taps'").get(V);
+  ok("a saved day answers with the van, and never stores it", r.j && r.j.ok && r.j.day && r.j.day.van === "AB12 CDE" && raw && !/"van"/.test(raw.data), { day: r.j && r.j.day && r.j.day.van, raw: raw && raw.data });
+  db.prepare("UPDATE users SET vehicle_assigned=NULL WHERE username='Tom Taps'").run();
+  r = await call(env, OFF, "GET", "/labour/day?date=" + V);
+  ok("take the van away in Vehicles and the mark goes with it", who(r, "Tom Taps") && who(r, "Tom Taps").van === "", who(r, "Tom Taps") && who(r, "Tom Taps").van);
+  await call(env, DIR, "POST", "/labour/day/remove", { date: V, username: "Tom Taps" });
 }
 
 // ── alerts: nothing sends until switched on, then once a day ────────────────

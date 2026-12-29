@@ -46,6 +46,10 @@
 
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);margin-bottom:12px;overflow:hidden}
   .card.pinned{border-left:3px solid var(--brand)}
+  .grphead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:14px 2px 8px;font-size:12px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--brand)}
+  .grphead:first-child{margin-top:2px}
+  .grphead>span{display:inline-block;background:rgba(255,255,255,.88);border-radius:8px;padding:3px 10px}
+  .grphead .mini{text-transform:none;letter-spacing:0;font-weight:600;color:var(--muted)}
   .card.held{border-left:3px solid var(--bad)}
   .chead{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer}
   .chead:hover{background:rgba(26,79,143,.05)}
@@ -389,7 +393,7 @@
     <div id="offLine"></div>
     <div id="noneLine"></div>
     <div id="suggestBox"></div>
-    <div class="hint">Pin someone (📌) to keep them on the list every day. Use “Add someone” for a day the portal didn’t spot, and “Wasn’t in” for a booking that didn’t happen.</div>
+    <div class="hint">Anyone with a van allocated in Vehicles is listed first, as their day comes off the tracker. Pin someone (📌) to keep them on the list every day. Use “Add someone” for a day the portal didn’t spot, and “Wasn’t in” for a booking that didn’t happen.</div>
   </section>
 
   <!-- CALENDAR -->
@@ -567,7 +571,7 @@
   function sumPay(d){ var c=d.computed||{}; if(d.noCost) return CANMONEY?"on a PO":""; return (CANMONEY && c.pay!=null && !isHeld(d))?money(c.pay):""; }
   function metaHtml(d){
     var rateTxt = (CANMONEY&&d.rate) ? (d.rate.rateType==="day"?("£"+d.rate.rate+"/day"):("£"+d.rate.rate+"/hr")) : "";
-    return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+(d.company?'<span class="pill rate">'+esc(d.company)+'</span>':"")+
+    return '<span class="pill role">'+esc(d.role||"Field")+'</span>'+(d.van?'<span class="pill rate" title="The van allocated to them in Vehicles">🚐 '+esc(d.van)+'</span>':"")+(d.company?'<span class="pill rate">'+esc(d.company)+'</span>':"")+
       (d.employment==="Self-employed"?'<span class="pill rate">Self-employed</span>':"")+
       (rateTxt?'<span class="pill rate">'+esc(rateTxt)+'</span>':"")+
       (d.noCost?'<span class="pill rate" title="Not paid by us — their cost is on a subcontractor\'s PO">🧾 On a PO</span>':"")+
@@ -579,11 +583,19 @@
     injectPickCss();
     var list=$("#dayList"); list.innerHTML="";
     var active=DAYS.filter(function(d){return d.status!=="off"&&d.status!=="none";});
-    // needs-attention first, then pinned, then name — so the handful to touch is on top
+    // Van drivers first — whoever has a van allocated in Vehicles, since their day is entered from its tracker — then
+    // everyone else. Within each group: still-to-do on top, then everyday people, then by name.
     var ordered=active.slice().sort(function(a,b){
-      return (needsAttention(a)?0:1)-(needsAttention(b)?0:1) || (b.pinned?1:0)-(a.pinned?1:0) || String(a.name||a.username).localeCompare(String(b.name||b.username));
+      return (a.van?0:1)-(b.van?0:1) || (needsAttention(a)?0:1)-(needsAttention(b)?0:1) || (b.pinned?1:0)-(a.pinned?1:0) || String(a.name||a.username).localeCompare(String(b.name||b.username));
     });
+    var vans=ordered.filter(function(d){ return !!d.van; }), rest=ordered.filter(function(d){ return !d.van; }), grp="";
+    var groupHead=function(label,arr){
+      var todo=arr.filter(function(x){ return !isDone(x); }).length, h=document.createElement("div"); h.className="grphead";
+      h.innerHTML='<span>'+label+' <span class="mini">· '+(!todo?'all '+arr.length+' done ✓':(todo===arr.length?arr.length+' to do':todo+' of '+arr.length+' still to do'))+'</span></span>';
+      return h;
+    };
     ordered.forEach(function(d){
+      if(vans.length){ var g=d.van?"van":"rest"; if(g!==grp){ grp=g; list.appendChild(g==="van"?groupHead("🚐 Van drivers",vans):groupHead("Everyone else",rest)); } }
       if(d._open===undefined) d._open=needsAttention(d);   // auto-expand exceptions, collapse the rest
       var isOk=(d.status==="ok"||d.status==="matched");
       var card=document.createElement("div");
@@ -700,7 +712,7 @@
   function blankDay(u){
     return { day:iso(selDate), username:u.username, name:u.name||u.username, role:u.role||"Field", status:"open",
       payRule:(CFG&&CFG.payRules&&CFG.payRules[u.username])||(u.extra?"onsite":"door"), pinned:false, stops:[], leftHome:"", gotHome:"", homeSrc:"",
-      homeLeg:{}, fuel:(CFG&&CFG.fuelDefault&&CFG.fuelDefault[u.username])||(u.extra?"none":"company"), extra:!!u.extra, company:u.company||"", ev:{}, signal:{kind:"added"}, computed:{}, missing:["at least one site"], warn:[], ready:false, _open:true };
+      homeLeg:{}, fuel:(CFG&&CFG.fuelDefault&&CFG.fuelDefault[u.username])||(u.extra?"none":"company"), extra:!!u.extra, company:u.company||"", van:u.van||"", ev:{}, signal:{kind:"added"}, computed:{}, missing:["at least one site"], warn:[], ready:false, _open:true };
   }
   function addPerson(username){
     if(!username) return; var k=String(username).toLowerCase();
@@ -935,7 +947,7 @@
       wireRcButtons(wr,function(){ loadWeek(); });
       var ar=$("#wkAddRc"); if(ar) ar.onclick=function(){
         var open=function(){ openReceipt({people:(ALLU||[]),date:iso(WKMON)},function(){ loadWeek(); }); };
-        if(ALLU&&ALLU.length) open(); else api("/labour/people").then(function(r){ ALLU=((r.ok&&r.j&&r.j.people)||[]).map(function(u){ return {username:u.username,name:u.name}; }); open(); });
+        if(ALLU&&ALLU.length) open(); else api("/labour/people").then(function(r){ ALLU=((r.ok&&r.j&&r.j.people)||[]).map(function(u){ return {username:u.username,name:u.name,van:u.van||""}; }); open(); });
       };
     }
     $$("#wkWrap .lvh").forEach(function(inp){ inp.onchange=function(){
@@ -1839,7 +1851,7 @@
   // Take the server's view of the day (maths, what's missing, warnings, site links)
   // WITHOUT touching anything the person may still be typing.
   function applySaved(d,sd){
-    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost","priceOk","priceAlways"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
+    ["status","computed","missing","warn","ready","rate","rules","payRule","confirmedBy","confirmedAt","employment","noSign","needRate","noCost","priceOk","priceAlways","van"].forEach(function(k){ if(sd[k]!==undefined) d[k]=sd[k]; });
     if(sd.priceUsual!=null) d.priceUsual=sd.priceUsual; else delete d.priceUsual;
     d.milesInfo=sd.milesInfo||null;
     // Miles the server worked out — never over a figure typed here.
@@ -1928,6 +1940,7 @@
     if(s.travel && p.payRule==="door") out.push("first "+s.travelMins+"m each way unpaid");
     if(s.lunch) out.push("lunch −"+s.lunchMins+"m");
     out.push(p.fuel==="allowance"?"own vehicle — fuel paid":p.fuel==="none"?"no vehicle":"company van");
+    if(p.van) out.push("🚐 "+p.van+" — listed first each day");
     if(p.milesFrom==="home") out.push(p.homeSet?"miles from home":"⚠ miles from home — no home postcode");
     if(p.priceWork) out.push("💷 "+(p.priceAlways?"nearly all price work":"does price work")+(p.priceUsual?" · "+money(p.priceUsual)+" a job":""));
     return out.map(function(x){ return '<span class="mini" style="border:1px solid var(--line2);border-radius:999px;padding:2px 8px;background:var(--bg)'+(x.charAt(0)==="⚠"?";color:var(--warn);border-color:var(--warnln)":"")+'">'+esc(x)+'</span>'; }).join("");
