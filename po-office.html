@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <meta charset="UTF-8">
@@ -175,7 +175,6 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; 
     <div class="toolwrap">
       <button id="toolsBtn" type="button" aria-haspopup="true" aria-expanded="false">🛠 Tools ▾</button>
       <div class="toolmenu" id="toolsMenu" hidden>
-        <a href="po-jobs.html">Job Costs</a>
         <a href="po-summary.html">Summary</a>
         <a href="po-accounts.html">Accounts</a>
         <a href="po-stats.html">Stats</a>
@@ -1073,8 +1072,32 @@ function invSweepBodyHtml(v) {
       '</div>' +
     '</details>' +
     '<div class="row" style="flex-wrap:wrap"><button onclick="invRunSweep(this)">🔎 Run sweep</button><button class="ghost small" onclick="invRunSweep(this, \'full\')" title="Ignore the memory and re-read the whole look-back">↻ Full re-scan</button><button class="ghost small" onclick="openInvoiceMatch()">‹ Back to drop a file</button><button class="ghost small" onclick="openFlagLogList()">📋 Flagged-invoices log</button></div>' +
+    '<div id="sw-auto" style="margin-top:12px"></div>' +
     '<div id="sw-result" style="margin-top:14px"></div>'
   );
+}
+// What the overnight sweep filled in by itself — shown under the Sweep buttons so
+// the office can see it, open each PO, and (a director) switch it off.
+async function invLoadAutoLog() {
+  const box = document.getElementById('sw-auto'); if (!box) return;
+  let d = null;
+  try { d = await authFetch('/po/api/invoice/auto-log').then(r => r.json()); } catch (e) {}
+  if (!d || !d.ok) { box.innerHTML = ''; return; }
+  const P = (() => { try { return JSON.parse(localStorage.getItem('mostlanePermissions') || sessionStorage.getItem('mostlanePermissions') || '{}'); } catch (e) { return {}; } })();
+  const full = String(P.FullAccess || '') === 'Yes';
+  const list = d.filled || [];
+  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+  const recent = list.filter(x => String(x.at || '') >= weekAgo);
+  const sw = full ? ' <button class="ghost small" style="padding:2px 8px;font-size:11px" onclick="invAutoSwitch(' + (d.on ? 'false' : 'true') + ')">' + (d.on ? 'Switch off' : 'Switch on') + '</button>' : '';
+  if (!d.on) { box.innerHTML = '<div class="muted" style="font-size:12px">🤖 Filling in costs overnight is switched off.' + sw + '</div>'; return; }
+  const rows = list.slice(0, 40).map(x => '<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid #eef1f5;font-size:12px"><span><a href="po-office.html?search=' + encodeURIComponent(x.po) + '" style="font-weight:600;color:#003366">PO ' + escapeHtml(x.po) + '</a> · ' + escapeHtml(x.supplier || '') + (x.no ? ' · inv ' + escapeHtml(x.no) : '') + '</span><span>' + invMoney(x.net) + ' · ' + escapeHtml(fmtDate(x.at)) + '</span></div>').join('');
+  box.innerHTML = '<details style="border:1px solid #e3e7ee;border-radius:10px;padding:8px 10px;background:#f8fafc"><summary style="cursor:pointer;font-size:13px;color:#003366">🤖 Filled in overnight: <strong>' + recent.length + '</strong> in the last 7 days' + (d.error ? ' · <span style="color:#c0392b">last run: ' + escapeHtml(d.error) + '</span>' : '') + '</summary>' +
+    '<div class="muted" style="font-size:11px;margin:6px 0">Each night the portal reads the invoices for you. A cost is filled in by itself only when the invoice names one PO number, the totals add up to the penny, the supplier matches and the dates fit. Anything else waits in the list below for you.' + sw + '</div>' +
+    (rows || '<div class="muted" style="font-size:12px">Nothing yet.</div>') + '</details>';
+}
+async function invAutoSwitch(on) {
+  try { await authFetch('/po/api/invoice/auto-switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: on }) }); } catch (e) {}
+  invLoadAutoLog();
 }
 async function invStartSweep() {
   document.getElementById('modal-title').textContent = '🔎 Sweep the mailbox for invoices';
@@ -1085,6 +1108,7 @@ async function invStartSweep() {
     return;
   }
   document.getElementById('modal-body').innerHTML = invSweepBodyHtml({ mailbox: cfg.mailbox, days: cfg.days });
+  invLoadAutoLog();
 }
 // Rebuild the sweep results view (kept in memory) WITHOUT re-running the scan —
 // e.g. after raising a PO from a swept invoice, so the office doesn't lose the list.
@@ -1093,6 +1117,7 @@ function invShowResults() {
   document.getElementById('modal-body').innerHTML = invSweepBodyHtml(invLastSweep || {});
   document.getElementById('modal').classList.add('show');
   invRenderResults();
+  invLoadAutoLog();
 }
 let invStopScan = false;   // set by the "⏹ Stop" button to halt an auto-backfill
 async function invRunSweep(btn, mode, _auto) {
@@ -1185,7 +1210,9 @@ function invSweepCard(it, i) {
     '<div style="font-size:13px;line-height:1.5">Net <strong>' + invMoney(f.net) + '</strong> · VAT ' + invMoney(f.vat) + ' · Total ' + invMoney(f.gross) + (f.invoiceDate ? ' · ' + escapeHtml(f.invoiceDate) : '') + '</div>';
   let pick = '';
   if (it.po) {
-    const warn = it.po.priced ? '<div style="color:#b58a00;font-size:12px;margin-top:4px">⚠ already has a cost of ' + invMoney(it.po.cost_ex_vat) + ' — Attach overwrites it</div>' : '';
+    const warn = it.second
+      ? '<div style="color:#c0392b;font-size:12px;margin-top:4px">⚠ This PO already has a different invoice on it' + (it.po.inv_no ? ' (' + escapeHtml(it.po.inv_no) + ', ' + invMoney(it.po.cost_ex_vat) + ')' : '') + ' — this looks like a second one. Attaching replaces the first, so if both are right set the cost to the two added together (' + invMoney(Number(it.po.cost_ex_vat || 0) + Number(net || 0)) + ').</div>'
+      : (it.po.priced ? '<div style="color:#b58a00;font-size:12px;margin-top:4px">⚠ already has a cost of ' + invMoney(it.po.cost_ex_vat) + ' — Attach overwrites it</div>' : '');
     pick = '<div style="margin-top:8px;font-weight:600;color:#1e6c33">✓ PO ' + escapeHtml(it.po.po_number) + '</div>' +
       '<div class="muted" style="font-size:12px">' + escapeHtml(it.po.site || it.po.incident_no || '') + (it.po.who ? ' · ' + escapeHtml(it.po.who) : '') + '</div>' + warn +
       '<input type="hidden" id="sw-po-' + i + '" value="' + Number(it.po.po_number) + '">';

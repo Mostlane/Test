@@ -14,6 +14,7 @@ import { onceMigration } from "../lib/once.js";
 import { signedFileUrl, verifyFileSig } from "../lib/filesign.js";
 import { parseInvoice, normSupplierName } from "../lib/invoiceparse.js";
 import { graphConfigured, graphMailboxCheck, listRecentWithAttachments, listPdfAttachments, downloadAttachment } from "../lib/graphmail.js";
+import { sendToPermission } from "./push.js";
 
 const DEFAULT_SWEEP_MAILBOX = "accounts@mostlane.com";
 
@@ -429,6 +430,19 @@ export async function handle(request, env, ctx, url, sess) {
       // CORS headers so the cross-origin fetch-to-blob in the page can read it
       // (this raw PDF response bypasses the json() helper that adds them).
       return new Response(bytes, { headers: { "Content-Type": "application/pdf", "Content-Disposition": "inline", "Cache-Control": "private, max-age=30", ...corsHeaders(env, request) } });
+    }
+    // What the nightly sweep filled in by itself (newest first) — so the office can see and check it.
+    if (path === "/api/invoice/auto-log" && method === "GET") {
+      if (!office) return jr({ error: "Not allowed" }, 403);
+      const n = await nightState(db);
+      const cfgA = await getConfigMap(db);
+      return jr({ ok: true, on: String(cfgA.invoice_sweep_auto || "") !== "0", lastRun: n.lastRun || null, error: n.error || "", filled: (n.filled || []).slice().reverse() });
+    }
+    if (path === "/api/invoice/auto-switch" && method === "POST") {
+      if (perms.FullAccess !== "Yes") return jr({ error: "Only a director can switch this" }, 403);
+      const b = await bodyOf();
+      await updateConfig(db, { invoice_sweep_auto: b.on === false ? "0" : "1" });
+      return jr({ ok: true, on: b.on !== false });
     }
     if (path === "/api/invoice/sweep-apply" && method === "POST") {
       if (!graphConfigured(env)) return jr({ error: "Mailbox connection not set up" }, 400);
@@ -1270,12 +1284,20 @@ async function runInvoiceSweep(env, db, { mailbox, days, from, to, clue, mode })
     const f = p.fields || {};
     let po = null, candidates = [];
     if (f.poNumber) po = await poBrief(db, f.poNumber);
-    if (po && po.priced && po.has_invoice) { doneNow++; continue; }   // already attached
+    let second = false;
+    if (po && po.priced && po.has_invoice) {
+      // Already attached — unless this is plainly a DIFFERENT invoice for the same
+      // PO (another invoice number AND another amount: a second delivery, say).
+      // That one is kept for the office to look at, never dropped unseen.
+      const a = String(f.invoiceNumber || "").trim().toLowerCase(), b = String(po.inv_no || "").trim().toLowerCase();
+      second = !!(a && b && a !== b && f.net != null && Math.abs(Number(f.net) - Number(po.cost_ex_vat)) > 0.02);
+      if (!second) { doneNow++; continue; }
+    }
     if (!po) candidates = matchInvoiceCandidates(db, f, poCache);
     const cls = classifyProposal(f, po, known, subNames);
     const actionable = (po && !po.priced) || (candidates && candidates.length) || (f.net != null || f.gross != null);
     if (!actionable) continue;
-    proposals.push({ ...p, po, candidates, category: cls.category, subName: cls.subName, supName: cls.supName });
+    proposals.push({ ...p, po, candidates, category: cls.category, subName: cls.subName, supName: cls.supName, second });
   }
   // Newest, so most-useful, first.
   proposals.sort((a, b) => String(b.receivedDateTime || "").localeCompare(String(a.receivedDateTime || "")));
@@ -1304,14 +1326,171 @@ async function runInvoiceSweep(env, db, { mailbox, days, from, to, clue, mode })
   };
 }
 
+// ── Nightly invoice sweep: fills a PO's cost by itself when it is certain (29 Dec 2026) ──
+// Each night (01:00–05:00 London, a batch per five-minute tick, at most NIGHT_RUNS)
+// the same mailbox sweep the office runs by hand is run for them, carrying on from
+// where the last one stopped — the office's waiting list is kept, never reset. An invoice is
+// filled in automatically ONLY when every one of these holds (certainInvoice):
+//   • it was read from the PDF's own text (not from a picture of it);
+//   • exactly ONE number sits beside an order / PO label on it, and that is a
+//     real PO with no cost and no invoice yet;
+//   • net + VAT = total, to the penny, and the net is under AUTO_MAX_NET;
+//   • the supplier named on the invoice is the PO's supplier;
+//   • the invoice is dated from the day before the PO to 120 days after it.
+// Everything else stays on the office's list exactly as before (Sweep on the PO
+// board). At 08:00 on a working day the office is told what was filled in and how
+// many are waiting — only when there is something new to say.
+// Off switch: PO config `invoice_sweep_auto` = "0". State: `invoice_sweep_nightly`.
+const AUTO_MAX_NET = 5000, NIGHT_RUNS = 12, NIGHT_APPLY = 15, NIGHT_RECHECK = 15;
+export function certainInvoice(p) {
+  const f = (p && p.fields) || {}, po = p && p.po;
+  const no = why => ({ ok: false, why });
+  if (!p || p.tier !== "text") return no("not read from the invoice's own text");
+  if (!po || po.priced || po.has_invoice) return no("no open PO");
+  const lab = Array.isArray(f.poLabelled) ? f.poLabelled : [];
+  if (lab.length !== 1 || Number(lab[0]) !== Number(po.po_number) || Number(f.poNumber) !== Number(po.po_number)) return no("PO number not certain");
+  const net = Number(f.net), vat = f.vat == null ? 0 : Number(f.vat), gross = Number(f.gross);
+  if (f.net == null || f.gross == null || !(net > 0) || !Number.isFinite(vat) || vat < 0 || !Number.isFinite(gross) || Math.abs(net + vat - gross) > 0.02) return no("totals don't add up");
+  if (net > AUTO_MAX_NET) return no("over the automatic limit");
+  if (!f.supplier || !normMatchOne(f.supplier, [po.supplier])) return no("supplier not confirmed");
+  const d = String(f.invoiceDate || p.receivedDateTime || "").slice(0, 10), pd = String(po.issued_at || "").slice(0, 10);
+  const gap = (Date.parse(d + "T12:00:00Z") - Date.parse(pd + "T12:00:00Z")) / 86400000;
+  if (!Number.isFinite(gap) || gap < -1 || gap > 120) return no("dates don't fit");
+  return { ok: true };
+}
+function londonParts(d = new Date()) {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false, year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(d).reduce((a, x) => { a[x.type] = x.value; return a; }, {});
+  return { dow: { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[p.weekday], hour: Number(p.hour === "24" ? 0 : p.hour), date: `${p.year}-${p.month}-${p.day}` };
+}
+async function nightState(db) {
+  try { const r = await db.prepare(`SELECT value FROM config WHERE key = 'invoice_sweep_nightly'`).first(); return r && r.value ? (JSON.parse(r.value) || {}) : {}; } catch { return {}; }
+}
+async function saveNight(db, n) {
+  n.filled = (n.filled || []).slice(-80);
+  const v = JSON.stringify(n);
+  await db.prepare(`INSERT INTO config (key, value) VALUES ('invoice_sweep_nightly', ?) ON CONFLICT(key) DO UPDATE SET value = ?`).bind(v, v).run();
+}
+export async function sweepInvoicesNightly(env, tid = 1, opts = {}) {
+  const db = env.PO_DB;
+  if (!db) return { skipped: "no PO database" };
+  const now = opts.now || londonParts();
+  const phase = opts.phase || (now.hour >= 1 && now.hour < 5 ? "sweep" : (now.hour >= 8 && now.hour < 10 && now.dow >= 1 && now.dow <= 5 ? "tell" : ""));
+  if (!phase) return { skipped: "hours" };
+  await ensurePoInvoiceCols(db);
+  // One small read first: most ticks in the window have nothing left to do.
+  const night = await nightState(db);
+  if (phase === "tell" && night.told === now.date) return { skipped: "told" };
+  if (phase === "sweep" && night.date === now.date && (night.done || Number(night.runs || 0) >= NIGHT_RUNS)) return { skipped: "done for tonight" };
+  const cfg = await getConfigMap(db);
+  if (String(cfg.invoice_sweep_auto || "") === "0") return { off: true };
+  const mailbox = String(cfg.invoice_sweep_mailbox || "").trim() || DEFAULT_SWEEP_MAILBOX;
+
+  if (phase === "tell") {
+    if (night.told === now.date) return { skipped: "told" };
+    const since = night.toldAt || "";
+    const filledNew = (night.filled || []).filter(x => String(x.at || "") > since);
+    const waiting = (await getSweepState(db, mailbox)).outstanding.length;
+    const grew = waiting > Number(night.toldWaiting || 0);
+    night.told = now.date; night.toldAt = new Date().toISOString(); night.toldWaiting = waiting;
+    await saveNight(db, night);
+    if (!filledNew.length && !grew) return { told: false };
+    const bits = [];
+    if (filledNew.length) bits.push(`${filledNew.length} PO cost${filledNew.length === 1 ? "" : "s"} filled in from invoices`);
+    if (waiting) bits.push(`${waiting} invoice${waiting === 1 ? "" : "s"} waiting to be matched`);
+    const payload = { title: "🧾 Supplier invoices", body: bits.join(" · ") + ". Open Purchase Orders → Sweep to see them.", url: "/po-office.html", tag: `po-invoices:${now.date}` };
+    try { await (env.__poPush || ((p) => sendToPermission(env, tid, ["PurchaseOrders"], p, null, { officeOnly: true })))(payload); } catch {}
+    return { told: true, filled: filledNew.length, waiting };
+  }
+
+  if (!(opts.graphOk != null ? opts.graphOk : graphConfigured(env))) return { skipped: "mailbox not connected" };
+  if (night.date !== now.date) { night.date = now.date; night.runs = 0; night.done = false; night.error = ""; }
+  if (night.done || Number(night.runs || 0) >= NIGHT_RUNS) return { skipped: "done for tonight" };
+  if (night.running && Date.now() - Date.parse(night.running) < 4 * 60 * 1000) return { skipped: "already running" };
+  night.running = new Date().toISOString();
+  await saveNight(db, night);
+
+  const mode = "incremental";                          // carries on from where the last sweep stopped; the office's list is kept
+  const days = Math.max(1, Math.min(365, Number(cfg.invoice_sweep_days) || 180));
+  let out;
+  try { out = await (opts.sweep || runInvoiceSweep)(env, db, { mailbox, days, mode }); }
+  catch (e) { out = { proposals: [], error: String(e && e.message || e) }; }
+  if (out.error) { night.running = ""; night.error = String(out.error).slice(0, 200); night.runs = Number(night.runs || 0) + 1; await saveNight(db, night); return { error: night.error }; }
+
+  const fetchPdf = opts.download || downloadAttachment;
+  // An invoice the office's sweep found BEFORE this was built has no record of
+  // which numbers sat beside a PO label. Read its text once more (a few a run, no
+  // AI) so it is judged by the same rule; the answer is remembered either way.
+  const rechecked = new Map();
+  let known = null;
+  for (const p of (out.proposals || [])) {
+    if (rechecked.size >= NIGHT_RECHECK) break;
+    const f = p.fields || {};
+    if (p.tier !== "text" || !p.po || p.po.priced || p.po.has_invoice || Array.isArray(f.poLabelled)) continue;
+    const key = seenKey(p.mailbox || mailbox, p.messageId, p.attachmentId);
+    try {
+      const bytes = await fetchPdf(env, p.mailbox || mailbox, p.messageId, p.attachmentId);
+      if (!known) known = (await getSuppliers(db)).map(s => s.name);
+      const res = await (opts.parse || parseInvoice)(env, bytes, p.filename || "invoice.pdf", known, { allowVision: false });
+      const nf = res && res.tier === "text" && res.fields && Number(res.fields.poNumber) === Number(f.poNumber) ? res.fields : null;
+      p.fields = nf ? { ...f, ...nf, poLabelled: Array.isArray(nf.poLabelled) ? nf.poLabelled : [] } : { ...f, poLabelled: [] };
+      p._bytes = bytes;
+    } catch { p.fields = { ...f, poLabelled: [] }; }
+    rechecked.set(key, p.fields);
+  }
+
+  const sess = { tenantId: tid, user: { username: "invoice-sweep", name: "Invoice sweep (automatic)" } };
+  const applied = [];
+  for (const p of (out.proposals || [])) {
+    if (applied.length >= NIGHT_APPLY) break;
+    if (!certainInvoice(p).ok) continue;
+    try {
+      // Look again, right now: nobody has priced it or attached anything meanwhile.
+      const cur = await db.prepare(`SELECT po_number, cost_ex_vat, invoice_key, supplier FROM po_log WHERE po_number = ? AND deleted = 0`).bind(Number(p.po.po_number)).first();
+      if (!cur || cur.cost_ex_vat != null || cur.invoice_key) continue;
+      const bytes = p._bytes || await fetchPdf(env, p.mailbox || mailbox, p.messageId, p.attachmentId);
+      const f = p.fields, net = Math.round(Number(f.net) * 100) / 100;
+      const pct = f.vat != null && net > 0 ? Math.round((Number(f.vat) / net) * 100) : null;
+      await writeInvoiceToPo(env, db, sess, "", {
+        poNumber: Number(cur.po_number), cost: net, existingKey: null,
+        vatRate: pct === 0 || pct === 5 || pct === 20 ? pct : null, invoiceNo: f.invoiceNumber, invoiceDate: f.invoiceDate,
+        vat: f.vat != null ? Number(f.vat) : null, gross: Number(f.gross),
+        bytes, filename: p.filename || "invoice.pdf", contentType: "application/pdf",
+        graph: { mailbox: p.mailbox || mailbox, messageId: p.messageId, attachmentId: p.attachmentId },
+      });
+      await recordSeen(db, tid, p.mailbox || mailbox, p.messageId, p.attachmentId, "attached", Number(cur.po_number));
+      applied.push({ po: Number(cur.po_number), supplier: cur.supplier || "", net, no: f.invoiceNumber || "", at: new Date().toISOString(), key: seenKey(p.mailbox || mailbox, p.messageId, p.attachmentId) });
+    } catch (e) { console.error("nightly invoice fill failed for PO", p && p.po && p.po.po_number, e && e.message); }
+  }
+  // Take what was filled in off the remembered waiting list, and remember what the
+  // second look found so the same invoice is not read again tomorrow night.
+  let waiting = (out.proposals || []).length;
+  if (applied.length || rechecked.size) {
+    const st = await getSweepState(db, mailbox);
+    const gone = new Set(applied.map(a => a.key));
+    st.outstanding = st.outstanding.filter(o => !gone.has(seenKey(o.mailbox, o.messageId, o.attachmentId)))
+      .map(o => { const nf = rechecked.get(seenKey(o.mailbox, o.messageId, o.attachmentId)); return nf ? { ...o, fields: nf } : o; });
+    await saveSweepState(db, mailbox, st);
+    waiting = st.outstanding.length;
+  }
+  night.filled = (night.filled || []).concat(applied.map(({ key, ...rest }) => rest));
+  night.runs = Number(night.runs || 0) + 1;
+  night.done = !out.moreToScan && applied.length < NIGHT_APPLY && rechecked.size < NIGHT_RECHECK;
+  night.running = ""; night.waiting = waiting; night.lastRun = new Date().toISOString();
+  await saveNight(db, night);
+  return { filled: applied.length, waiting, more: !night.done, mode };
+}
+
 // A compact PO record for the invoice-match proposal.
 async function poBrief(db, poNumber) {
   const r = await db.prepare(
-    `SELECT po_number, supplier, issued_at, cost_ex_vat, engineer_name, office_user_name, site, incident_no, description, invoice_key
+    `SELECT po_number, supplier, issued_at, cost_ex_vat, engineer_name, office_user_name, site, incident_no, description, invoice_key, invoice_meta
        FROM po_log WHERE po_number = ? AND deleted = 0`
   ).bind(poNumber).first();
   if (!r) return null;
+  let im = {}; try { im = JSON.parse(r.invoice_meta || "{}") || {}; } catch {}
   return {
+    inv_no: im.no || "", inv_net: im.net != null ? Number(im.net) : null,
     po_number: r.po_number, supplier: r.supplier || "", issued_at: r.issued_at,
     cost_ex_vat: r.cost_ex_vat, priced: r.cost_ex_vat != null,
     who: r.engineer_name || r.office_user_name || "", site: r.site || "", incident_no: r.incident_no || "",

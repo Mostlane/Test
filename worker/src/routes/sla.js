@@ -1375,6 +1375,34 @@ export async function handle(request, env, ctx, url, sess) {
     return jsonResponse({ ok: true, date: today, engineers }, headers);
   }
 
+  /* GET /sla/stuck — open jobs that have sat too long, by the same rule as the
+     board's ⏳ tag: no day booked since it arrived = "waiting"; booked for a day
+     that has gone and still not finished = "booked". Counts from 14 days and from
+     30 days, plus the oldest few. Office only. */
+  if (subpath === "/stuck" && method === "GET") {
+    if (!sess) return jsonResponse({ error: "Not authenticated" }, headers, 401);
+    if (!(await canSeeBoard(env, tenantId, sess))) return jsonResponse({ error: "Office only" }, headers, 403);
+    const doneNames = new Set((await getCategories(env, tenantId)).filter(c => c.done).map(c => String(c.name).toLowerCase()));
+    const finished = s => { const v = String(s || "").toLowerCase(); return DONE_STATES.has(v) || doneNames.has(v); };
+    const now = Date.now(), rows = [];
+    const out = { ok: true, waiting14: 0, waiting30: 0, booked14: 0, booked30: 0 };
+    for (const j of await listJobs(env, tenantId)) {
+      if (finished(j.status) || j.college || j.fallback) continue;
+      const sch = Date.parse(j.scheduledAt || "") || 0;
+      let from = 0, kind = "waiting";
+      if (sch) { if (sch > now) continue; from = sch; kind = "booked"; }
+      else from = Math.max(Date.parse(j.raisedAt || "") || 0, Date.parse(j.createdAt || "") || 0);
+      if (!from) continue;
+      const days = Math.floor((now - from) / 864e5);
+      if (days < 14) continue;
+      out[kind + (days >= 30 ? "30" : "14")]++;
+      rows.push({ id: j.id, ref: j.helpdeskRef || j.reference || "", site: j.siteName || "", status: j.status || "", days, kind, project: !!(jobIsProject(j) || j.projectId) });
+    }
+    rows.sort((a, b) => b.days - a.days);
+    out.total = rows.length; out.top = rows.slice(0, 12);
+    return jsonResponse(out, headers);
+  }
+
   /* GET /sla/not-attended?days=N — the "following-day" warning: reactive SLA jobs
      that were ALLOCATED to an engineer and BOOKED for a day now in the PAST, but
      were never finished. So the office can chase / reschedule them the next
@@ -5435,7 +5463,7 @@ async function maybeOpenFiveYearRemedial(env, tid, before, updated) {
       const site = updated.siteName || updated.siteCode || updated.helpdeskRef || "a site";
       try {
         await sendToPermission(env, tid, ["FullAccess", "SLAAdmin", "Compliance"],
-          { title: "📄 5-Year remedials done — update the certificate", body: site + ": the remedial works job is complete. Upload the updated EICR.", url: "/five-year-remedials.html?view=certq", tag: "fyr-certq:" + updated.id },
+          { title: "📄 5-Year remedials done — update the certificate", body: site + ": the remedial works job is complete. Upload the updated EICR.", url: "/eicr-tracker.html", tag: "fyr-certq:" + updated.id },
           null, true);
       } catch {}
     }

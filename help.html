@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <meta charset="UTF-8">
@@ -108,6 +108,7 @@
         ]},
         { icon: "🧭", title: "Find your way around", perms: "always", steps: [
           ["On your <b>phone</b>, the menu is a grid of buttons. You only see buttons for the areas you're allowed to use.", "menu.png"],
+          ["If you have more than a dozen buttons they are grouped under headings — <b>Jobs</b>, <b>People and pay</b>, <b>Vehicles and equipment</b>, <b>Compliance</b>, <b>Admin</b> and <b>You</b>. With fewer, it stays one plain grid. Hold a button down to move it within its group."],
           ["On a <b>desktop</b>, the same areas appear in the blue sidebar on the left. Tap <b>Minimise</b> at the bottom to shrink it to icons.", "sidebar.png"],
           ["Every page has a <b>← Menu</b> button (top right) to get back to the start."],
         ]},
@@ -137,6 +138,11 @@
           ["Can't deal with it right now? Tap <b>💤 Remind me later</b> at the bottom of the attention screen — it goes away for <b>4 hours</b>."],
           ["You can do that <b>twice per notification</b> (across all your devices). After that the button disappears and the item has to be dealt with."],
           ["Something genuinely new (another transfer, another request) always alerts fresh."],
+        ]},
+        { icon: "🔔", title: "Turn notifications on", perms: "always", intro: "New jobs, changes to your day and messages from the office reach your phone as notifications — but only once you switch them on for that phone.", steps: [
+          ["If notifications are off on the phone or computer you're using, the portal asks once a day: <b>Notifications are off on this device</b>."],
+          ["Tap <b>Turn them on</b>, then <b>Turn on</b> on the next page and allow them when your phone asks. On an iPhone the portal must be on your Home Screen first (Share → Add to Home Screen)."],
+          ["<b>Not today</b> closes it until tomorrow. It stops asking for good as soon as notifications are on. Each phone, tablet or computer is switched on separately."],
         ]},
         { icon: "🖥️", title: "Notifications on desktop", perms: "always", steps: [
           ["On a desktop the same list appears as a panel in the top-right corner instead of blocking the screen.", "gatedesk.png"],
@@ -219,6 +225,7 @@
           ["Open <b>Holiday</b>. The ring shows your days left; below are your bookings for the year.", "holiday.png"],
           ["Tap <b>+ Book time off</b>. Pick your first and last day (weekends aren't counted) and add the reminder note.", "book.png"],
           ["Tap <b>Request</b>. It shows as <b>Pending</b> until the office decides — you'll get a red notification when it's approved or rejected."],
+          ["<b>Self-employed?</b> Book your time off the same way, so the office and the scheduler know you're away. It is recorded as <b>unpaid time off</b> — it doesn't use a holiday allowance and nothing is paid for it."],
         ]},
         { icon: "🔁", title: "Cancel a booking", perms: ["Holiday"], steps: [
           ["On the Holiday page, tap <b>Cancel</b> on the booking — pending or approved."],
@@ -258,6 +265,13 @@
       ]},
 
       { title: "Office & admin", arts: [
+        { icon: "📅", title: "Today — your one screen (directors)", perms: ["__fullOnly"], intro: "One page for your phone: what is waiting on you, where everyone is, and what has got stuck.", steps: [
+          ["Tap <b>📅 Today</b> — it is the first button on your menu (and at the top of the sidebar on a computer). Only directors have it."],
+          ["<b>🔔 Waiting on you</b> — last week's hours to approve, holiday requests to decide, quotes an engineer has priced that haven't gone to the client, certificates to check and issue, and anything else marked as needing action. Tap a line to go straight to it."],
+          ["<b>📍 Who is where</b> — who is on a job now and since when, who is booked but hasn't started, who has no job today, who is on leave, and who is signed in on a site through SiteLog. The buttons underneath open each person's day, the van map and the scheduler."],
+          ["<b>⏳ Stuck</b> — booked jobs nobody attended, jobs that have waited two weeks or more with no day booked, jobs booked for a day that has gone and are still open, purchase orders with no price, certificates still with engineers, and job emails the portal couldn't read."],
+          ["Tap <b>Refresh</b> for the latest; it also refreshes itself when you come back to it."],
+        ]},
         { icon: "📊", title: "Portal stats", perms: ["__fullOnly"], steps: [
           ["Open <b>📊 Stats</b> (Full-access only) for a live overview of the whole portal."],
           ["The <b>Storage</b> meter shows how much of Cloudflare's free 10 GB you're using, broken down by type (job photos, site documents, asset photos…). You'll normally be a tiny fraction of it."],
@@ -369,7 +383,7 @@
           ["Under <b>Value, profit and what has been drawn</b>, type the <b>job value</b> (ex VAT) and press <b>Save</b>. You then see the cost so far against the value, what is <b>left in the job</b> (the profit if nothing more is spent) and the margin."],
           ["<b>Valuations</b> — each time you take a draw against the job, add it: date, amount and a note. The page keeps a running <b>drawn to date</b>, shows how much of the value is <b>left to draw</b>, and compares what has been drawn with what the job has cost so far."],
           ["If a valuation would take the total drawn <b>over the job value</b>, the page tells you by how much and asks before adding it; a job drawn past its value, or one that has cost more than its value, is flagged in red."],
-          ["For a project, the value and valuations are the same ones shown on the old Job Costing page and the project — change them in either place."],
+          ["This is now the <b>only</b> job costs page. The old <b>Job Costing</b> page and the <b>Job costs</b> tab in Purchase Orders both open this one, and a project's own page shows a short summary with a button that brings you here."],
         ]},
         { icon: "📤", title: "Send approved hours to Xero payroll (directors)", perms: ["__fullOnly"], intro: "Built and switched off. Nothing reaches Xero until a director sets it up and switches it on.", steps: [
           ["Open <b>Daily Labour → Weekly payroll</b>. Under the sheet a line says where Xero stands for that week; its link opens the <b>Xero payroll</b> page for the same week."],
@@ -498,6 +512,18 @@
           ["Raise the PO <b>before</b> you buy; the office sees it immediately."],
           ["No Raise PO button on a project? You get it once you have had a job on that project, or once the office adds you to its team — ask the office to add you."],
         ]},
+        { icon: "🌙", title: "Project days close themselves", perms: ["ProjectsAdmin", "SLAAdmin"], intro: "A project job is a day's work on a project. Nobody needs to close one.", steps: [
+          ["Each night at <b>8pm</b>, any project job whose day is over closes by itself: <b>Complete</b> if the engineer opened it or logged time on it, <b>Closed</b> (greyed on the scheduler) if nobody opened it."],
+          ["A project job that someone is still working on — booked for an earlier day but used in the last three days — is left alone until it has gone quiet."],
+          ["Left alone altogether: a project job you have ticked as needing a signature, photo, note or risk assessment, one with a checklist, a job the office has put <b>On Hold</b> or in one of your own categories, college days and van appointments. Reactive jobs are never closed this way — a missed one shows on the <b>not attended</b> list instead."],
+        ]},
+        { icon: "🤖", title: "Invoices that fill themselves in overnight", perms: ["PurchaseOrders"], intro: "Each night the portal reads the supplier invoices in the accounts mailbox and prices the purchase orders it is sure about.", steps: [
+          ["A PO's cost is filled in by itself <b>only when all of this is true</b>: the invoice names one PO number beside an order or PO label; that PO has no cost yet; net plus VAT equals the total to the penny; the supplier on the invoice is the PO's supplier; the dates fit; and the net is under £5,000."],
+          ["Anything it isn't sure about is left for you, exactly as before: open <b>Purchase Orders → Invoices → Sweep</b> and the list is waiting — attach, pick the PO, or mark it not an invoice."],
+          ["At <b>8am</b> on a working day the office gets one message — how many costs were filled in and how many invoices are waiting — and only when there is something new."],
+          ["Under the Sweep buttons, <b>🤖 Filled in overnight</b> lists every PO the portal priced, with the supplier, amount and date. Tap a PO number to open it and check it; the invoice is attached to the PO. A director can switch the overnight filling off there."],
+          ["If a second, different invoice arrives for a PO that already has one, it is shown in the list with a red note rather than dropped — if both are right, set the cost to the two added together."],
+        ]},
         { icon: "👷", title: "A project's team — who can raise a PO for it", perms: ["ProjectsAdmin", "SLAAdmin"], steps: [
           ["Open the project and find <b>👷 Team</b>. Engineers on the team get a <b>Raise PO</b> button for the project under <b>Projects</b> on their phone, and can raise a purchase order against it on any day."],
           ["People join <b>by themselves</b> when they have a job on the project, or when they are set to stay on it in <b>Tomorrow</b>. Use <b>Add someone</b> for a person who is being sent there before any job is booked, and <b>Take off</b> to remove someone."],
@@ -524,6 +550,18 @@
           ["The <b>Overdue on our chart but not on Concerto</b> card is the reverse check — stores the chart says are due or overdue that Concerto hasn't raised an order for. <b>Dismiss</b> a row you've dealt with; <b>Export CSV</b> gives you the list to send back to Concerto."],
           ["<b>5-year EICR pipeline (Schedule tab, 5 Year):</b> every site is a <b>case</b> for its current 5-year cycle with a checklist — job scheduled · test carried out · certificate reviewed · (if unsatisfactory: remedials quoted · order received · works completed · certificate updated) · certificate approved in EasyCert · uploaded to Concerto · test invoiced · remedials closed &amp; invoiced. The portal ticks what it can see (the electrical-test job, the certificate on file, the compliance-check outcome, a client order, the works job, a re-issued certificate); tap <b>▸ Details</b> to tick the rest — in any order — add a note per step, set the outcome or the engineer by hand, put a site <b>on hold</b> with a reason, and <b>close the cycle</b> once everything is invoiced. The stage chips at the top are the to-do list in plain words — <b>To check</b> (nobody has looked yet), <b>To book</b> (checked, due, needs a job), <b>Test due</b>, <b>To review</b>, <b>To quote</b>, <b>To approve</b>, <b>To upload</b>, <b>To invoice</b>… Tap <b>🚩</b> on any row to flag it with a comment (it jumps to the top and into the 🚩 Flagged chip until cleared); <b>Not due yet</b> hides sites years away, and the month strip shows the workload ahead. <b>Tested by</b> comes from the job's engineer (override if needed) and the pipeline card totals tests per engineer. A site with no job yet has a <b>➕ Raise the test job</b> link that opens Add Job pre-filled."],
           ["<b>Schedule tab (5-year electrical tests):</b> drop Concerto's full <i>PPM schedule</i> sheet (every site, years ahead) and the tab lists each site by next due date. Filter the timeline by <b>year</b> or a <b>from/to</b> month range, and by <b>Released</b> — a row the client has released shows a green <b>Released</b> badge with its <b>PPM number</b> (and the value for office users); everything else reads <b>Not yet released</b> with Concerto's month marker. Each row cross-references what we've done at that site — the newest 5-year certificate on the chart, live jobs and <b>archived</b> jobs — and shows the date and who did it. The first time a PPM number appears it's logged with how many days before the due date it was released, so the release lead-time stats build up as you drop in each new export."],
+        ]},
+        { icon: "⚡", title: "The EICR tracker (5-year electrical tests)", perms: ["Compliance", "SLAAdmin"], intro: "One line per site for its current 5-year test: where it has got to, what is late, and what to do next. It replaces the old 5-Year remedials page — old links open the tracker.", steps: [
+          ["Open <b>⚡ EICR tracker</b> from the menu or the sidebar. The sites come from the Southern Co-op compliance chart, so a site appears here as soon as it is on the chart."],
+          ["Each site moves through the same steps. A clean test: <b>due → booked → certificate to sign off → done</b>. A test that found remedials: <b>to quote → quoted → order received → works booked → certificate to update → done</b>."],
+          ["It moves itself when it sees the evidence — the test job being finished, the client's order arriving by email, the works job being completed. A status <b>you</b> set by hand stays until something new happens; it never goes backwards by itself."],
+          ["The tabs: <b>To do</b> (the office's list — book, quote, chase, book works), <b>Sign off</b>, <b>Invoicing</b>, <b>All sites</b>, <b>⏳ Awaiting order</b> (every quote still waiting, oldest first), <b>📅 Concerto year</b> (Concerto's schedule in date order with our status against each) and <b>Concerto check</b> (where Concerto and the chart disagree)."],
+          ["<b>Red</b> means late — a quote not sent within a week, an order not booked, a certificate not signed off within two days, a visit date that has passed. <b>Amber</b> means coming up or waiting on the client."],
+          ["<b>⬆ Upload</b> a certificate on any row. The portal reads the date off the PDF and asks you to confirm it. A <b>test certificate</b> moves the site's next due date on five years; an <b>updated certificate after remedials</b> is filed alongside without changing the date."],
+          ["<b>Sign-off</b> is for directors. <b>Invoicing</b> has two ticks — the test, and the remedial works. A site drops off the list once it is signed off and every invoice it needs is ticked; it comes back as “due” when its next test approaches."],
+          ["Tap a row for everything on that site — the jobs, the certificate, the quote and order numbers, notes and the history — and to change the status, order or quote by hand."],
+          ["<b>📋 Alex list</b> (top of the page) is the running list of points to raise with the client's contact. Type one and press <b>Add</b>, tick it when it is sorted, 🗑 to remove it. The number on the button is how many are still open."],
+          ["<b>📝 Paste text</b> holds your standard certificate wording, each with a Copy button; you can edit the lines and their order."],
         ]},
         { icon: "🏛️", title: "FBC Jobs (Fareham Borough Council)", perms: ["FullAccess", "SLAAdmin", "Compliance"], steps: [
           ["<b>FBC Jobs</b> is your one place to track every Fareham Borough Council job — quotes, costs and what to invoice each month, so nothing is forgotten."],
@@ -576,6 +614,11 @@
           ["Something missing? Press <b>Missing</b> and it shows who last said it was there, and when. Open <b>Previous checks</b> on any item for every answer drivers have given on weekly checks and handovers, with their photos."],
           ["The first check sets that van's standard. After that the portal picks a van at random until every one has been done that quarter. Only directors can see which is next."],
           ["On later checks the old photos sit beside the new ones, marks carry forward until you tick <b>Repaired</b>, and a new mark shows who has driven the van since."],
+        ]},
+        { icon: "⏰", title: "Reminders for van scores and licence checks", perms: ["Vehicles", "StaffRecords"], intro: "Two jobs that are easy to let slide. The person who does them is reminded — only when they haven't been done.", steps: [
+          ["<b>Van driving scores</b> — on <b>Friday at 9am</b>, if last week's scores haven't been sent to the drivers, a reminder arrives: open <b>Fleet Report</b>, load the tracker files and press <b>Send van scores</b>. Once they are sent, no reminder."],
+          ["<b>Driver licence checks</b> — on the <b>first working day of the month</b> a reminder says how many drivers need this month's check: open <b>Employees → Licence checks</b> and log each one. If any are still outstanding on the 15th, one more reminder says how many are left."],
+          ["A reminder that falls on a bank holiday arrives on the next working day. Who receives them is set by a director — ask if it needs changing."],
         ]},
         { icon: "📋", title: "Van check &amp; handover history, and issues", perms: ["Vehicles"], steps: [
           ["From a vehicle card tap <b>📋 Checks</b> to see every completed <b>van check</b> and <b>handover</b>, grouped into month dropdowns. Tap one to open its photos and answers."],

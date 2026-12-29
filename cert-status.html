@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Certificate Tracker</title>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <style>
@@ -142,7 +142,7 @@
       g("list").innerHTML = h;
       [].forEach.call(g("list").querySelectorAll(".item"), el => el.onclick = () => {
         const cert = el.dataset.cert, job = el.dataset.job, status = el.dataset.status, type = el.dataset.type;
-        if (type === "elec") location.href = "five-year-remedials.html";
+        if (type === "elec") location.href = "eicr-tracker.html";
         else if (cert && status !== "notstarted") location.href = "cert-review.html?" + (type === "pump" ? "pump=" : "open=") + encodeURIComponent(cert);
         else if (job) location.href = "job-view.html?jobId=" + encodeURIComponent(job);
       });

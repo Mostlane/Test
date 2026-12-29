@@ -374,6 +374,67 @@ Tests: `test-two-factor.mjs`, `test-auth-sessions.mjs` (Users-permission block),
 - **Decided, not built here:** Dot's and Jay's accounts stay as they are; Jamie ticks Labour Log himself; the repo stays
   public; nothing among Quotes / Client Orders / Certificates to review is retired until Jamie says which.
 
+## Menu tidy, retired pages, the Today screen and three night jobs (29 Dec 2026, second pass of the same review)
+Where an older bullet disagrees, THIS BLOCK WINS. Tests: `test-holiday-selfemployed.mjs` (time-off rule + `/sla/stuck`),
+`test-tomorrow.mjs` (block 14, project days), `test-office-reminders.mjs`, `test-invoice-nightly.mjs`.
+- **Retired pages (deleted):** the old check-in/out, hours, weekly, labour-planning and old timesheet pages (18 files) and
+  their four menu tiles. `index.html` is now only a redirect to `/main.html`. **Redirect stubs (keep):** `job-costing.html`
+  → `job-costs.html` (keeps `?project=`), `po-jobs.html` → `job-costs.html`, `five-year-remedials.html` →
+  `eicr-tracker.html` (`?view=toquote|remq` → `?tab=awaiting`). Every link and push URL was repointed. **There is ONE job
+  costs page (`job-costs.html`) and ONE 5-year page (`eicr-tracker.html`) — don't add another.** The **📋 Alex list** now
+  lives on eicr-tracker.html (same `/concerto/alex-list` endpoints).
+- **Menu sections (main.html):** `MENU_SECTIONS` (Jobs · People and pay · Vehicles and equipment · Compliance · Admin · You),
+  `SEC_OF` (tile id → section), `SEC_KEYS` (default order); `layoutTiles()` shows the headings (`.sec-h`) only when more
+  than 12 tiles are visible and the user isn't a Story user; a saved drag order is kept within a section. **A new tile
+  needs a line in `SEC_OF`**, else it lands in "You".
+- **📅 Today (`today.html`, directors only):** first tile on the menu (`Today: ["__fullOnly"]`) and first sidebar entry.
+  ONE `POST /batch` reads `/labour/attention`, `/holiday/all`, `/notify/feed`, `/sla/quotes?count=1`, `/certs/status?count=1`,
+  `/sla/live`, `/sitelog-ts/now`, `/sla/stuck`, `/sla/not-attended`, `/po/api/dashboard`, `/email-intake/issues` — every one
+  keeps its own server gate. Three cards: Waiting on you · Who is where · Stuck. **GET `/sla/stuck`** (office,
+  `canSeeBoard`) = open jobs waiting 14+/30+ days with no day booked, or booked for a past day and still open (the same
+  rule as the board's ⏳ tag).
+- **Notifications prompt (portal-config `notifyNudge`):** once a day per device, where push is supported and not switched
+  on, a pop-up offers "Turn them on" (→ notifications.html) / "Not today" (localStorage `mlNotifyAsked` = the London date).
+  Skipped on sign-in pages, for clients, in View As and in iframes.
+- **Project page cost box** (project-hub.html `loadCosting`) reads `/labour/jobcosts?project=&code=` — the same figures as
+  Job costs — so it is **directors only** now (the card is hidden for everyone else). The old "log a labour shift / add a
+  material cost" forms are gone from the page (the `/project/cost*` routes remain; no rows were ever entered).
+- **Self-employed time off is always unpaid:** `/holiday/request` stores a self-employed person's request as `Unpaid`
+  (an "Other" request stays Other) and tells them; `/holiday/approve` does the same if someone approves one "as Holiday"
+  or an old request is still typed Holiday. Every active engineer account that takes jobs now has the Holiday permission.
+- **Project days close themselves — `tomorrow.sweepProjectDays`** (every cron tick, acts from 20:00 London, once a night,
+  flag app_config `sla:projdays:<tid>`, 25 jobs a run so a backlog clears over a few ticks): a PROJECT job at Scheduled /
+  Travelling / In Progress whose booked day is over → **Complete** if it was opened or has time recorded, else **Closed
+  Jobs**; a drip/standby day that stepped aside and was never opened is deleted; open time segments are closed
+  (`auto_closed=1`). Left alone: a "rolling" job (worked on, within the last 3 days, on a day AFTER its booked day), a job
+  whose `scheduledEnd` is still ahead, a job somebody must finish by hand (`needsAPerson`: any requires* tick, a
+  checklist, a certificate/record type, or sent to a subcontractor), anything On Hold / in an office category, college and
+  van-appointment jobs, the Tomorrow `tm:` day jobs (own tidy), and every reactive job. A clock left running is stopped
+  the usual way (about 7pm on its start day, `auto_closed=1`).
+- **Office reminders — `routes/officereminders.js sweepOfficeReminders`** (cron; working days 07:00–17:00, bank holidays
+  skipped): weekly **van driving scores** (due Friday 09:00 for the Mon–Sun week before; sent once if `driver_scores` has
+  nothing for that week) and monthly **driver licence checks** (first working day, with the count from
+  `staffrecords.driverChecksDue`; once more from the 15th if any are left). Settings app_config `office:reminders:<tid>` =
+  `{vanScores:{to:[usernames],dow,hour}, licence:{to:[usernames],hour,again}}` — **who receives them is stored there only,
+  never in this repository**; an empty `to` = off. State `office:reminders:state:<tid>`. No settings page — change it in D1.
+  employees.html opens on Licence checks with `#drivers`.
+- **Nightly invoice sweep — `po.sweepInvoicesNightly`** (cron; 01:00–05:00 London, ≤12 runs a night, 15 fills a run). It
+  runs the office's own `runInvoiceSweep` in incremental mode (the office's waiting list is kept, never reset); an invoice
+  remembered from before this build has no `poLabelled`, so up to 15 a run are read once more from the mailbox (text only,
+  no AI) and the answer is saved back onto the waiting list. It then fills a PO's cost + attaches the PDF ONLY when
+  `certainInvoice(p)` passes: read from the PDF's
+  text (never vision); exactly ONE number beside an order/PO label (`fields.poLabelled`, new in `invoiceparse.js`) and it
+  is an uncosted PO with no invoice; net + VAT = total to 2p and net ≤ £5,000 (`AUTO_MAX_NET`); the invoice's supplier is
+  the PO's; dated PO−1 day … +120 days. The PO is re-read just before writing (never overwrites a price). Written as
+  "Invoice sweep (automatic)". Everything else stays on the Sweep list. 08:00 on a working day: one push to office
+  PurchaseOrders holders, only when something was filled or the waiting list grew. Off switch: PO config
+  `invoice_sweep_auto` = "0" (director: po-office → Sweep → 🤖 Filled in overnight → Switch off, POST
+  `/po/api/invoice/auto-switch`); log GET `/po/api/invoice/auto-log`; state PO config `invoice_sweep_nightly`.
+  `runInvoiceSweep` now also KEEPS (flag `second`) a different invoice for a PO that already has one (other invoice number
+  AND other amount) instead of dropping it — the card warns to add the two costs together.
+- portal-config `?v=62` on every page, SW `mostlane-v169`. Old Fallback is switched off live (`sla:fallbacks` enabled:false);
+  the sign-in code is on live.
+
 ## Pay rates and project money never reach an engineer (29 Dec 2026)
 Jamie: "stop it sending [the contract value] to engineers" and "I don't want engineers rates to be shown in the app
 either as I don't want them showing each other". **Rule: no pay rate (per hour, per day, pence a mile, overtime

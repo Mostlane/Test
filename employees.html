@@ -2,7 +2,7 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<script src="/portal-config.js?v=61"></script>
+<script src="/portal-config.js?v=62"></script>
 <script src="/auth.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Employees — Mostlane</title>
@@ -273,7 +273,7 @@
       ME = me.user;
       CAN = me.user.FullAccess==="Yes" || me.user.StaffRecords==="Yes";
     }catch(e){ location.href="main.html"; return; }
-    if(CAN){ g("listView").classList.remove("hide"); g("reqCatBtn").classList.remove("hide"); wireTabs(); showTab("staff"); loadList(); }
+    if(CAN){ g("listView").classList.remove("hide"); g("reqCatBtn").classList.remove("hide"); wireTabs(); showTab(location.hash==="#drivers" ? "drivers" : "staff"); loadList(); }
     else { // self-view: own records only, read-only
       g("pageTitle").textContent = "My records";
       openPerson(ME.username, ((ME.FirstName||"")+" "+(ME.LastName||"")).trim()||ME.username, true);

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Today</title>
+  <script src="/portal-config.js?v=62"></script>
+  <link rel="stylesheet" href="/portal.css?v=1">
+  <script src="auth.js"></script>
+  <style>
+    :root { --brand:#003468; --ok:#0a7d33; --bad:#b00020; --warn:#b45309; --line:#e2e8f0; }
+    *{box-sizing:border-box;}
+    html{background:#eef1f4;}
+    body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:transparent;color:#1f2937;}
+    header.page{background:var(--brand);color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px;}
+    header.page h1{font-size:18px;margin:0;flex:1;line-height:1.15;}
+    header.page h1 small{display:block;font-size:12px;font-weight:500;color:#cfe0f3;}
+    .hbtn{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.3);border-radius:9px;padding:7px 11px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;}
+    .wrap{max-width:760px;margin:12px auto 90px;padding:0 12px;}
+    .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 10px rgba(6,24,54,.06);padding:12px 14px;margin-bottom:12px;}
+    .card h2{margin:0 0 8px;font-size:16px;color:var(--brand);display:flex;align-items:center;gap:8px;}
+    .card h2 .n{margin-left:auto;font-size:12.5px;font-weight:700;border-radius:999px;padding:2px 10px;background:#e7eef6;color:#334155;}
+    .card h2 .n.bad{background:#fee2e2;color:#991b1b;} .card h2 .n.warn{background:#fef3c7;color:#92400e;} .card h2 .n.ok{background:#dcfce7;color:#166534;}
+    .row{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-top:1px solid #eef2f7;text-decoration:none;color:inherit;}
+    .row:first-of-type{border-top:none;}
+    .row .t{flex:1;min-width:0;font-size:14.5px;font-weight:600;line-height:1.3;}
+    .row .t small{display:block;font-weight:400;color:#64748b;font-size:12.5px;margin-top:2px;overflow-wrap:anywhere;}
+    .row .c{font-size:13px;font-weight:800;border-radius:999px;padding:3px 10px;white-space:nowrap;background:#e7eef6;color:#334155;}
+    .row .c.bad{background:#fee2e2;color:#991b1b;} .row .c.warn{background:#fef3c7;color:#92400e;} .row .c.ok{background:#dcfce7;color:#166534;}
+    .row .go{color:#94a3b8;font-size:18px;line-height:1.2;}
+    .sub{font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#64748b;margin:12px 0 2px;}
+    .sub:first-of-type{margin-top:2px;}
+    .who{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-top:1px solid #f1f5f9;font-size:14px;}
+    .who b{color:var(--brand);white-space:nowrap;}
+    .who span{color:#475569;min-width:0;overflow-wrap:anywhere;}
+    .who i{font-style:normal;color:#94a3b8;font-size:12.5px;margin-left:auto;white-space:nowrap;}
+    .clear{color:var(--ok);font-size:14px;font-weight:600;padding:4px 0;}
+    .muted{color:#64748b;font-size:13px;}
+    .err{color:var(--bad);font-size:13px;}
+  </style>
+</head>
+<body>
+  <header class="page">
+    <a class="ml-back" href="/main.html" title="Back">‹ Back</a>
+    <h1>Today<small id="when"></small></h1>
+    <button class="hbtn" id="refresh" type="button">↻ Refresh</button>
+  </header>
+  <div class="wrap" id="wrap"><p class="muted" style="padding:14px 4px;">Loading today…</p></div>
+
+<script>
+/* Today — the directors' one screen: what is waiting on you, who is where, and
+   what has got stuck. It only READS lists other pages already use (one batched
+   call), so every number here opens the page that deals with it. Full Access only. */
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function safeUrl(u){ u=String(u||""); return /^(https?:|\/|[a-z0-9_-]+\.html)/i.test(u) && !/^\/\//.test(u) ? u : "#"; }
+const g = id => document.getElementById(id);
+const authFetch = (p, o={}) => { o.headers = Object.assign({ "Authorization":"Bearer "+localStorage.getItem("mostlaneToken") }, o.headers||{}); return fetch(window.MOSTLANE_API + p, o); };
+const hhmm = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/London"}); };
+const niceDay = ymd => { const d = new Date(String(ymd).slice(0,10)+"T12:00:00Z"); return isNaN(d) ? String(ymd||"") : d.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}); };
+const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
+
+(function gate(){
+  let p = {}; try { p = JSON.parse(sessionStorage.getItem("mostlanePermissions") || localStorage.getItem("mostlanePermissions") || "{}"); } catch(e){}
+  if (p.FullAccess !== "Yes") { g("wrap").innerHTML = '<div class="card"><h2>Today</h2><p class="muted">This screen is for directors.</p></div>'; window.__NO = true; }
+})();
+
+function row(href, title, small, chip, tone){
+  return '<a class="row" href="'+esc(safeUrl(href))+'"><span class="t">'+title+(small?'<small>'+small+'</small>':'')+'</span>'
+    + (chip!=null && chip!=="" ? '<span class="c '+(tone||"")+'">'+esc(chip)+'</span>' : '') + '<span class="go">›</span></a>';
+}
+
+function needsYou(R){
+  const rows = []; let n = 0;
+  // Daily Labour: a week to approve / hours nobody is entering
+  ((R["/labour/attention"]||{}).notes||[]).forEach(x => {
+    if (x.kind === "approve"){ n++; rows.push(row("/labour-log.html#week="+encodeURIComponent(x.week||""), "Approve last week's hours",
+      "Week of "+esc(niceDay(x.week))+(x.pending?" · "+plural(x.pending,"day")+" still to confirm":"")+(x.queries?" · "+plural(x.queries,"query","queries"):""), x.ready ? "ready" : "to do", x.ready ? "ok" : "warn")); }
+    if (x.kind === "enter"){ n++; rows.push(row("/labour-log.html#day="+encodeURIComponent(x.day||""), "Hours still to enter",
+      esc(niceDay(x.day))+(x.count?" · "+plural(x.count,"person","people"):"")+(x.nobody?" · nobody in the office has Daily Labour yet":""), x.count||"", "warn")); }
+  });
+  // Holiday requests
+  const hol = R["/holiday/all?year="+new Date().getFullYear()];
+  const pend = Array.isArray(hol) ? hol.filter(h => h.status === "Pending") : [];
+  if (pend.length){ n += pend.length; rows.push(row("/holiday-admin.html", "Holiday requests to decide",
+    esc(pend.slice(0,4).map(h => (h.engineer||h.username||"")+" ("+niceDay(h.start_date||h.start)+")").join(" · ")), pend.length, "warn")); }
+  // Quotes waiting to be sent
+  const q = R["/sla/quotes?status=awaiting&count=1"]; const qn = q && (q.count != null ? q.count : q.awaiting) || 0;
+  if (qn){ n += qn; rows.push(row("/quotes.html", "Quotes to send", "An engineer has priced the job up on site — the quote hasn't gone to the client", qn, "warn")); }
+  // Certificates waiting for the office
+  const cs = (R["/certs/status?range=30d&count=1"]||{}).counts || {};
+  if (cs.toReview){ n += cs.toReview; rows.push(row("/cert-review.html", "Certificates to check and issue", "Submitted by engineers, waiting in the review queue", cs.toReview, "warn")); }
+  // Anything else still marked "needs action" in the alerts
+  const seen = new Set();
+  (((R["/notify/feed?limit=60"]||{}).items)||[]).filter(i => i.actionable && !i.resolved).forEach(i => {
+    const tag = String(i.tag||""); if (/^(labour-|holiday-admin|quote-done)/.test(tag)) return;   // already counted above
+    const key = tag || i.title; if (seen.has(key)) return; seen.add(key);
+    n++; rows.push(row(i.url||"#", esc(i.title||"Needs action"), esc(String(i.body||"").slice(0,140)), "", ""));
+  });
+  return '<div class="card"><h2>🔔 Waiting on you<span class="n '+(n?"warn":"ok")+'">'+(n||"clear")+'</span></h2>'
+    + (rows.length ? rows.join("") : '<div class="clear">✓ Nothing is waiting on you.</div>') + '</div>';
+}
+
+function whoIsWhere(R){
+  const live = R["/sla/live"]||{}, engs = live.engineers||[];
+  const grp = { on_job:[], should_be:[], idle:[], off:[] };
+  engs.forEach(e => (grp[e.category]||grp.idle).push(e));
+  const line = (e, j, extra) => '<div class="who"><b>'+esc(e.name||e.username)+'</b><span>'+(j ? esc(j.site||j.siteCode||"—")+(j.status?' · '+esc(j.status):'') : esc(extra||""))+'</span>'
+    + (j ? '<i>'+esc((j.status==="In Progress"||j.status==="Travelling") && j.since ? "since "+hhmm(j.since) : (j.scheduledAt ? "booked "+hhmm(j.scheduledAt) : ""))+'</i>' : '')+'</div>';
+  let h = "";
+  if (live.error || !live.ok) h += '<div class="err">Couldn\'t read the live board.</div>';
+  if (grp.on_job.length) h += '<div class="sub">On a job now · '+grp.on_job.length+'</div>'+grp.on_job.map(e => line(e, e.current)).join("");
+  if (grp.should_be.length) h += '<div class="sub">Booked, not started · '+grp.should_be.length+'</div>'+grp.should_be.map(e => line(e, e.next)).join("");
+  if (grp.idle.length) h += '<div class="sub">No job today · '+grp.idle.length+'</div><div class="who"><span>'+esc(grp.idle.map(e => e.name||e.username).join(" · "))+'</span></div>';
+  if (grp.off.length) h += '<div class="sub">On leave · '+grp.off.length+'</div><div class="who"><span>'+esc(grp.off.map(e => e.name||e.username).join(" · "))+'</span></div>';
+  const on = ((R["/sitelog-ts/now"]||{}).onSite)||[];
+  if (on.length) h += '<div class="sub">Signed in on site (SiteLog) · '+on.length+'</div>'
+    + on.map(o => '<div class="who"><b>'+esc(o.name)+'</b><span>'+esc(o.site||"")+(o.company?' · '+esc(o.company):'')+'</span><i>'+(o.notToday?'since '+esc(niceDay(o.inDay)):'in '+esc(o.inTime||""))+'</i></div>').join("");
+  if (!h) h = '<div class="muted">Nobody is booked on anything today.</div>';
+  return '<div class="card"><h2>📍 Who is where<span class="n">'+engs.length+' engineers</span></h2>'+h
+    + '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;"><a class="row" style="border:none;padding:0;" href="/engineers-live.html"><span class="c">Each person\'s day ›</span></a>'
+    + '<a class="row" style="border:none;padding:0;" href="/fleet-map.html"><span class="c">Vans on the map ›</span></a>'
+    + '<a class="row" style="border:none;padding:0;" href="/sla-scheduler.html"><span class="c">Scheduler ›</span></a></div></div>';
+}
+
+function stuck(R){
+  const rows = []; let n = 0;
+  const na = R["/sla/not-attended?days=14"]||{};
+  if (na.count){ n += na.count; rows.push(row("/sla-main.html", "Booked jobs nobody attended", esc((na.jobs||[]).slice(0,3).map(j => (j.site||j.ref)+" ("+(j.daysAgo||0)+"d)").join(" · ")), na.count, "bad")); }
+  const st = R["/sla/stuck"]||{};
+  if (st.ok){
+    const w = (st.waiting14||0)+(st.waiting30||0), b = (st.booked14||0)+(st.booked30||0);
+    const oldest = kind => esc((st.top||[]).filter(x => x.kind===kind).slice(0,3).map(x => (x.site||x.ref||"job")+" ("+x.days+"d)").join(" · "));
+    if (w){ n += w; rows.push(row("/sla-main.html", "Jobs waiting two weeks or more with no day booked", (st.waiting30?st.waiting30+" over 30 days · ":"")+"oldest: "+oldest("waiting"), w, st.waiting30 ? "bad" : "warn")); }
+    if (b){ n += b; rows.push(row("/sla-main.html", "Jobs booked for a day that has gone, still open", (st.booked30?st.booked30+" over 30 days · ":"")+"oldest: "+oldest("booked"), b, st.booked30 ? "bad" : "warn")); }
+  }
+  const po = R["/po/api/dashboard"]||{};
+  if (po.uncosted){ n += po.uncosted; rows.push(row("/po-office.html", "Purchase orders with no price", "Their cost isn't on any job until they are priced", po.uncosted, "warn")); }
+  const cs = (R["/certs/status?range=30d&count=1"]||{}).counts || {};
+  if (cs.withEngineers){ n += cs.withEngineers; rows.push(row("/cert-status.html", "Certificates still with engineers", "Test jobs from the last 30 days with no certificate sent in", cs.withEngineers, "warn")); }
+  const iss = ((R["/email-intake/issues"]||{}).issues)||[];
+  if (iss.length){ n += iss.length; rows.push(row("/email-intake.html", "Job emails that need a look", esc(iss.slice(0,2).map(i => i.title||i.text||i.ref||"").filter(Boolean).join(" · ")), iss.length, "bad")); }
+  return '<div class="card"><h2>⏳ Stuck<span class="n '+(n?"bad":"ok")+'">'+(n||"clear")+'</span></h2>'
+    + (rows.length ? rows.join("") : '<div class="clear">✓ Nothing is stuck.</div>') + '</div>';
+}
+
+async function load(){
+  if (window.__NO) return;
+  const paths = ["/labour/attention", "/holiday/all?year="+new Date().getFullYear(), "/notify/feed?limit=60", "/sla/quotes?status=awaiting&count=1",
+    "/certs/status?range=30d&count=1", "/sla/live", "/sitelog-ts/now", "/sla/stuck", "/sla/not-attended?days=14", "/po/api/dashboard", "/email-intake/issues"];
+  let R = null;
+  try {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 30000);
+    const r = await authFetch("/batch", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ paths }), signal: ctl.signal });
+    clearTimeout(tm);
+    const d = await r.json(); R = d && d.ok ? d.results : null;
+  } catch (e) {}
+  if (!R){ g("wrap").innerHTML = '<div class="card"><p class="err">Couldn\'t load today — check your signal.</p><button class="hbtn" style="background:#003468;" onclick="load()">↻ Try again</button></div>'; return; }
+  g("wrap").innerHTML = needsYou(R) + whoIsWhere(R) + stuck(R);
+  g("when").textContent = new Date().toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/London"}) + " · updated " + hhmm(new Date().toISOString());
+}
+g("refresh").onclick = load;
+load();
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
+</script>
+</body>
+</html>

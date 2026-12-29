@@ -61,6 +61,18 @@ export function parsePoNumbers(text) {
   return out.sort((a, b) => b.score - a.score).map(o => o.n);
 }
 
+// Only the numbers printed right beside an order / PO label ("Purchase Order
+// Number: 10659"), in range, each once. The nightly automatic fill trusts a PO
+// number only when exactly ONE of these is on the invoice — a bare five-digit
+// number elsewhere on the page (an account or delivery number) is never enough.
+export function labelledPoNumbers(text) {
+  const t = String(text || "");
+  const seen = new Set(), out = [];
+  const lab = /(?:order\s*(?:no|number|ref)|purchase\s*order|\bp\.?o\.?\s*(?:no|number|ref)?|your\s*ref(?:erence)?|customer\s*(?:order|ref))[^\d]{0,18}(\d{4,6})/gi;
+  let m; while ((m = lab.exec(t))) { const n = Number(m[1]); if (n >= PO_MIN && n <= PO_MAX && !seen.has(n)) { seen.add(n); out.push(n); } }
+  return out;
+}
+
 // All money amounts (x.dd), in document order, de-duplicated by position.
 function amounts(text) {
   const out = [];
@@ -143,6 +155,7 @@ export function extractFields(text, knownSuppliers) {
   return {
     poNumbers: pos,
     poNumber: pos[0] || null,
+    poLabelled: labelledPoNumbers(text),
     net: totals ? totals.net : null,
     vat: totals ? totals.vat : null,
     gross: totals ? totals.gross : null,
