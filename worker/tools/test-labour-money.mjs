@@ -228,6 +228,60 @@ clear();
 r = await L(OFF, "POST", "/day", { date: MON, username: DAN, mode: "save", day: Object.assign({}, day8, { gotHome: "11:30", stops: [Object.assign({}, day8.stops[0], { leave: "11:00" })] }) });
 ok("a short day on a day rate is flagged (4h — the full day would be paid) — with no money shown to the office", r.j.day.warn.some(w => w.k === "dayrate") && r.j.day.ready === false && !/£/.test(JSON.stringify(r.j.day.warn)), r.j.day.warn);
 
+// …and what it bought (directors only)
+r = await L(DIR, "GET", "/day?date=" + MON); let dd = r.j.days.find(x => x.username === DAN), dv = dd.computed.dayVal;
+ok("a director sees what the day rate came to per hour, and the pro-rata figure", dv && dv.mins > 0 && dv.short && near(dv.hourly, 211 / (dv.mins / 60), 0.01) && near(dv.pro, 211 * dv.mins / 480, 0.01) && dd.computed.pay === 211, dv);
+r = await L(OFF, "GET", "/day?date=" + MON);
+ok("…the office never does", !/dayVal/.test(JSON.stringify(r.j)));
+const short = Object.assign({}, day8, { gotHome: "11:30", stops: [Object.assign({}, day8.stops[0], { leave: "11:00" })] });
+await L(OFF, "POST", "/day", { date: MON, username: DAN, mode: "confirm", day: Object.assign({ proRata: true }, short) });
+let dan = async () => (await L(DIR, "GET", "/week?week=" + WK)).j.live.sheet.find(p => p.username === DAN);
+ok("the office can't switch a day to pro rata", (await dan()).pay === 211);
+await L(DIR, "POST", "/day", { date: MON, username: DAN, mode: "save", day: Object.assign({ proRata: true }, short) });
+ok("a director can — and the sheet pays the pro-rata figure", near((await dan()).pay, dv.pro) && (await dan()).perDay[MON].dayVal.paidPro);
+await L(OFF, "POST", "/day", { date: MON, username: DAN, mode: "save", day: short });
+ok("…it survives an office save", near((await dan()).pay, dv.pro));
+await L(OFF, "POST", "/day", { date: TUE, username: DAN, mode: "confirm", day: Object.assign({}, day8, { gotHome: "17:00", stops: [Object.assign({}, day8.stops[0], { leave: "16:30" })] }) });
+{ const p = await dan(); ok("an 8-hour day is not marked short, and the pro-rata figure never goes over the day rate", !p.perDay[TUE].dayVal.short && p.perDay[TUE].dayVal.pro === 211, p.perDay[TUE].dayVal);
+  const jc = (await L(DIR, "GET", `/jobcosts?from=${WK}&to=${add(WK, 6)}`)).j.rows; const w = jc.reduce((t, x) => t + (x.wagesSite || 0) + (x.wagesDrive || 0), 0);
+  ok("…and the jobs carry what is actually paid", near(w, p.pay, 0.03), { w, pay: p.pay }); }
+r = await L(OFF, "GET", "/week?week=" + WK); ok("the office's weekly sheet carries none of it", !/dayVal|hourly"/.test(JSON.stringify(r.j)));
+
+// a contractor who invoices per job
+clear();
+db.prepare("UPDATE sla_jobs SET assigned_to=?, status='Scheduled', scheduled_at=? WHERE id='job1'").run(SOL, WED + "T09:00:00Z");
+hol(SOL, TUE);
+await L(DIR, "POST", "/config", { mustAccount: true });
+let miss = async () => ((await L(DIR, "GET", "/week?week=" + WK)).j.account.missing || []).filter(m => m.username === SOL).length;
+const before = await miss();
+r = await L(OFF, "POST", "/person", { username: SOL, noHours: true }); ok("only a director marks somebody as invoicing per job", r.status === 403);
+r = await L(DIR, "POST", "/person", { username: SOL, noHours: true });
+ok("somebody who invoices per job is never chased for hours, even when booked on a job", before > 0 && r.j.person.noHours && (await miss()) === 0, { before });
+r = await L(DIR, "GET", "/day?date=" + WED);
+ok("…isn't on the daily list, or offered on it", !r.j.days.some(x => x.username === SOL) && !r.j.allUsers.some(x => x.username === SOL) && !(r.j.suggestions || []).some(x => x.username === SOL));
+r = await L(DIR, "GET", "/week?week=" + WK); ok("…or on the weekly sheet", !r.j.live.sheet.some(x => x.username === SOL));
+await L(DIR, "POST", "/person", { username: SOL, noHours: false }); await L(DIR, "POST", "/config", { mustAccount: false });
+db.prepare("UPDATE sla_jobs SET assigned_to=NULL, status='Complete', scheduled_at=NULL WHERE id='job1'").run();
+
+// office staff: bank holidays, weekends inside a booking
+clear(); db.prepare("DELETE FROM office_shifts").run();
+{ const TIAc = TIA; perm.run(TIAc, "OfficeClock");
+  const clk = (u2, d, a = "09:00", b = "17:00") => db.prepare("INSERT INTO office_shifts (username,tenant_id,date,clock_in,clock_out,voided) VALUES (?,1,?,?,?,0)").run(u2, d, d + `T${a}:00Z`, d + `T${b}:00Z`);
+  for (let w = 1; w <= 5; w++) for (let i = 0; i < 5; i++) { clk(OFF, add(WK, -7 * w + i)); if (i === 1 || i === 4) clk(TIAc, add(WK, -7 * w + i)); }   // Tia: Tuesdays and Fridays only
+  db.prepare("INSERT INTO app_config VALUES (1,?,?)").run("holiday:bankholidays:" + MON.slice(0, 4), JSON.stringify([{ date: MON, label: "Test Bank Holiday" }]));
+  const row = async n => (await L(DIR, "GET", "/week?week=" + WK)).j.office.find(o => o.username === n);
+  ok("office: a bank holiday is a paid 8-hour day", (await row(OFF)).paid === 8 * 3600, await row(OFF));
+  ok("…not on a day somebody doesn't normally work", (await row(TIAc)).paid === 0, await row(TIAc));
+  clk(OFF, MON, "09:00", "12:00"); ok("…somebody who came in for 3h still gets 8, not 11", (await row(OFF)).paid === 8 * 3600);
+  ok("…My Hours says the same", (await O(OFF, "GET", "/my?week=" + WK)).j.paidTotal === 8 * 3600);
+  db.exec("CREATE TABLE holiday_system_days (tenant_id INTEGER, username TEXT, date TEXT, worked INTEGER, status TEXT)");
+  db.prepare("INSERT INTO holiday_system_days VALUES (1,?,?,1,'Credited')").run(OFF, MON);
+  ok("…and with the day given back to her as worked, only the 3h", (await row(OFF)).paid === 3 * 3600);
+  db.prepare("DELETE FROM app_config WHERE key LIKE 'holiday:%'").run(); db.prepare("DELETE FROM office_shifts").run();
+  db.prepare("INSERT INTO holidays (id,tenant_id,username,start_date,end_date,type,half,status) VALUES ('wkend',1,?,?,?,'Holiday','','Approved')").run(OFF, add(WK, 4), add(WK, 7));
+  ok("office: a Friday-to-Monday holiday pays the Friday only that week (not the weekend)", (await row(OFF)).paid === 8 * 3600, await row(OFF));
+  db.prepare("DELETE FROM holidays WHERE id='wkend'").run(); db.prepare("DELETE FROM user_permissions WHERE username=? AND permission='OfficeClock'").run(TIAc); }
+
 // a mate follows the lead both ways
 clear();
 await L(OFF, "POST", "/day", { date: MON, username: EVE, mode: "confirm", day: day8 });

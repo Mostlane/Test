@@ -69,6 +69,7 @@ const DEFAULT_CFG = {
   emailDow: 1,                // weekly director email — Monday
   emailTime: "08:00",         // London
   noCost: {},                 // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
+  noHours: {},                // { username: true } — a contractor who invoices per job: never expected here, never chased (their cost is the PO)
   leaveDayHours: null,        // paid hours a holiday / bank holiday fills in as, for an employed hourly person (half for a half day); null = the office types it
   startDate: "",              // days before this are not chased (no "to do" / no-sign-out flags) — older scans can be left alone
   officeEntryFrom: "",        // the Monday of the first week the OFFICE enters engineers' hours (their own timesheet stops from then)
@@ -86,13 +87,15 @@ const PAY_RULES = ["door", "capped", "onsite"];
 const FUELS = ["company", "allowance", "none"];
 const CAT_IDS = new Set(["project", "coopM", "elsM", "compliance", "reactive"]);
 const SHORT_STOP_MINS = 5;       // a tapped visit shorter than this isn't a real time on site
-const DAY_RATE_SHORT = 6 * 60;   // a day-rate day shorter than this needs a look: the full day is paid
+const DAY_RATE_SHORT = 8 * 60;   // a day rate buys an 8-hour day: anything shorter is flagged, and is what a pro-rata day is worked out on
 const THIN_DAY_MINS = 60;        // a whole day with less on-site time than this needs a look
 const LONG_STOP_MINS = 14 * 60;  // one stop longer than this = a forgotten finish
 // Directors and office staff who pop on to a site (a SiteLog scan) are not costed
 // or paid here, so they are never expected on the daily list — unless someone has
 // put them on it (People → Everyday).
-const notCosted = (P, pinned, k) => { const per = P.byLc.get(k); return !!per && per.staffType === "office" && !pinned.has(k); };
+// The same goes for a contractor who invoices per job (`cfg.noHours`): booked and
+// working on the portal like anyone else, but their cost is a purchase order.
+const notCosted = (P, pinned, k) => { if (P.noHours && P.noHours.has(k)) return true; const per = P.byLc.get(k); return !!per && per.staffType === "office" && !pinned.has(k); };
 const PAID = s => s === "ok" || s === "matched";
 
 async function ensureTables__raw(env) {
@@ -165,6 +168,7 @@ async function getCfg(env, tid) {
   cfg.alerts = Object.assign({}, DEFAULT_ALERTS, (stored && stored.alerts && typeof stored.alerts === "object") ? stored.alerts : {});
   cfg.capMins = Number.isFinite(Number(cfg.capMins)) ? Number(cfg.capMins) : 30;
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
+  cfg.noHours = cfg.noHours && typeof cfg.noHours === "object" ? cfg.noHours : {};
   cfg.milesFrom = cfg.milesFrom && typeof cfg.milesFrom === "object" ? cfg.milesFrom : {};
   cfg.priceWork = cfg.priceWork && typeof cfg.priceWork === "object" ? cfg.priceWork : {};
   cfg.priceUsual = cfg.priceUsual && typeof cfg.priceUsual === "object" ? cfg.priceUsual : {};
@@ -260,8 +264,8 @@ async function loadPeople(env, tid, cfg) {
   const db = tenantDB(env, tid);
   // People marked "not paid by us — on a subcontractor's PO": their hours still
   // count, but their labour is £0 here (the cost is the subcontractor's PO).
-  let noCost = new Set();
-  try { const c = cfg || await getCfg(env, tid); noCost = new Set(Object.keys(c.noCost || {}).filter(k => c.noCost[k] === true).map(lc)); } catch (e) { soft(env, e); }
+  let noCost = new Set(), noHours = new Set();
+  try { const c = cfg || await getCfg(env, tid); noCost = new Set(Object.keys(c.noCost || {}).filter(k => c.noCost[k] === true).map(lc)); noHours = new Set(Object.keys(c.noHours || {}).filter(k => c.noHours[k] === true).map(lc)); } catch (e) { soft(env, e); }
   const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile, vehicle_assigned FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
   let engCfg = { defaults: {}, byUser: {} };
   try { engCfg = await getEngCfg(env, tid); } catch (e) { soft(env, e); }
@@ -314,14 +318,15 @@ async function loadPeople(env, tid, cfg) {
   };
   const leaver = v => { const k = normId(v); return (k && leftMap[k]) || null; };
   const effOf = u => { const e = eff.get(lc(u)) || NO_EFF; return noCost.has(lc(u)) ? Object.assign({}, e, { rate: null, noCost: true }) : e; };
-  return { all, byLc, eff, nameMap, extraBySitelog, nearName, leaver, effOf, person: u => byLc.get(lc(u)) || null,
+  return { all, byLc, eff, noHours, nameMap, extraBySitelog, nearName, leaver, effOf, person: u => byLc.get(lc(u)) || null,
     homePc: u => (byLc.get(lc(u)) || {}).homePc || "" };
 }
 // The EVERYDAY people — who is on the daily list by default. Until someone
 // edits it, that is every active field engineer on the portal.
 function everydaySet(cfg, P) {
-  if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc));
-  return new Set(P.all.filter(u => u.staffType === "field").map(u => lc(u.username)));
+  const on = k => !(P.noHours && P.noHours.has(k));       // invoices per job → never on the list
+  if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc).filter(on));
+  return new Set(P.all.filter(u => u.staffType === "field").map(u => lc(u.username)).filter(on));
 }
 // Which hours count for a person: their own setting, else door-to-door (an
 // Additional person defaults to on-site only — no vehicle, no travel).
@@ -352,7 +357,7 @@ function personOut(u, cfg, P, money, ev, cst, today) {
   const e = P.effOf(u.username);
   const o = { username: u.username, name: u.name, role: u.role, employment: u.employment, extra: !!u.extra, company: u.company || "", sitelog: !!u.sitelogId,
     active: u.active !== false, everyday: (ev || everydaySet(cfg, P)).has(lc(u.username)), payRule: defRule(cfg, P, u.username),
-    fuel: fuelDefaultFor(cfg, u.username, e, u.extra), rules: rulesOf(e), noRate: !e.rate && !e.noCost, noCost: !!e.noCost,
+    fuel: fuelDefaultFor(cfg, u.username, e, u.extra), rules: rulesOf(e), noRate: !e.rate && !e.noCost, noCost: !!e.noCost, noHours: P.noHours.has(lc(u.username)),
     van: u.van || "", milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office", homeSet: !!u.homePc, priceWork: cfg.priceWork[u.username] === true, priceAlways: alwaysPrice(cfg, u.username),
     set: { travel: !!e.commute, travelMins: e.commuteMins || 30, lunch: !!e.lunch, lunchMins: e.lunchMins || 30,
       otMult: e.overtimeMult || null, otAfterH: e.overtimeThresholdH || 8, rateType: e.rateType === "day" ? "day" : "hour" } };
@@ -542,8 +547,20 @@ function computeDay(day, payRule, eff, cfg) {
   const noCost = !!eff.noCost;                              // not paid by us (on a subcontractor's PO) → hours count, £0 labour
   const rate = noCost ? null : (eff.rate || null), rateType = eff.rateType === "day" ? "day" : "hour";
   let pay = noCost ? 0 : null, otMins = 0, otPay = 0;
+  let dayVal = null;
   if (rate) {
-    if (rateType === "day") pay = allPrice ? 0 : rate;
+    if (rateType === "day") {
+      pay = allPrice ? 0 : rate;
+      // What a day rate BUYS: the hours that day (by their own hours rule, else the
+      // time on site), what the rate comes to per hour, and what the day would be
+      // worth pro rata of an 8-hour day (never more than the day rate). For the
+      // directors only (see stripMoney). `proRata` = a director chose to pay that.
+      if (!hasPrice) {
+        const mins = paid > 0 ? paid : onSite + other;
+        dayVal = { rate, mins, travel: paid > 0, hourly: mins > 0 ? r2(rate / (mins / 60)) : null, pro: mins > 0 ? r2(rate * Math.min(mins, DAY_RATE_SHORT) / DAY_RATE_SHORT) : null, short: mins > 0 && mins < DAY_RATE_SHORT };
+        if (day.proRata && dayVal.pro != null) { pay = dayVal.pro; dayVal.paidPro = true; }
+      }
+    }
     else if (paid != null) {
       const thr = (eff.overtimeThresholdH || 8) * 60;
       if (eff.overtimeMult > 0 && paid > thr) otMins = paid - thr;
@@ -570,6 +587,7 @@ function computeDay(day, payRule, eff, cfg) {
   const out = { onSite, other, travelMin, firstLeg, lastLeg, internal, miles, fuelMiles: r1(fuelMiles), dd, base, commute, lunch, paid, otMins, pay, otPay, fuel,
     fuelPaid: day.fuel === "allowance" ? fuel : 0,
     rule, overlapMins, noRate: !rate && !noCost && !allPrice, noCost, rateType, night };
+  if (dayVal) out.dayVal = dayVal;
   if (hasPrice) Object.assign(out, { priceN: priceStops.length, priceMins, pricePay, priceMissing, hourlyPay: noCost ? 0 : hourlyPay, allPrice });
   return out;
 }
@@ -639,8 +657,9 @@ function warnFor(day, c) {
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
   // A day rate pays the whole day however short it was, and never mixes with a price.
   if (c.rateType === "day" && !c.noCost && !c.noRate && !c.allPrice) {
-    const len = c.dd != null ? c.dd : (worked > 0 ? worked : null);
-    if (len != null && len < DAY_RATE_SHORT) w.push({ k: "dayrate", msg: `On a day rate, but only ${hmTxt(len)} was worked — a full day will be paid` });
+    const v = c.dayVal;
+    if (v && !v.mins) w.push({ k: "dayrate", msg: "On a day rate with no times entered — put the times in so the hours can be checked" });
+    else if (v && v.short) w.push({ k: "dayrate", msg: `On a day rate, but only ${hmTxt(v.mins)} was worked (under 8h) — ${v.paidPro ? "a director has set it to pro-rata pay" : "a full day will be paid"}` });
     if (c.priceN) w.push({ k: "dayprice", msg: "This day has price work AND other work on a day rate — both would be paid. Tick the other job as price work too, or check it is right." });
   }
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
@@ -663,14 +682,14 @@ function warnFor(day, c) {
 function stripMoney(d) {
   if (!d) return d;
   const c = d.computed;
-  if (c) { delete c.fuel; delete c.fuelPaid; delete c.pay; delete c.otPay; delete c.pricePay; delete c.hourlyPay; }
+  if (c) { delete c.fuel; delete c.fuelPaid; delete c.pay; delete c.otPay; delete c.pricePay; delete c.hourlyPay; delete c.dayVal; }
   delete d.rate; delete d.priceUsual;
   for (const s of (d.stops || [])) if (s && s.price) { s.priceIn = priceSet(s); delete s.priceAmt; }   // the office sees THAT a price is in, never the figure
   return d;
 }
 function stripSheetMoney(sh) {
   if (!sh) return sh;
-  const cut = o => { if (o) { delete o.pay; delete o.otPay; delete o.fuel; delete o.leavePay; delete o.total; delete o.rate; delete o.otMult; delete o.price; delete o.toPay; } };
+  const cut = o => { if (o) { delete o.pay; delete o.otPay; delete o.fuel; delete o.leavePay; delete o.total; delete o.rate; delete o.otMult; delete o.price; delete o.toPay; delete o.dayVal; } };
   for (const p of sh.sheet || []) { cut(p); for (const k in (p.perDay || {})) cut(p.perDay[k]); }
   cut(sh.totals);
   return sh;
@@ -731,6 +750,7 @@ function cleanDay(d) {
     signal: (d.signal && typeof d.signal === "object") ? { kind: str(d.signal.kind, 20) } : null };
   if (d.leaveHours != null && d.leaveHours !== "") out.leaveHours = numIn(d.leaveHours, 0, 24);
   if (d.basis === "site") out.basis = "site";
+  if (d.proRata === true) out.proRata = true;            // a day-rate day paid pro rata (a director's call — see POST /day)
   // Where the day's miles start and finish: the office or home, or a one-off postcode.
   if (d.miles && typeof d.miles === "object") {
     const m = {}; if (d.miles.from === "home" || d.miles.from === "office") m.from = d.miles.from;
@@ -1381,7 +1401,7 @@ async function noSignOutList(env, tid, cfg, P, from, to) {
   for (const v of rows) {
     const day = londonDateOf(v.check_in_at); if (!day || day < from || day > to) continue;
     const u = sitelogWho(P, v); if (!u) continue;
-    const per = P.person(u); if (!per || (per.staffType === "office" && !pinned.has(lc(u)))) continue;   // not the office popping onto a site
+    const per = P.person(u); if (!per || notCosted(P, pinned, lc(u))) continue;   // not the office popping onto a site
     const s = stored.get(dayId(day, u));
     if (s && (PAID(s.status) || s.status === "none" || s.status === "off" || !stillNoSignOut(s.data))) continue;
     const k = day + "|" + lc(u);
@@ -1584,7 +1604,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
   const claims = await timesheetClaims(env, tid, dayStr);
   const clock = await dayClock(env, tid, dayStr);
   const sl = await sitelogDay(env, tid, dayStr, P, st);
-  const fieldOrPinned = P.all.filter(u => u.staffType !== "office" || pinned.has(lc(u.username)));
+  const fieldOrPinned = P.all.filter(u => !notCosted(P, pinned, lc(u.username)));
 
   const days = [], inDay = new Set();
   const push = (u, extra) => {
@@ -1631,7 +1651,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
   }
   // 3) Booked today (no time recorded) — a site + scheduled time to confirm.
   for (const [k, jobs] of booked) {
-    if (inDay.has(k) || offLeave[k]) continue; const u = P.byLc.get(k); if (!u) continue;
+    if (inDay.has(k) || offLeave[k] || P.noHours.has(k)) continue; const u = P.byLc.get(k); if (!u) continue;
     const stops = jobs.map(j => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, jobId: j.jobId || "", ref: j.ref || "", arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true, src: "booked" }));
     builtStops.push(stops);
     push(u, { status: "open", stops, signal: { kind: "scheduled", jobs: jobs.length } });
@@ -1669,6 +1689,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
 
   // Suggestions: worked/booked earlier THIS WEEK but not shown today (greyed, one-tap add).
   const wk = await workedOrBookedRange(env, tid, mondayOf(dayStr), dayStr, P.nameMap);
+  for (const k of P.noHours) wk.delete(k);
   const suggestions = [];
   for (const u of P.all) {
     const k = lc(u.username);
@@ -1847,6 +1868,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.otPay += c.otPay || 0; p.fuel += c.fuelPaid || 0; p.miles += c.miles || 0;
       p.perDay[d.day] = { status: d.status, rule, paidMins: c.paid, otMins: c.otMins || 0, pay: c.pay, otPay: c.otPay || 0, fuel: c.fuelPaid || 0, miles: c.miles || 0,
         paidMiles: d.fuel === "allowance" ? (c.fuelMiles != null ? c.fuelMiles : (c.miles || 0)) : 0 };
+      if (c.dayVal) p.perDay[d.day].dayVal = c.dayVal;
       if (!c.allPrice) p.hourlyDays++;
       if (c.priceN) {                                       // price work: an agreed price, not hours
         p.price += c.pricePay || 0; p.priceN += c.priceN; p.priceMissing += c.priceMissing || 0;
@@ -1874,7 +1896,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   const tsLeave = await timesheetLeaveHours(env, tid, from, to);
   const dates = []; for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
   const candidates = new Map();
-  for (const u of P.all) if (u.staffType !== "office" || pinned.has(lc(u.username))) candidates.set(lc(u.username), u.username);
+  for (const u of P.all) if (!notCosted(P, pinned, lc(u.username))) candidates.set(lc(u.username), u.username);
   for (const [k, p] of people) candidates.set(k, p.username);
   for (const [k, username] of candidates) {
     const e = P.effOf(username), mine = leaveBy.get(k) || {}, stored = storedLeave.get(k) || {}, ts = tsLeave.get(k) || {};
@@ -2104,7 +2126,7 @@ export async function approvedWeekFor(env, tid, username, monday) {
       const d = stored.get(date);
       const names = d ? [...new Set((d.stops || []).filter(s => s.kind !== "supplier").map(s => s.name || s.code).filter(Boolean))] : [];
       out.lines.push(Object.assign({ date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? (pd.paidMiles != null ? pd.paidMiles : (pd.miles || 0)) : 0 },
-        pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {}));
+        pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {}, (pd.dayVal && pd.dayVal.paidPro) ? { proRata: true } : {}));
     } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
     else if (pd.status === "none" && pd.paid && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.absence || "Leave", hours: Number(pd.hours) });
   }
@@ -3327,6 +3349,12 @@ export async function handle(request, env, ctx, url, sess) {
     }
     // "Not paid by us — on a subcontractor's PO": hours count, labour costs £0
     // here. The office may mark an ADDITIONAL person; a portal user is a director's call.
+    if (has("noHours")) {
+      if (!isDirector) return error("Only a director can change that", 403, env, request);
+      if (b.noHours === true) { cfg.noHours[username] = true; cfg.pins = (cfg.pins || []).filter(x => lc(x) !== lc(username)); } else delete cfg.noHours[username];
+      cfgDirty = true;
+      note = note || (b.noHours === true ? `Marked ${per.name} as invoicing per job (no hours) in Daily Labour` : `Took the "invoices per job" mark off ${per.name} in Daily Labour`);
+    }
     if (has("noCost")) {
       if (!isDirector && !per.extra) return error("Only a director can change that for someone on the portal", 403, env, request);
       if (b.noCost === true) cfg.noCost[username] = true; else delete cfg.noCost[username];
@@ -3481,7 +3509,7 @@ export async function handle(request, env, ctx, url, sess) {
     let bank = {}; try { bank = await bankHolidaysInRange(env, tid, dayStr, dayStr); } catch {}
     const wk = await weekStatus(env, tid, dayStr);
     return reply({ ok: true, date: dayStr, days: days.map(d => canMoney ? d : stripMoney(d)), suggestions,
-      allUsers: P.all.map(u => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })), canMoney,
+      allUsers: P.all.filter(u => !P.noHours.has(lc(u.username))).map(u => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })), canMoney,
       week: wk, locked: wk !== "open" && !isDirector, bankHoliday: (bank[dayStr] && bank[dayStr].label) || "" });
   }
 
@@ -3537,6 +3565,9 @@ export async function handle(request, env, ctx, url, sess) {
       // their usual price — once per job (the same job on another day isn't priced twice).
       if (mode !== "none") { payload.username = username; payload.day = dayStr; applyPriceDefaults(payload, cfg, await pricedElsewhere(strictEnv(env), tid, cfg, username, dayStr), frozen); }
     }
+    // Paying a day-rate day pro rata is a director's decision: anyone else's save leaves it as it was.
+    if (!isDirector) { if (existing && (safeParse(existing.data) || {}).proRata === true) payload.proRata = true; else delete payload.proRata; }
+    if (mode === "none" || P.effOf(username).rateType !== "day") delete payload.proRata;
     const payRule = ruleOfDay(payload, cfg, P, username);   // the person's current rule (People tab) — or site time only, if the day is marked so
     payload.name = per.name; payload.role = per.role;
     const linker = makeLinker(env, tid);

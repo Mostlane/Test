@@ -9535,6 +9535,51 @@ function weekDays(monday) {
   }
   return out;
 }
+async function bankContext(env, tenantId, from, to) {
+  const all = await bankHolidaysInRange(env, tenantId, from, to), bank = {};
+  for (const d of Object.keys(all || {})) if (!isWeekendDate(d)) bank[d] = all[d];
+  const out = { bank, worked: /* @__PURE__ */ new Set(), usual: () => true };
+  const dates = Object.keys(bank);
+  if (!dates.length) return out;
+  const soft2 = (e) => {
+    if (env.__labourStrict && !/no such table/i.test(String(e && e.message || e))) throw e;
+  };
+  try {
+    const { results } = await env.DB.prepare("SELECT username, date FROM holiday_system_days WHERE tenant_id=? AND date>=? AND date<=? AND (worked=1 OR status='Credited')").bind(tenantId, from, to).all();
+    for (const r of results || []) out.worked.add(r.username + "|" + r.date);
+  } catch (e) {
+    soft2(e);
+  }
+  const back = /* @__PURE__ */ new Date(dates.sort()[0] + "T12:00:00Z");
+  back.setUTCDate(back.getUTCDate() - 84);
+  const seen = {};
+  try {
+    const { results } = await env.DB.prepare("SELECT DISTINCT username, date FROM office_shifts WHERE tenant_id=? AND date>=? AND date<? AND COALESCE(voided,0)=0").bind(tenantId, back.toISOString().slice(0, 10), dates[0]).all();
+    for (const r of results || []) {
+      const s = seen[r.username] || (seen[r.username] = { n: 0, dow: {} });
+      s.n++;
+      const w = (/* @__PURE__ */ new Date(r.date + "T12:00:00Z")).getUTCDay();
+      s.dow[w] = (s.dow[w] || 0) + 1;
+    }
+  } catch (e) {
+    soft2(e);
+  }
+  out.usual = (u, d) => {
+    const s = seen[u];
+    return !s || s.n < 6 || (s.dow[(/* @__PURE__ */ new Date(d + "T12:00:00Z")).getUTCDay()] || 0) >= 2;
+  };
+  return out;
+}
+function leaveMark(ctx, username, d, booked, clockedSecs) {
+  const b = ctx.bank[d];
+  if (b) {
+    if (ctx.worked.has(username + "|" + d)) return null;
+    const usual = ctx.usual(username, d);
+    return { type: b.label || "Bank holiday", half: "", bank: true, paid: usual, notUsual: !usual, seconds: usual ? Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) : 0 };
+  }
+  if (!booked || isWeekendDate(d)) return null;
+  return { type: booked.type || "Holiday", half: booked.half || "", seconds: leaveSeconds(booked), paid: isPaidLeave(booked.type) };
+}
 async function weekApproval(env, tenantId, dateStr) {
   try {
     const db = tenantDB(env, tenantId);
@@ -9566,12 +9611,12 @@ async function weekDetail(env, tenantId, username, week) {
   }
   let holidayTotal = 0;
   const leave = (await approvedLeaveInRange(env, tenantId, monday, sunday, username))[username] || {};
+  const bctx = await bankContext(env, tenantId, monday, sunday);
   for (const d of days) {
-    const h = leave[d];
-    if (!h) continue;
-    const secs = leaveSeconds(h);
-    byDay[d].holiday = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
-    holidayTotal += secs;
+    const m = leaveMark(bctx, username, d, leave[d], byDay[d].seconds);
+    if (!m) continue;
+    byDay[d].holiday = m;
+    holidayTotal += m.seconds;
   }
   return { monday, sunday, days, byDay, weekTotal, holidayTotal, paidTotal: weekTotal + holidayTotal, approval: await weekApproval(env, tenantId, monday) };
 }
@@ -9609,17 +9654,18 @@ async function officeWeekSummary(env, tenantId, monday) {
   }
   const leaveAll = await approvedLeaveInRange(env, tenantId, monday, sunday);
   const officeUsers = new Set((permUsers || []).map((u) => u.username));
-  for (const [uname, byDate] of Object.entries(leaveAll || {})) {
+  const bctx = await bankContext(env, tenantId, monday, sunday);
+  for (const uname of /* @__PURE__ */ new Set([...Object.keys(leaveAll || {}), ...officeUsers])) {
+    const byDate = (leaveAll || {})[uname] || {};
     if (excluded(uname)) continue;
     if (!officeUsers.has(uname) && !map[uname]) continue;
     const e = ensure9(uname);
     for (const d of days) {
-      const h = byDate[d];
-      if (!h) continue;
-      const secs = leaveSeconds(h);
+      const m = leaveMark(bctx, uname, d, byDate[d], e.days[d]);
+      if (!m) continue;
       e.holidays = e.holidays || {};
-      e.holidays[d] = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
-      e.holidayTotal = (e.holidayTotal || 0) + secs;
+      e.holidays[d] = m;
+      e.holidayTotal = (e.holidayTotal || 0) + m.seconds;
     }
   }
   for (const e of Object.values(map)) {
@@ -9766,7 +9812,7 @@ async function handle7(request, env, ctx, url, sess) {
   }
   return error("Unknown office route", 404, env, request);
 }
-var isDateStr, TIMESHEET_EXCLUDE, AUTO_BY, CUTOFF_HM, closeOverdue, LEAVE_DAY_SECONDS, LEAVE_HALF_SECONDS, isPaidLeave, leaveSeconds, LOCKED_MSG;
+var isDateStr, TIMESHEET_EXCLUDE, AUTO_BY, CUTOFF_HM, closeOverdue, LEAVE_DAY_SECONDS, LEAVE_HALF_SECONDS, isPaidLeave, leaveSeconds, isWeekendDate, LOCKED_MSG;
 var init_office = __esm({
   "src/routes/office.js"() {
     init_http();
@@ -9784,6 +9830,10 @@ var init_office = __esm({
     leaveSeconds = (h) => {
       if (!h || !isPaidLeave(h.type)) return 0;
       return h.half === "AM" || h.half === "PM" ? LEAVE_HALF_SECONDS : LEAVE_DAY_SECONDS;
+    };
+    isWeekendDate = (d) => {
+      const w = (/* @__PURE__ */ new Date(d + "T12:00:00Z")).getUTCDay();
+      return w === 0 || w === 6;
     };
     LOCKED_MSG = "That week's hours have been approved by a director and are locked \u2014 ask a director if something needs changing.";
   }
@@ -10068,7 +10118,10 @@ function dayItems(src, date, bank, absTypes) {
     const h = (o.holidays || {})[date];
     if (h) {
       const label2 = h.type || "Holiday";
-      if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label2} \u2014 not paid, nothing sent.`);
+      if (h.bank && !h.notUsual && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label2 + ")", hours: Number(h.seconds) / 3600 });
+      else if (h.bank) {
+        if (h.notUsual && !secs) notes.push(`${niceDay(date)}: ${label2} \u2014 not one of their normal working days, nothing sent.`);
+      } else if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label2} \u2014 not paid, nothing sent.`);
       else items.push({ kind: /holiday/i.test(label2) ? "holiday" : "leave", label: label2 + (h.half ? " (half day)" : ""), hours: Number(h.seconds) / 3600 });
     } else if (bank[date] && !secs && !isWeekend(date) && !pd)
       notes.push(`${niceDay(date)}: ${bank[date].label} \u2014 a bank holiday isn't in the office hours that were approved. Add it in Xero if it is paid.`);
@@ -10551,7 +10604,7 @@ async function handle8(request, env, ctx, url, sess) {
       { key: "ordinary", label: "Normal hours", hint: "Every hour worked that isn't overtime. Needed.", required: true },
       { key: "overtime", label: "Overtime hours", hint: "Hours over the person's daily limit, at their overtime rate." },
       { key: "holiday", label: "Holiday", hint: "Booked in the holiday system." },
-      { key: "bank", label: "Bank holidays and shutdown days", hint: "Engineers only \u2014 office bank holidays aren't in the approved hours." },
+      { key: "bank", label: "Bank holidays and shutdown days", hint: "Engineers and office staff \u2014 a standard day, taken from their holiday allowance." },
       { key: "leave", label: "Other paid leave from the holiday system", hint: "Anything booked there that isn't Holiday or Unpaid." }
     ].concat((info.absenceTypes || []).filter((a) => a.paid).map((a) => ({ key: "abs:" + a.id, label: a.label, hint: "A paid reason picked in Daily Labour." })));
     return reply({
@@ -10803,6 +10856,7 @@ async function getCfg3(env, tid) {
   cfg.alerts = Object.assign({}, DEFAULT_ALERTS, stored && stored.alerts && typeof stored.alerts === "object" ? stored.alerts : {});
   cfg.capMins = Number.isFinite(Number(cfg.capMins)) ? Number(cfg.capMins) : 30;
   cfg.noCost = cfg.noCost && typeof cfg.noCost === "object" ? cfg.noCost : {};
+  cfg.noHours = cfg.noHours && typeof cfg.noHours === "object" ? cfg.noHours : {};
   cfg.milesFrom = cfg.milesFrom && typeof cfg.milesFrom === "object" ? cfg.milesFrom : {};
   cfg.priceWork = cfg.priceWork && typeof cfg.priceWork === "object" ? cfg.priceWork : {};
   cfg.priceUsual = cfg.priceUsual && typeof cfg.priceUsual === "object" ? cfg.priceUsual : {};
@@ -10931,10 +10985,11 @@ function hmTxt(mins) {
 }
 async function loadPeople(env, tid, cfg) {
   const db = tenantDB(env, tid);
-  let noCost = /* @__PURE__ */ new Set();
+  let noCost = /* @__PURE__ */ new Set(), noHours = /* @__PURE__ */ new Set();
   try {
     const c = cfg || await getCfg3(env, tid);
     noCost = new Set(Object.keys(c.noCost || {}).filter((k) => c.noCost[k] === true).map(lc2));
+    noHours = new Set(Object.keys(c.noHours || {}).filter((k) => c.noHours[k] === true).map(lc2));
   } catch (e) {
     soft(env, e);
   }
@@ -11057,6 +11112,7 @@ async function loadPeople(env, tid, cfg) {
     all,
     byLc,
     eff,
+    noHours,
     nameMap: nameMap3,
     extraBySitelog,
     nearName,
@@ -11067,8 +11123,9 @@ async function loadPeople(env, tid, cfg) {
   };
 }
 function everydaySet(cfg, P) {
-  if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc2));
-  return new Set(P.all.filter((u) => u.staffType === "field").map((u) => lc2(u.username)));
+  const on = (k) => !(P.noHours && P.noHours.has(k));
+  if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc2).filter(on));
+  return new Set(P.all.filter((u) => u.staffType === "field").map((u) => lc2(u.username)).filter(on));
 }
 function personOut(u, cfg, P, money3, ev, cst, today) {
   const e = P.effOf(u.username);
@@ -11087,6 +11144,7 @@ function personOut(u, cfg, P, money3, ev, cst, today) {
     rules: rulesOf(e),
     noRate: !e.rate && !e.noCost,
     noCost: !!e.noCost,
+    noHours: P.noHours.has(lc2(u.username)),
     van: u.van || "",
     milesFrom: cfg.milesFrom[u.username] === "home" ? "home" : "office",
     homeSet: !!u.homePc,
@@ -11306,9 +11364,19 @@ function computeDay(day, payRule, eff, cfg) {
   const noCost = !!eff.noCost;
   const rate = noCost ? null : eff.rate || null, rateType = eff.rateType === "day" ? "day" : "hour";
   let pay = noCost ? 0 : null, otMins = 0, otPay = 0;
+  let dayVal = null;
   if (rate) {
-    if (rateType === "day") pay = allPrice ? 0 : rate;
-    else if (paid != null) {
+    if (rateType === "day") {
+      pay = allPrice ? 0 : rate;
+      if (!hasPrice) {
+        const mins = paid > 0 ? paid : onSite + other;
+        dayVal = { rate, mins, travel: paid > 0, hourly: mins > 0 ? r2(rate / (mins / 60)) : null, pro: mins > 0 ? r2(rate * Math.min(mins, DAY_RATE_SHORT) / DAY_RATE_SHORT) : null, short: mins > 0 && mins < DAY_RATE_SHORT };
+        if (day.proRata && dayVal.pro != null) {
+          pay = dayVal.pro;
+          dayVal.paidPro = true;
+        }
+      }
+    } else if (paid != null) {
       const thr = (eff.overtimeThresholdH || 8) * 60;
       if (eff.overtimeMult > 0 && paid > thr) otMins = paid - thr;
       otPay = r2(otMins / 60 * rate * (eff.overtimeMult || 1));
@@ -11354,6 +11422,7 @@ function computeDay(day, payRule, eff, cfg) {
     rateType,
     night
   };
+  if (dayVal) out.dayVal = dayVal;
   if (hasPrice) Object.assign(out, { priceN: priceStops.length, priceMins, pricePay, priceMissing, hourlyPay: noCost ? 0 : hourlyPay, allPrice });
   return out;
 }
@@ -11407,8 +11476,9 @@ function warnFor(day, c) {
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
   if (c.rateType === "day" && !c.noCost && !c.noRate && !c.allPrice) {
-    const len = c.dd != null ? c.dd : worked > 0 ? worked : null;
-    if (len != null && len < DAY_RATE_SHORT) w.push({ k: "dayrate", msg: `On a day rate, but only ${hmTxt(len)} was worked \u2014 a full day will be paid` });
+    const v = c.dayVal;
+    if (v && !v.mins) w.push({ k: "dayrate", msg: "On a day rate with no times entered \u2014 put the times in so the hours can be checked" });
+    else if (v && v.short) w.push({ k: "dayrate", msg: `On a day rate, but only ${hmTxt(v.mins)} was worked (under 8h) \u2014 ${v.paidPro ? "a director has set it to pro-rata pay" : "a full day will be paid"}` });
     if (c.priceN) w.push({ k: "dayprice", msg: "This day has price work AND other work on a day rate \u2014 both would be paid. Tick the other job as price work too, or check it is right." });
   }
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
@@ -11431,6 +11501,7 @@ function stripMoney(d) {
     delete c.otPay;
     delete c.pricePay;
     delete c.hourlyPay;
+    delete c.dayVal;
   }
   delete d.rate;
   delete d.priceUsual;
@@ -11453,6 +11524,7 @@ function stripSheetMoney(sh) {
       delete o.otMult;
       delete o.price;
       delete o.toPay;
+      delete o.dayVal;
     }
   };
   for (const p of sh.sheet || []) {
@@ -11536,6 +11608,7 @@ function cleanDay(d) {
   };
   if (d.leaveHours != null && d.leaveHours !== "") out.leaveHours = numIn(d.leaveHours, 0, 24);
   if (d.basis === "site") out.basis = "site";
+  if (d.proRata === true) out.proRata = true;
   if (d.miles && typeof d.miles === "object") {
     const m = {};
     if (d.miles.from === "home" || d.miles.from === "office") m.from = d.miles.from;
@@ -12350,7 +12423,7 @@ async function noSignOutList(env, tid, cfg, P, from, to) {
     const u = sitelogWho(P, v);
     if (!u) continue;
     const per = P.person(u);
-    if (!per || per.staffType === "office" && !pinned.has(lc2(u))) continue;
+    if (!per || notCosted(P, pinned, lc2(u))) continue;
     const s = stored.get(dayId(day, u));
     if (s && (PAID(s.status) || s.status === "none" || s.status === "off" || !stillNoSignOut(s.data))) continue;
     const k = day + "|" + lc2(u);
@@ -12599,7 +12672,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
   const claims = await timesheetClaims(env, tid, dayStr);
   const clock = await dayClock(env, tid, dayStr);
   const sl = await sitelogDay(env, tid, dayStr, P, st);
-  const fieldOrPinned = P.all.filter((u) => u.staffType !== "office" || pinned.has(lc2(u.username)));
+  const fieldOrPinned = P.all.filter((u) => !notCosted(P, pinned, lc2(u.username)));
   const days = [], inDay = /* @__PURE__ */ new Set();
   const push = (u, extra) => {
     const k = lc2(u.username);
@@ -12656,7 +12729,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
     push(u, { status: "est", stops, _sl: slStops, leave: offLeave[k] || null, ev: Object.assign({ taps: { first: g.first || "", last: g.last || "" } }, { clockOn: (clock.get(k) || {}).on || "", clockOff: (clock.get(k) || {}).off || "" }) });
   }
   for (const [k, jobs] of booked) {
-    if (inDay.has(k) || offLeave[k]) continue;
+    if (inDay.has(k) || offLeave[k] || P.noHours.has(k)) continue;
     const u = P.byLc.get(k);
     if (!u) continue;
     const stops = jobs.map((j) => ({ kind: "site", name: j.name || j.code || "", code: j.code || "", cat: null, jobId: j.jobId || "", ref: j.ref || "", arrive: j.time || "", leave: "", legMi: 0, legMin: 0, siteLog: false, booked: true, src: "booked" }));
@@ -12701,6 +12774,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
   }
   if (extraStops.length) await linker.link(extraStops);
   const wk = await workedOrBookedRange(env, tid, mondayOf5(dayStr), dayStr, P.nameMap);
+  for (const k of P.noHours) wk.delete(k);
   const suggestions = [];
   for (const u of P.all) {
     const k = lc2(u.username);
@@ -12953,6 +13027,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
         miles: c.miles || 0,
         paidMiles: d.fuel === "allowance" ? c.fuelMiles != null ? c.fuelMiles : c.miles || 0 : 0
       };
+      if (c.dayVal) p.perDay[d.day].dayVal = c.dayVal;
       if (!c.allPrice) p.hourlyDays++;
       if (c.priceN) {
         p.price += c.pricePay || 0;
@@ -12991,7 +13066,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   const dates = [];
   for (let d = from; d <= to; d = addDays3(d, 1)) dates.push(d);
   const candidates = /* @__PURE__ */ new Map();
-  for (const u of P.all) if (u.staffType !== "office" || pinned.has(lc2(u.username))) candidates.set(lc2(u.username), u.username);
+  for (const u of P.all) if (!notCosted(P, pinned, lc2(u.username))) candidates.set(lc2(u.username), u.username);
   for (const [k, p] of people) candidates.set(k, p.username);
   for (const [k, username] of candidates) {
     const e = P.effOf(username), mine = leaveBy.get(k) || {}, stored = storedLeave.get(k) || {}, ts = tsLeave.get(k) || {};
@@ -13299,7 +13374,8 @@ async function approvedWeekFor(env, tid, username, monday) {
       const names = d ? [...new Set((d.stops || []).filter((s) => s.kind !== "supplier").map((s) => s.name || s.code).filter(Boolean))] : [];
       out.lines.push(Object.assign(
         { date, kind: "work", desc: names.join(", ") || "Site work", paidMins: pd.paidMins || 0, otMins: pd.otMins || 0, pay: pd.pay, fuel: pd.fuel || 0, miles: pd.fuel ? pd.paidMiles != null ? pd.paidMiles : pd.miles || 0 : 0 },
-        pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {}
+        pd.priceN ? { price: pd.price || 0, priceN: pd.priceN } : {},
+        pd.dayVal && pd.dayVal.paidPro ? { proRata: true } : {}
       ));
     } else if (pd.status === "off" && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.leave || "Leave", hours: Number(pd.hours) });
     else if (pd.status === "none" && pd.paid && Number(pd.hours) > 0) out.lines.push({ date, kind: "leave", desc: pd.absence || "Leave", hours: Number(pd.hours) });
@@ -14871,6 +14947,15 @@ async function handle9(request, env, ctx, url, sess) {
       cfg.pinsSet = true;
       cfgDirty = true;
     }
+    if (has("noHours")) {
+      if (!isDirector) return error("Only a director can change that", 403, env, request);
+      if (b.noHours === true) {
+        cfg.noHours[username] = true;
+        cfg.pins = (cfg.pins || []).filter((x) => lc2(x) !== lc2(username));
+      } else delete cfg.noHours[username];
+      cfgDirty = true;
+      note = note || (b.noHours === true ? `Marked ${per.name} as invoicing per job (no hours) in Daily Labour` : `Took the "invoices per job" mark off ${per.name} in Daily Labour`);
+    }
     if (has("noCost")) {
       if (!isDirector && !per.extra) return error("Only a director can change that for someone on the portal", 403, env, request);
       if (b.noCost === true) cfg.noCost[username] = true;
@@ -15084,7 +15169,7 @@ async function handle9(request, env, ctx, url, sess) {
       date: dayStr,
       days: days.map((d) => canMoney2 ? d : stripMoney(d)),
       suggestions,
-      allUsers: P.all.map((u) => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })),
+      allUsers: P.all.filter((u) => !P.noHours.has(lc2(u.username))).map((u) => ({ username: u.username, name: u.name, role: u.role, extra: !!u.extra, company: u.company || "", van: u.van || "" })),
       canMoney: canMoney2,
       week: wk,
       locked: wk !== "open" && !isDirector,
@@ -15148,6 +15233,11 @@ async function handle9(request, env, ctx, url, sess) {
         applyPriceDefaults(payload, cfg, await pricedElsewhere(strictEnv(env), tid, cfg, username, dayStr), frozen);
       }
     }
+    if (!isDirector) {
+      if (existing && (safeParse2(existing.data) || {}).proRata === true) payload.proRata = true;
+      else delete payload.proRata;
+    }
+    if (mode === "none" || P.effOf(username).rateType !== "day") delete payload.proRata;
     const payRule = ruleOfDay(payload, cfg, P, username);
     payload.name = per.name;
     payload.role = per.role;
@@ -15995,6 +16085,8 @@ var init_labour = __esm({
       // London
       noCost: {},
       // { username: true } — NOT paid by us (on a subcontractor's PO): hours count, labour costs £0 here
+      noHours: {},
+      // { username: true } — a contractor who invoices per job: never expected here, never chased (their cost is the PO)
       leaveDayHours: null,
       // paid hours a holiday / bank holiday fills in as, for an employed hourly person (half for a half day); null = the office types it
       startDate: "",
@@ -16024,10 +16116,11 @@ var init_labour = __esm({
     FUELS = ["company", "allowance", "none"];
     CAT_IDS = /* @__PURE__ */ new Set(["project", "coopM", "elsM", "compliance", "reactive"]);
     SHORT_STOP_MINS = 5;
-    DAY_RATE_SHORT = 6 * 60;
+    DAY_RATE_SHORT = 8 * 60;
     THIN_DAY_MINS = 60;
     LONG_STOP_MINS = 14 * 60;
     notCosted = (P, pinned, k) => {
+      if (P.noHours && P.noHours.has(k)) return true;
       const per = P.byLc.get(k);
       return !!per && per.staffType === "office" && !pinned.has(k);
     };
@@ -18209,9 +18302,9 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
       doc.text(cDesc, y, fitDesc("Leave \u2014 " + ln.desc, cHours - cDesc - 40), { size: 10 });
       doc.text(cHours, y, ln.hours + " h", { size: 10, alignRight: true });
     } else {
-      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ""), cHours - cDesc - 40), { size: 10 });
+      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ln.proRata ? " (part day)" : ""), cHours - cDesc - 40), { size: 10 });
       if (ln.paidMins || !ln.priceN) doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
-      if ((hourly || ln.priceN) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
+      if ((hourly || ln.priceN || ln.proRata) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
     }
     y += 15;
     if (ln.kind !== "leave" && ln.fuel > 0) {

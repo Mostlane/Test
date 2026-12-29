@@ -197,8 +197,8 @@ ok("…Tuesday: 8h holiday from the holiday system", line(P, TUE, "holiday") && 
 ok("…Wednesday: 7h 30m college (a paid reason)", line(P, WED, "abs:training") && line(P, WED, "abs:training").hours === 7.5, P.lines);
 ok("…Thursday: 7h 50m, sent as 7.83 hours", line(P, THU, "ordinary") && line(P, THU, "ordinary").hours === 7.83, P.lines);
 ok("…Friday: the bank holiday, 8h", line(P, FRI, "bank") && line(P, FRI, "bank").hours === 8 && /Made-up Bank Holiday/.test(line(P, FRI, "bank").label), P.lines);
-ok("Olly's office clock: four 8-hour days", olly.periods[0].lines.filter(l => l.kind === "ordinary" && l.hours === 8).length === 4 && olly.periods[0].lines.length === 4, olly.periods[0].lines);
-ok("…and she is told the bank holiday isn't in the office hours that were approved", olly.periods[0].notes.some(x => /bank holiday isn't in the office hours/.test(x)), olly.periods[0].notes);
+ok("Olly's office clock: four 8-hour days and the bank holiday", olly.periods[0].lines.filter(l => l.kind === "ordinary" && l.hours === 8).length === 4 && olly.periods[0].lines.length === 5, olly.periods[0].lines);
+ok("…the bank holiday is its own paid 8-hour line, on the bank-holiday pay item", olly.periods[0].lines.some(l => l.kind === "bank" && l.hours === 8), olly.periods[0].lines);
 r = await XP(DIR, "GET", "/preview?week=" + WK2);
 ok("a week that isn't approved has nothing to send", r.j.ok && r.j.weekStatus === "open" && /approved/.test(r.j.reason || "") && r.j.people.length === 0, r.j);
 r = await XP(DIR, "GET", "/preview?week=2026-12-07");
@@ -258,7 +258,7 @@ let te = xs(E_EVE)[0], to = xs(E_OLLY)[0];
 ok("Eve's timesheet is for her Xero pay week, on her pay calendar, approved", te && te.start === MON && te.end === SUN && te.cal === C_MON && te.status === "Approved", te);
 ok("…Monday 8 normal + 2.5 overtime, Thursday 7.83", units(te, MON, R_ORD) === 8 && units(te, MON, R_OT) === 2.5 && units(te, THU, R_ORD) === 7.83, te && te.lines);
 ok("…college and the bank holiday on their own pay items; the holiday (no pay item) is not in it", units(te, WED, R_TRAIN) === 7.5 && units(te, FRI, R_BANK) === 8 && !te.lines.some(l => l.date === TUE) && te.lines.length === 5, te && te.lines);
-ok("Olly's has four 8-hour lines", to && to.lines.length === 4 && to.lines.every(l => l.numberOfUnits === 8 && l.earningsRateID === R_ORD) && to.status === "Approved", to);
+ok("Olly's has four 8-hour lines and the bank holiday", to && to.lines.length === 5 && to.lines.every(l => l.numberOfUnits === 8) && to.lines.filter(l => l.earningsRateID === R_ORD).length === 4 && to.status === "Approved", to);
 ok("every create carried its own idempotency key", te.idem && to.idem && te.idem !== to.idem);
 ok("the self-employed engineer has no timesheet", X.sheets.size === 2);
 r = await XP(DIR, "GET", "/week?week=" + WK1);
@@ -302,7 +302,7 @@ ok("a timesheet typed into Xero by hand is spotted", who(r.j, OFF).periods[0].st
 r = await XP(DIR, "POST", "/send", { week: WK1, usernames: [OFF] });
 ok("…Send won't replace it without being told to", r.j.ask === 1 && r.j.sent === 0 && X.sheets.has("hand-1"), r.j);
 r = await XP(DIR, "POST", "/send", { week: WK1, usernames: [OFF], replace: true });
-ok("…with a director's say-so it is replaced by the approved hours", r.j.sent === 1 && !X.sheets.has("hand-1") && xs(E_OLLY).length === 1 && xs(E_OLLY)[0].lines.length === 4, r.j);
+ok("…with a director's say-so it is replaced by the approved hours", r.j.sent === 1 && !X.sheets.has("hand-1") && xs(E_OLLY).length === 1 && xs(E_OLLY)[0].lines.length === 5, r.j);
 
 // ── drafts, Xero refusing, a lapsed sign-in, "too many requests" ────────────
 r = await XP(DIR, "POST", "/config", { approve: false });
