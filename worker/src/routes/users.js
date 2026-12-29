@@ -9,13 +9,18 @@
 // we return those flat keys by joining users + user_permissions.
 
 import { json, error } from "../lib/http.js";
-import { requireSession, permissionsFor, hashPassword, validatePassword, generateTempPassword, verifyPassword } from "../lib/auth.js";
+import { requireSession, permissionsFor, canSeeMoney, hashPassword, validatePassword, generateTempPassword, verifyPassword } from "../lib/auth.js";
 import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
 import { sendEmail, welcomeEmail, issuePasswordToken, appBase } from "../lib/email.js";
 import { resolveComplianceAccess, sanitizeComplianceAccess } from "../lib/complianceaccess.js";
 
 // How long a new user's "set your password" welcome link stays valid.
 const WELCOME_TOKEN_HOURS = 72;
+
+// Pay rates kept on a person's record (Users Admin → "Pay & rates"). They are
+// only ever sent to Full Access users and office staff — never to an engineer,
+// not even their own — and only those people can change them.
+const PAY_KEYS = ["hourlyRate", "overtimeRate", "dayRate", "travelRate", "pencePerMile"];
 
 // Require a valid session whose user has admin rights (FullAccess or Users).
 async function requireAdmin(env, request) {
@@ -135,7 +140,8 @@ export async function handle(request, env, ctx, url, sess) {
       .bind(db.tenantId, username).first();
     if (!user) return json({ found: false }, {}, env, request);
     const perms = await permissionsFor(env, tenantId, username);
-    return json({ found: true, user: shapeUser(user, perms, await profileLevelFor(username)) }, {}, env, request);
+    const pay = !!sess && await canSeeMoney(env, tenantId, sess.user.username);
+    return json({ found: true, user: shapeUser(user, perms, await profileLevelFor(username), pay) }, {}, env, request);
   }
 
   // GET /users  (list) — returned in the canonical people order (office staff
@@ -168,7 +174,8 @@ export async function handle(request, env, ctx, url, sess) {
     });
     const out = [];
     const lvl = await profileLevelFor("");
-    for (const u of rows) out.push(shapeUser(u, permMap[u.username] || {}, sess && u.username === sess.user.username ? "full" : lvl));
+    const pay = !!sess && await canSeeMoney(env, tenantId, sess.user.username);
+    for (const u of rows) out.push(shapeUser(u, permMap[u.username] || {}, sess && u.username === sess.user.username ? "full" : lvl, pay));
     out.sort(orderUsers);
     return json({ Users: out }, {}, env, request);
   }
@@ -238,6 +245,14 @@ export async function handle(request, env, ctx, url, sess) {
     // Clean the compliance-access map before persisting (valid schemes + levels only).
     if (b.Profile && typeof b.Profile === "object" && b.Profile.complianceAccess != null) {
       b.Profile.complianceAccess = sanitizeComplianceAccess(b.Profile.complianceAccess);
+    }
+    // Someone who isn't sent pay rates can't change them either: whatever is
+    // stored stays (their copy of the record came without the pay fields, so
+    // saving it must not wipe them).
+    if (b.Profile && typeof b.Profile === "object" && !(await canSeeMoney(env, tenantId, gate.sess.user.username))) {
+      let old = {};
+      try { const r0 = await db.prepare("SELECT profile FROM users WHERE tenant_id = ? AND username=?").bind(db.tenantId, b.Username).first(); old = r0 && r0.profile ? JSON.parse(r0.profile) : {}; } catch { old = {}; }
+      for (const k of PAY_KEYS) { if (old[k] !== undefined) b.Profile[k] = old[k]; else delete b.Profile[k]; }
     }
     const profileJson = b.Profile && typeof b.Profile === "object" ? JSON.stringify(b.Profile) : null;
 
@@ -510,9 +525,10 @@ function isClientUser(u) {
   try { return String((JSON.parse(u.profile || "{}").staffType) || "").toLowerCase() === "client"; } catch { return false; }
 }
 
-function shapeUser(u, perms, level = "full") {
+function shapeUser(u, perms, level = "full", pay = false) {
   let profile = {};
   try { profile = u.profile ? JSON.parse(u.profile) : {}; } catch { profile = {}; }
+  if (!pay) for (const k of PAY_KEYS) delete profile[k];   // pay rates: Full Access / office staff only
   // Capture flags BEFORE the per-level profile trim so they survive at every
   // level (the slim copy below only keeps a whitelist of profile keys).
   const standby = profile.standby === true;

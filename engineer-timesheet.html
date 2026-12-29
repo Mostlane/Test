@@ -418,7 +418,8 @@ function refreshTotals(){
   const days=collect();
   const auto=!!(AUTOMI&&AUTOMI.applies);
   // Overtime: hours over the daily threshold, for hourly staff with a multiplier.
-  const otOn=!!(ME&&ME.rateType!=="day"&&ME.overtimeMult>0);
+  // Hours only on this page — no pay rate, multiplier or £ is sent to it.
+  const otOn=!!(ME&&ME.rateType!=="day"&&ME.overtime);
   const thrMin=(ME&&ME.overtimeThresholdH||8)*60;
   let paid=0,otMins=0,miles=0,milesClaimed=0,worked=0;
   for(const [date,d] of Object.entries(days)){const c=dayCalc(d,date);paid+=c.paid;if(c.worked)worked++;
@@ -431,19 +432,10 @@ function refreshTotals(){
   const hours=Math.round(paid/60*100)/100;
   miles=Math.round(miles*10)/10;milesClaimed=Math.round(milesClaimed*10)/10;
   let h=`<span>Paid time<b>${hmS(paid)}</b></span><span>Days<b>${worked}</b></span>`;
-  if(otOn&&otMins>0) h+=`<span>Overtime<b>${hmS(otMins)}</b>${ME.overtimeMult?`<span style="display:block;font-size:10px;text-transform:none;letter-spacing:0">${ME.overtimeMult}× over ${ME.overtimeThresholdH||8}h/day</span>`:""}</span>`;
+  if(otOn&&otMins>0) h+=`<span>Overtime<b>${hmS(otMins)}</b><span style="display:block;font-size:10px;text-transform:none;letter-spacing:0">over ${ME.overtimeThresholdH||8}h a day</span></span>`;
   if(leaveH>0) h+=`<span>Paid leave<b>${leaveH}h</b></span>`;
   if(ME&&ME.mileage){
     h+=`<span>Mileage<b>${milesClaimed} mi</b>${milesClaimed!==miles?`<span style="display:block;font-size:10px;text-transform:none;letter-spacing:0">${miles} − ${Math.round((miles-milesClaimed)*10)/10} radius</span>`:""}</span>`;
-  }
-  if(ME&&ME.selfEmployed&&ME.rate){
-    let labour;
-    if(ME.rateType==="day")labour=worked*ME.rate;
-    else{const normMins=paid-otMins;labour=(normMins/60)*ME.rate+(otMins/60)*ME.rate*(ME.overtimeMult||1)+leaveH*ME.rate;}
-    const mp=milesClaimed*ME.pencePerMile/100;
-    h+=`<span>Labour<b>${money(labour)}</b></span>`;
-    if(ME.mileage) h+=`<span>Mileage pay<b>${money(mp)}</b></span>`;
-    h+=`<span>Total<b>${money(labour+mp)}</b></span>`;
   }
   g("totals").innerHTML=h;
   document.querySelectorAll(".card[data-date]").forEach(card=>{
@@ -681,12 +673,10 @@ function renderInvoiceCard(){
         <label class="muted" style="font-size:12.5px">Your invoice details — the “From” box. Add anything that should appear: name, address, company, VAT/UTR number, bank details. Saves as you type.</label>
         <textarea id="fromDetails" rows="6" style="font:inherit;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px" placeholder="${esc(ME.name||"")}\n1 Your Street, Town, Postcode\nUTR: 12345 67890\nBank: 00-00-00 / 12345678">${esc((ME.details&&ME.details.length?ME.details:[ME.name||""]).join("\n"))}</textarea>
       </div>
-      ${ME.rate?`<div class="invrow muted">Your rate: <b>${money(ME.rate)}${ME.rateType==="day"?"/day":"/hour"}</b>${ME.mileage?` · mileage ${ME.pencePerMile}p/mi`:""}</div>`
-        :`<div class="invrow"><label>Your rate £ <input type="number" id="rateIn" min="0" step="0.5" style="width:90px"></label>
-           <select id="rateType"><option value="hour">per hour</option><option value="day">per day</option></select></div>`}
+      ${ME.hasRate?"":`<div class="invrow muted">No pay rate is set for you yet — ask the office to add it, then send your invoice.</div>`}
       <div class="invrow"><label>Next invoice number <input type="number" id="nextNo" min="1" step="1" value="${esc(ME.nextInvoice)}" style="width:110px" ${ME.canSetNumber?"":"disabled"}></label>
         <span class="muted" style="font-size:12.5px" id="noMsg">${ME.canSetNumber?"Set your starting number once — it saves as you type and counts up from there.":""}</span></div>
-      <div class="invrow"><button class="btn primary" id="genBtn">Generate invoice PDF</button></div>`+allBtn;
+      <div class="invrow"><button class="btn primary" id="genBtn"${ME.hasRate?"":" disabled"}>Generate invoice PDF</button></div>`+allBtn;
     if(ME.canSetNumber){
       let noTimer=null;
       g("nextNo").oninput=()=>{clearTimeout(noTimer);noTimer=setTimeout(async()=>{
@@ -742,13 +732,9 @@ async function generateInvoice(){
   const sv=await authFetchTO("/ts/my",{method:"POST",body:JSON.stringify({week:WEEK,days})}).then(r=>r.json()).catch(()=>null);
   if(!sv||!sv.ok)return alert((sv&&sv.error)||"Couldn't save the week — try again.");
   const body={week:WEEK};
-  if(!ME.rate){
-    const rate=parseFloat(g("rateIn")&&g("rateIn").value);
-    if(!rate)return alert("Enter your rate first.");
-    body.rate=rate;body.rateType=g("rateType").value;
-  }
+  if(!ME.hasRate)return alert("No pay rate is set for you yet — ask the office to add it, then send your invoice.");
   const t=sv.totals||{};
-  const est=(t.total!=null)?money(t.total):(hmS(t.paidMins||0)+(t.miles?" + "+t.miles+" mi":""));
+  const est=hmS(t.paidMins||0)+(t.miles?" + "+t.miles+" mi":"");
   if(!confirm("Generate invoice number "+ME.nextInvoice+" for this week ("+est+")?\n\nThe week locks once invoiced."))return;
   const r=await authFetchTO("/ts/invoice",{method:"POST",body:JSON.stringify(body)},20000).then(r=>r.json()).catch(()=>null);
   if(!r||!r.ok)return alert((r&&r.error)||"Couldn't generate the invoice.");
@@ -1107,10 +1093,8 @@ function renderOffice(){
       else if(d.noLunch) body+=oLine("Lunch","none taken","sub");
       if(d.paidMins!=null) body+=oLine("Paid hours",hmS(d.paidMins),"paid");
       if(d.otMins) body+=oLine("of which overtime",hmS(d.otMins),"sub");
-      if(d.miles) body+=oLine("Mileage",(Math.round(d.miles*10)/10)+" mi"+(d.fuel!=null?" · "+money(d.fuel):""),"sub");
-      if(d.priceN&&d.price==null) body+=oLine("Price work",d.priceN+" job"+(d.priceN>1?"s":"")+" — paid at the agreed price, not by the hour","sub");
-      if(d.price) body+=oLine("of which price work",money(d.price),"sub");
-      if(d.pay!=null) body+=oLine("Pay",money(d.pay));
+      if(d.miles) body+=oLine("Mileage",(Math.round(d.miles*10)/10)+" mi","sub");
+      if(d.priceN) body+=oLine("Price work",d.priceN+" job"+(d.priceN>1?"s":"")+" — paid at the agreed price, not by the hour","sub");
       if(d.leave&&d.leave.half) body=`<div class="holbanner" style="margin-top:12px">🌴 ${esc(holName(d.leave.type))} — ${esc(d.leave.half)} half day</div>`+body;
     }else if(d.state==="leave"){
       cls+=" hol";
@@ -1139,22 +1123,18 @@ sum=`<span class="holtag">${esc((d.bank||d.leave.absence)?d.leave.type:holName(d
     host.appendChild(card);
   });
   host.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>openQuery(b.dataset.q));
-  // Week totals — hours for everyone; money only once approved (self-employed).
-  const t=L.totals||{}, m=L.money;
+  // Week totals — hours only. No pay rate or pay is shown on this page; a
+  // self-employed person's invoice total is in the invoice card once approved.
+  const t=L.totals||{};
   let h=`<span>Paid time<b>${hmS(t.paidMins||0)}</b></span><span>Days<b>${t.worked||0}</b></span>`;
   if(t.otMins>0) h+=`<span>Overtime<b>${hmS(t.otMins)}</b></span>`;
   if(t.leaveHours>0) h+=`<span>Paid leave<b>${t.leaveHours}h</b></span>`;
   if(t.miles>0) h+=`<span>Mileage<b>${t.miles} mi</b></span>`;
-  if(m){
-    h+=`<span>Labour<b>${money((m.pay||0)+(m.leavePay||0))}</b></span>`;
-    if(m.fuel) h+=`<span>Mileage pay<b>${money(m.fuel)}</b></span>`;
-    if(m.expenses) h+=`<span>Receipts<b>${money(m.expenses)}</b></span>`;
-    h+=`<span>Total<b>${money(m.total||0)}</b></span>`;
-  }else if(t.expenses>0) h+=`<span>Receipts paid back<b>${money(t.expenses)}</b></span>`;
+  if(t.expenses>0) h+=`<span>Receipts paid back<b>${money(t.expenses)}</b></span>`;
   g("totals").innerHTML=h;
   renderMyReceipts();
   renderOfficeInvoice();
-  g("footNote").textContent=L.locked?"":"Hours can still change until a director approves the week."+(L.selfEmployed?" Your pay shows here once it is approved.":"");
+  g("footNote").textContent=L.locked?"":"Hours can still change until a director approves the week."+(L.selfEmployed?" Your invoice total shows below once it is approved.":"");
   g("srcNote").textContent="";
   if(!VIEWONLY) g("saveState").textContent=L.locked?"Approved and locked":"Entered by the office — view only";
 }

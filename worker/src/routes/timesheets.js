@@ -793,6 +793,19 @@ function weekTotals(days, eff) {
     milesDeducted: round1(miles - milesClaimed), daysWorked, labour, mileagePay,
     total: labour != null ? r2(labour + mileagePay) : null };
 }
+// What the engineer's OWN page is sent. Pay rates and pay figures never go to it:
+// not the hourly or day rate, not pence a mile, not the overtime multiplier, and
+// not hours turned into pounds. (The office and directors read money from the
+// admin routes; a self-employed person's invoice carries its own total.)
+function hoursOnly(t) {
+  if (!t) return t;
+  return { paidMins: t.paidMins, hours: t.hours, normalHours: t.normalHours, otHours: t.otHours, leaveHours: t.leaveHours,
+    miles: t.miles, milesClaimed: t.milesClaimed, milesDeducted: t.milesDeducted, daysWorked: t.daysWorked };
+}
+function ownSettings(eff) {
+  const { rate, pencePerMile, overtimeMult, ...rest } = eff;
+  return { ...rest, hasRate: !!rate, overtime: eff.rateType !== "day" && overtimeMult > 0 };
+}
 // Which days in a week REQUIRE an admin paid-hours entry before approval: an
 // approved Holiday/Other or a Bank Holiday / Company Shutdown, UNLESS the person
 // actually worked that day (then it's logged by worked hours). Unpaid leave is
@@ -1955,7 +1968,7 @@ export async function handle(request, env, ctx, url, sess) {
     const next = await nextInvoiceNumber(env, tid, who, eff);
     const admin = await isTsAdmin(env, tid, sess);
     const invCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM eng_invoices WHERE tenant_id=? AND username=?").bind(tid, who).first();
-    return json({ ok: true, name: displayName(u), ...eff, rate: eff.rate, nextInvoice: next,
+    return json({ ok: true, name: displayName(u), ...ownSettings(eff), nextInvoice: next,
       basePostcode: String(cfg.defaults.basePostcode || "PO15 5RQ").toUpperCase(),
       canSetNumber: !invCount || Number(invCount.n) === 0, admin,
       viewingUser: who !== me ? who : null }, {}, env, request);
@@ -2035,7 +2048,7 @@ export async function handle(request, env, ctx, url, sess) {
       officeEntered: false, officeEntryFrom: entryFrom,
       viewingUser: who !== me ? who : null, remindersOn: remindersEnabled(cfg),
       due: { at: gaps.dueAt, label: gaps.dueLabel, overdue: gaps.overdue }, missingHours: gaps.missing,
-      totals: weekTotals(am.days, eff), autoMileage: am.auto, commuteByDate: commuteMap(am.days),
+      totals: hoursOnly(weekTotals(am.days, eff)), autoMileage: am.auto, commuteByDate: commuteMap(am.days),
       invoice: inv ? { id: inv.id, number: inv.number, total: inv.total, at: inv.at,
         url: await signedFileUrl(env, url.origin, "/ts/invoice-file", inv.r2_key) } : null }, {}, env, request);
   }
@@ -2085,7 +2098,7 @@ export async function handle(request, env, ctx, url, sess) {
     // Push the per-job hours into the labour ledger for job costing.
     await materialiseTimesheet(env, tid, me, monday, days);
     const amSave = await applyAutoMileage(env, tid, me, monday, days, eff, cfg.defaults.basePostcode);
-    return json({ ok: true, week: monday, days, totals: weekTotals(amSave.days, eff), autoMileage: amSave.auto, commuteByDate: commuteMap(amSave.days) }, {}, env, request);
+    return json({ ok: true, week: monday, days, totals: hoursOnly(weekTotals(amSave.days, eff)), autoMileage: amSave.auto, commuteByDate: commuteMap(amSave.days) }, {}, env, request);
   }
 
   // ── GET /ts/day?date= — one day's sheet, pre-filled for the day-end popup ──
@@ -2554,14 +2567,10 @@ export async function handle(request, env, ctx, url, sess) {
       if (!r.ok) return error(r.error, r.status || 400, env, request);
       return json({ ok: true, number: r.number, total: r.total, url: await signedFileUrl(env, url.origin, "/ts/invoice-file", r.key) }, {}, env, request);
     }
-    // A rate sent with the request is remembered (first-time setup).
-    if (b.rate != null) { const n = parseFloat(b.rate); if (isFinite(n) && n > 0) {
-      const mine = cfg.byUser[me] || (cfg.byUser[me] = {}); mine.rate = n;
-      if (b.rateType === "day" || b.rateType === "hour") mine.rateType = b.rateType;
-      await saveCfg(env, tid, cfg);
-    }}
+    // A pay rate is NEVER taken from the person's own request — it decides what
+    // they are paid. Rates are set by a director.
     const eff = effectiveCfg(cfg, u);
-    if (!eff.rate) return error("No pay rate set — enter your rate first.", 400, env, request);
+    if (!eff.rate) return error("No pay rate is set for you yet — ask the office to add it, then send your invoice.", 400, env, request);
     const { days } = await loadWeek(env, tid, me, monday);
     const amInv = await applyAutoMileage(env, tid, me, monday, days, eff, cfg.defaults.basePostcode);
     const daysEff = amInv.days;

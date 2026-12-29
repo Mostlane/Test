@@ -2032,9 +2032,9 @@ async function captureUsers(env, tid, P, except) {
 
 // ── The engineer's own week — what the office entered for them ──────────────
 // Read-only. Hours for every confirmed day; a day still being entered reads "not
-// entered yet". Money appears only once a director has approved the week, and
-// only for a self-employed person (it is what their invoice will say) — exactly
-// what their own timesheet page has always shown.
+// entered yet". NO pay rate and no day-by-day pay is ever sent here — engineers
+// are not shown rates in the app. The one figure is the total a self-employed
+// person's invoice will come to, once a director has approved the week.
 async function myWeek(env, tid, who, monday, cfg, P, origin) {
   const db = tenantDB(env, tid);
   const days = weekDays(monday), from = days[0], to = days[6], today = londonDay();
@@ -2074,7 +2074,6 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
         doorMins: c.dd, onSiteMins: c.onSite, travelMins: c.travelMin, miles: d.fuel === "allowance" ? (c.fuelMiles != null ? c.fuelMiles : (c.miles || 0)) : 0 });
       tot.worked++; if (paid != null) tot.paidMins += paid; tot.otMins += ot; tot.miles += o.miles;
       if (c.priceN) { o.priceN = c.priceN; tot.priceN += c.priceN; }
-      if (showMoney && fd && PAID(fd.status)) { o.pay = fd.pay; o.fuel = fd.fuel || 0; if (fd.price) o.price = fd.price; }
     } else if (d && d.status === "none") {
       o.state = "none";
       const ab = absenceOf(d);
@@ -2095,9 +2094,7 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
     out.push(o);
   }
   tot.miles = Math.round(tot.miles * 10) / 10;
-  const money = showMoney ? { rate: frow.rate || null, rateType: frow.rateType || "hour", otMult: frow.otMult || 0,
-    pay: frow.pay || 0, otPay: frow.otPay || 0, leavePay: frow.leavePay || 0, fuel: frow.fuel || 0, price: frow.price || 0, expenses: frow.expenses || 0,
-    total: invoiceTotal(frow) } : null;
+  const money = showMoney ? { total: invoiceTotal(frow), expenses: frow.expenses || 0 } : null;
   // Their own receipts: the ones dated in this week, and any being paid with it.
   const recs = new Map();
   for (const r of await receiptsIn(env, tid, { week: monday, username })) recs.set(r.id, r);

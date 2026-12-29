@@ -244,7 +244,11 @@ r = await L(SOL, "GET", "/my?week=" + WK);
 const m = r.j.money;
 // Mon: 07:00–18:00 = 11h → 8h @ £25 + 3h @ £37.50 = £312.50. Tue: 07:30–16:00 = 8.5h → 8h @ £25 + ½h @ £37.50 = £218.75.
 // Labour £531.25 (of which overtime £131.25). 40 miles @ 45p = £18.
-ok("once approved the self-employed person sees their pay: £531.25 labour + £18 mileage = £549.25", m && m.pay === 531.25 && m.otPay === 131.25 && m.fuel === 18 && m.total === 549.25 && dayOf(r, MON).pay === 312.5, m);
+ok("once approved the self-employed person sees what their invoice will come to: £531.25 labour + £18 mileage = £549.25", m && m.total === 549.25, m);
+ok("…and nothing else: no rate, no overtime multiplier, no pay for the week or for a day", m && m.rate === undefined && m.otMult === undefined && m.pay === undefined && m.otPay === undefined && m.fuel === undefined
+  && dayOf(r, MON).pay === undefined && dayOf(r, MON).fuel === undefined && !/"(rate|pay|otPay|otMult)":/.test(JSON.stringify(r.j)), { m, d: dayOf(r, MON) });
+{ const rd = await L(DIR, "GET", "/my?week=" + WK + "&user=" + encodeURIComponent(SOL));
+  ok("…the same page opened by a director for that person carries no rate either (rates live in Daily Labour → People)", rd.j.ok && rd.j.money && rd.j.money.total === 549.25 && rd.j.money.rate === undefined, rd.j.money); }
 r = await T(SOL, "GET", "/outstanding");
 ok("…is now asked for the invoice, with a clear day from the approval before it is late", r.j.due === true && r.j.overdue === false && Date.parse(r.j.dueAt) > Date.now(), r.j);
 r = await T(EVE, "POST", "/invoice", { week: WK });

@@ -155,7 +155,7 @@ const login = (env, u, deviceId, extra = {}) => call(env, authRoutes, "POST", "/
   const engList = await list(eng.body.token, "dev-r");
   const daveForEng = byName(engList, "Dave"), selfForEng = byName(engList, "Ryan");
   ok("engineer: another user's Profile carries NO phone / rate / home", daveForEng && daveForEng.Profile.phone === undefined && daveForEng.Profile.dayRate === undefined && daveForEng.Profile.homePostcode === undefined && daveForEng.StaffType === "field", daveForEng);
-  ok("engineer: still sees their OWN full profile", selfForEng && selfForEng.Profile.phone === "07000000003" && selfForEng.Profile.hourlyRate === 18, selfForEng && selfForEng.Profile);
+  ok("engineer: still sees their OWN profile — but never a pay rate, not even their own", selfForEng && selfForEng.Profile.phone === "07000000003" && selfForEng.Profile.hourlyRate === undefined && selfForEng.Profile.fuelCard === "1234", selfForEng && selfForEng.Profile);
   const slaList = await list(sla.body.token, "dev-t");
   const ryanForSla = byName(slaList, "Ryan");
   ok("SLA admin: home postcode/pin for routing, but no phone or pay", ryanForSla.Profile.homePostcode === "SO14 1AA" && ryanForSla.Profile.homeLat === 50.9 && ryanForSla.Profile.phone === undefined && ryanForSla.Profile.hourlyRate === undefined && ryanForSla.Profile.fuelCard === undefined, ryanForSla.Profile);
@@ -164,8 +164,43 @@ const login = (env, u, deviceId, extra = {}) => call(env, authRoutes, "POST", "/
   const one = await call(env, users, "GET", "/user?u=Tanya", null, { "X-Device-Id": "dev-r" }, eng.body.token);
   ok("/user?u=other as engineer: stripped", one.status === 200 && one.body.user.Profile.phone === undefined && one.body.user.Profile.hourlyRate === undefined && one.body.user.Username === "Tanya", one.body);
   const mine = await call(env, users, "GET", "/user?u=Ryan", null, { "X-Device-Id": "dev-r" }, eng.body.token);
-  ok("/user?u=self: full", mine.body.user.Profile.phone === "07000000003");
+  ok("/user?u=self: their own details, no pay rate", mine.body.user.Profile.phone === "07000000003" && mine.body.user.Profile.hourlyRate === undefined);
   ok("flat permission flags still present for pickers", typeof byName(engList, "Tanya").SLAAdmin === "string");
+}
+{ // ── Pay rates on a person's record: Full Access and office staff only ─────
+  // Made-up people for this block (every name and figure here is invented).
+  const { env, db } = await makeEnv();
+  db.exec("CREATE UNIQUE INDEX ux_users_name ON users(username)");   // the live table has it — the save is an upsert
+  const hash = db.prepare("SELECT password_hash AS h FROM users LIMIT 1").get().h;
+  const ins = db.prepare("INSERT INTO users (tenant_id,username,first_name,email,password_hash,password_algo,status,profile) VALUES (1,?,?,?,?,'pbkdf2','Active',?)");
+  ins.run("Dee Director", "Dee", "dee@x.test", hash, JSON.stringify({ staffType: "office" }));
+  ins.run("Olive Office", "Olive", "olive@x.test", hash, JSON.stringify({ staffType: "office" }));
+  ins.run("Finn Field", "Finn", "finn@x.test", hash, JSON.stringify({ staffType: "field", dayRate: 150 }));
+  ins.run("Eve Engineer", "Eve", "eve@x.test", hash, JSON.stringify({ staffType: "field", phone: "07000000009", hourlyRate: 18 }));
+  const perm = db.prepare("INSERT INTO user_permissions VALUES (1,?,?,1)");
+  perm.run("Dee Director", "FullAccess");
+  perm.run("Finn Field", "Users");     // a FIELD engineer who can open Users Admin
+  perm.run("Olive Office", "Users");   // an OFFICE user who can
+  const PAY = ["hourlyRate", "overtimeRate", "dayRate", "travelRate", "pencePerMile"];
+  const noPay = p => PAY.every(k => p[k] === undefined);
+  const prof = n => JSON.parse(db.prepare("SELECT profile FROM users WHERE username=?").get(n).profile);
+  const finn = await login(env, "Finn Field", "dev-f"), olive = await login(env, "Olive Office", "dev-v"), dee = await login(env, "Dee Director", "dev-e");
+  const get = async (who, dev, n) => (await call(env, users, "GET", "/users?all=1", null, { "X-Device-Id": dev }, who.body.token)).body.Users.find(u => u.Username === n);
+  const eveForFinn = await get(finn, "dev-f", "Eve Engineer");
+  ok("an engineer with Users Admin sees people's details but NOBODY's pay rate — not even his own", eveForFinn.Profile.phone === "07000000009" && noPay(eveForFinn.Profile) && noPay((await get(finn, "dev-f", "Finn Field")).Profile), eveForFinn.Profile);
+  // He saves Eve from the copy he was sent (no pay fields in it)…
+  let r = await call(env, users, "POST", "/users", { Username: "Eve Engineer", FirstName: "Eve", Email: "eve@x.test", Profile: Object.assign({}, eveForFinn.Profile, { phone: "07000000099" }) }, { "X-Device-Id": "dev-f" }, finn.body.token);
+  ok("…saving a person from that copy keeps the stored pay rate", r.status === 200 && prof("Eve Engineer").hourlyRate === 18 && prof("Eve Engineer").phone === "07000000099", prof("Eve Engineer"));
+  // …and tries to slip a rate in.
+  r = await call(env, users, "POST", "/users", { Username: "Eve Engineer", FirstName: "Eve", Email: "eve@x.test", Profile: Object.assign({}, eveForFinn.Profile, { hourlyRate: 55, dayRate: 400 }) }, { "X-Device-Id": "dev-f" }, finn.body.token);
+  ok("…and he can't set or change one", r.status === 200 && prof("Eve Engineer").hourlyRate === 18 && prof("Eve Engineer").dayRate === undefined, prof("Eve Engineer"));
+  r = await call(env, users, "POST", "/users", { Username: "Finn Field", FirstName: "Finn", Email: "finn@x.test", Profile: { staffType: "field", dayRate: 999 } }, { "X-Device-Id": "dev-f" }, finn.body.token);
+  ok("…not even his own", prof("Finn Field").dayRate === 150, prof("Finn Field"));
+  const eveForOlive = await get(olive, "dev-v", "Eve Engineer");
+  ok("office staff with Users Admin are still sent pay rates", eveForOlive.Profile.hourlyRate === 18, eveForOlive.Profile);
+  r = await call(env, users, "POST", "/users", { Username: "Eve Engineer", FirstName: "Eve", Email: "eve@x.test", Profile: Object.assign({}, eveForOlive.Profile, { hourlyRate: 19 }) }, { "X-Device-Id": "dev-v" }, olive.body.token);
+  ok("…and can change one", prof("Eve Engineer").hourlyRate === 19, prof("Eve Engineer"));
+  ok("Full Access sees everything", (await get(dee, "dev-e", "Finn Field")).Profile.dayRate === 150);
 }
 { // ── Job export is no longer public; a signed link still opens ─────────────
   ok("GET /sla/jobs/{id}/export is not a public route", !isPublic("GET", "/sla/jobs/00028541/export") && !isPublic("GET", "/sla/jobs/x/export.pdf") && isSignedJobExport("/sla/jobs/x/export.pdf"));

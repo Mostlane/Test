@@ -383,7 +383,8 @@ r = await T(PAT, "POST", "/invoice", { week: WK });
 const patRow = fz.sheet.find(p => p.username === PAT);
 ok("Pat's invoice = his hourly pay + both prices + his mileage", r.j.ok && Math.abs(r.j.total - (patRow.pay + patRow.fuel)) < 0.005 && patRow.pay === 180 + 312.5, { inv: r.j, patRow: [patRow.pay, patRow.fuel] });
 r = await L(PAT, "GET", "/my?week=" + WK);
-ok("once approved Pat sees his money, price work included", r.j.money && r.j.money.price === 380 && Math.abs(r.j.money.total - (patRow.pay + patRow.fuel)) < 0.005, r.j.money);
+ok("once approved Pat sees what his invoice comes to (price work included in it) — but not the price of a job", r.j.money && r.j.money.price === undefined && Math.abs(r.j.money.total - (patRow.pay + patRow.fuel)) < 0.005
+  && r.j.days.every(d => d.price === undefined && d.pay === undefined), r.j.money);
 r = await L(OFF, "POST", "/receipt/check", { id: rcE.id, action: "reject", reason: "changed my mind" });
 ok("after approval the office can't change a paid receipt", r.status === 409);
 r = await L(OFF, "POST", "/receipt/delete", { id: rcS.id });

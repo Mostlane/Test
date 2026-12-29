@@ -299,6 +299,21 @@ r = await T(SOL, "POST", "/me", { rate: 99, rateType: "day", details: ["Sol Self
 const sc = JSON.parse(db.prepare("SELECT value FROM app_config WHERE key='engts:cfg:1'").get().value).byUser[SOL];
 ok("an engineer can't set their own pay rate", sc.rate === 23.75 && sc.rateType === "hour" && sc.details[0] === "Sol Selfemp", sc);
 
+// engineers are never sent a pay rate, or their hours turned into pounds
+r = await T(SOL, "GET", "/me");
+ok("a self-employed engineer's own page is not sent their rate, pence a mile or overtime multiplier", r.j.ok && r.j.rate === undefined && r.j.pencePerMile === undefined && r.j.overtimeMult === undefined && r.j.hasRate === true && typeof r.j.overtime === "boolean" && r.j.rateType === "hour" && !/"(rate|pencePerMile|overtimeMult)":/.test(JSON.stringify(r.j)), r.j);
+r = await T(EVE, "GET", "/me");
+ok("…nor is an employee's", r.j.ok && r.j.rate === undefined && r.j.pencePerMile === undefined && r.j.overtimeMult === undefined && r.j.hasRate === true && typeof r.j.overtime === "boolean", r.j);
+const OLD = add(PRE, -7);   // a week from before the office entered the hours — the engineer's own timesheet
+r = await T(SOL, "POST", "/my", { week: OLD, days: { [OLD]: { start: "08:00", finish: "16:30", jobs: "Bearwood Store" } } });
+const hoursOnlyT = t => t && t.paidMins > 0 && ["labour", "total", "normalPay", "otPay", "otRate", "leavePay", "mileagePay"].every(k => t[k] === undefined);
+ok("saving an old-style week answers with hours only — no labour, overtime rate or total", r.j.ok && hoursOnlyT(r.j.totals), r.j.totals);
+r = await T(SOL, "GET", "/my?week=" + OLD);
+ok("…and so does opening it", r.j.ok && hoursOnlyT(r.j.totals) && !/"(rate|labour|otRate|mileagePay)":/.test(JSON.stringify(r.j)), r.j.totals);
+r = await T(SOL, "POST", "/invoice", { week: OLD, rate: 99, rateType: "day" });
+const sc2 = JSON.parse(db.prepare("SELECT value FROM app_config WHERE key='engts:cfg:1'").get().value).byUser[SOL];
+ok("a pay rate sent along with an invoice is ignored — the invoice is made at the rate a director set", r.j.ok && sc2.rate === 23.75 && sc2.rateType === "hour" && r.j.total !== 99 && r.j.total > 150, { inv: r.j, rate: sc2.rate });
+
 // a failed read never becomes a wrong payslip
 clear(); hol(EVE, MON);
 await L(OFF, "POST", "/leave", { date: MON, username: EVE, hours: 8 });
