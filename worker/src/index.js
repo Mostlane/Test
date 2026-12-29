@@ -215,6 +215,14 @@ const worker = {
       }
     }
 
+    // ── Client wall ──────────────────────────────────────────────────────
+    // An external client's login is served ONLY the routes its own pages use.
+    // Everything else — jobs, sites, staff, time off — is refused here, whatever
+    // the individual handler would have allowed.
+    if (sess && isClientSess(sess) && !clientMayCall(url.pathname)) {
+      return error("Not available for this login.", 403, env, request);
+    }
+
     // ── Batch: many GETs in ONE round trip (home dashboard) ────────────────
     // POST /batch { paths: ["/vancheck/week", "/sla/jobs", …] } dispatches each
     // path through the normal route table with the SAME session, so every
@@ -461,6 +469,14 @@ function isClientSess(sess) {
     const p = typeof pr === "string" ? JSON.parse(pr || "{}") : (pr || {});
     return !!p && p.staffType === "client";
   } catch { return false; }
+}
+// The only route families a client login may call (see the client wall above).
+// Its pages are the client home, its compliance chart and the sign-in pages;
+// /compliance and /client each check the client's own organisation themselves.
+const CLIENT_ALLOWED = ["/auth", "/client", "/compliance", "/device", "/theme", "/prefs", "/push", "/notify", "/audit/pageview"];
+export function clientMayCall(pathname) {
+  const p = String(pathname || "");
+  return CLIENT_ALLOWED.some(a => p === a || p.startsWith(a + "/"));
 }
 // Chatty housekeeping/auth churn NOT worth logging even for a client — everything
 // else they GET (their jobs, a job, compliance charts + cert links) is recorded.

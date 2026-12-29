@@ -839,6 +839,8 @@
         MY_USERNAME = me.user.Username || "";
         CAN_PAY = me.user.FullAccess === "Yes" || me.user.StaffType === "office";
         document.body.classList.toggle("nopay", !CAN_PAY);
+        IS_FULL = me.user.FullAccess === "Yes";
+        window.__ME = me.user.Username || "";
         if (me.user.FullAccess === "Yes") { initMenuVis(); const mb=g("managePresetsBtn"); if(mb) mb.style.display=""; }
         loadPresets();
         await loadUsers();
@@ -959,9 +961,10 @@
         <div class="ucell" data-label="Status"><span class="pill ${u.Status==='Disabled'?'disabled':(u.Status==='Pending'?'pending':'active')}">${esc(u.Status||'Active')}</span></div>
         <div class="ucell" data-label="Access">${esc(accessSummary(u))}</div>
         <div class="ucell uactions" data-label="Actions"><div class="actions">
+          ${(!IS_FULL && u.FullAccess === "Yes") ? `<span style="color:#64748b;font-size:12.5px;">Director — only a director can change this account</span>` : `
           <button class="btn small" data-edit="${esc(u.Username)}">Edit</button>
           ${u.Email ? `<button class="btn small grey" data-welcome="${esc(u.Username)}">Resend welcome</button>` : ``}
-          <button class="btn small grey" data-reset="${esc(u.Username)}">Reset PW</button>
+          <button class="btn small grey" data-reset="${esc(u.Username)}">Reset PW</button>`}
         </div></div>
       </div>`;
     }
@@ -1142,6 +1145,10 @@
     let MY_USERNAME = "";
     // Pay rates: only Full Access and office staff are sent them (server rule), so only they get the fields.
     let CAN_PAY = false;
+    // Only a director (Full Access) gives Full Access / Users / Timesheet admin, edits a
+    // director's account or changes an existing person's staff type. The server enforces it.
+    let IS_FULL = false;
+    const DIRECTOR_ONLY = ["FullAccess", "Users", "TimesheetAdmin"];
     let BLOCK_TARGET = "";
     function refreshBlockBtn(username){
       BLOCK_TARGET = username || "";
@@ -1223,6 +1230,16 @@
       const cacc = (user && user.ComplianceAccess) || (user?.Profile?.complianceAccess) || {};
       document.querySelectorAll("[data-compliance]").forEach(sel => { sel.value = cacc[sel.dataset.compliance] || "none"; });
       if (g("faToggle").checked) lockFullAccess();
+      if (!IS_FULL) {
+        const self = !!user && String(user.Username || "").toLowerCase() === String(window.__ME || "").toLowerCase();
+        document.querySelectorAll("#permGrid input[data-perm], [data-perm=\"StoryMode\"], [data-perm=\"OfficeClock\"]").forEach(cb => {
+          const lock = self || DIRECTOR_ONLY.includes(cb.dataset.perm);
+          cb.disabled = lock;
+          const row = cb.closest(".togrow");
+          if (row) { row.style.opacity = lock ? ".55" : ""; row.title = !lock ? "" : (self ? "You can't change your own permissions" : "Only a director can change this"); }
+        });
+        const st = g("f_staff"); if (st) { st.disabled = !!user; st.title = user ? "Only a director can change an existing person's staff type" : ""; }
+      }
       g("panelMsg").textContent = "";
       highlightGaps(user);
       g("overlay").classList.add("open");

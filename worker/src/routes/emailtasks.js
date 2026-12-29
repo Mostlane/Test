@@ -31,6 +31,8 @@ const DEFAULT_MAILBOX = "jamie@mostlane.com";
 const LOOKBACK_DAYS   = 14;   // inbox window (spec: last 14 days)
 const SENT_DAYS       = 21;   // look a little further back for replies
 const MAX_AI          = 60;   // cap the per-run classify (cost guard)
+const DROP_DAYS       = 30;   // an unanswered email's task is dropped once the email is this old
+const MAX_OLD_CLOSE   = 60;   // older tasks cleared per run (the first run has a backlog)
 const AI_CHUNK        = 12;   // items per AI call — small so the tool output never truncates
 
 // ── Config / state ───────────────────────────────────────────────────────────
@@ -196,6 +198,34 @@ async function classifyAll(env, batch) {
 
 // ── The sweep ────────────────────────────────────────────────────────────────
 // `force` (manual run) skips the slot gate but still checks enabled + Graph.
+// Tasks whose email has dropped out of the inbox window are never looked at by
+// the sweep itself, so they used to stay open for ever. Two rules (29 Dec 2026):
+//   • replied since, however old the email → done;
+//   • still unanswered once the email is DROP_DAYS old → dropped (also marked done —
+//     a fresh message on the thread brings it back, as for any done task).
+// `live` = the task keys of threads still inside the window (left to the sweep);
+// `sentLatest` = conversation id → time of my latest sent message in it.
+export async function clearOldEmailTasks(env, tid, live, sentLatest, nowMs) {
+  const out = { replied: 0, dropped: 0 };
+  const open = await env.DB.prepare(
+    "SELECT t.ext_key AS k, COALESCE(NULLIF(t.ref_date,''), substr(t.created_at,1,10)) AS d FROM admin_tasks t " +
+    "WHERE t.tenant_id=? AND t.category='Emails' AND t.recurrence='once' AND COALESCE(t.ext_key,'')<>'' " +
+    "AND NOT EXISTS (SELECT 1 FROM admin_task_done x WHERE x.tenant_id=t.tenant_id AND x.task_id=t.id) " +
+    "ORDER BY d LIMIT 400").bind(tid).all();
+  const cutoff = nowMs - DROP_DAYS * 86400000;
+  for (const r of (open.results || [])) {
+    if (out.replied + out.dropped >= MAX_OLD_CLOSE) break;
+    if (live && live.has(r.k)) continue;
+    const emailAt = Date.parse(String(r.d || "").slice(0, 10) + "T00:00:00Z") || 0;
+    const conv = String(r.k).startsWith("outlook:") ? String(r.k).slice(8) : "";
+    const replied = !!conv && ((sentLatest && sentLatest.get(conv)) || 0) > emailAt;
+    if (!replied && !(emailAt && emailAt < cutoff)) continue;
+    const c = await closeInboundTask(env, tid, r.k).catch(() => null);
+    if (c && c.found && c.done) { if (replied) out.replied++; else out.dropped++; }
+  }
+  return out;
+}
+
 export async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } = {}) {
   const now = new Date();
   const pt = lonParts(now);
@@ -254,6 +284,14 @@ export async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } 
       if (r && r.found && r.done) closed++;
     }
 
+    // 2b) Older tasks: cleared on a reply, dropped once the email is 30 days old.
+    let dropped = 0;
+    try {
+      const live = new Set([...convs.keys()].map(c => ("outlook:" + c).slice(0, 200)));
+      const old = await clearOldEmailTasks(env, tid, live, sentLatest, now.getTime());
+      closed += old.replied; dropped = old.dropped;
+    } catch {}
+
     // 3) Classify the survivors (oldest first) + raise/update tasks.
     candidates.sort((a, b) => a._t - b._t);
     const batch = candidates.slice(0, MAX_AI);
@@ -294,7 +332,7 @@ export async function sweepUnrepliedEmails(env, ctx, tid = 1, { force = false } 
       if (r && r.ok) { if (r.created) { created++; createdTitles.push(title); } else updated++; }
     }
 
-    result = { closed, created, updated, skipped, unclassified, candidates: candidates.length, aiUsed: verdicts.some(v => v), at: now.toISOString() };
+    result = { closed, dropped, created, updated, skipped, unclassified, candidates: candidates.length, aiUsed: verdicts.some(v => v), at: now.toISOString() };
 
     // 4) Report — only when something actually changed (stay silent otherwise).
     if ((created > 0 || closed > 0) && ctx && ctx.waitUntil) {

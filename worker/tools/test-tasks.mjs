@@ -104,5 +104,58 @@ const tm = await mineTask("Tanya", pid), mm = await mineTask("Megan", pid);
 ok("Tanya done but Megan still outstanding (per-assignee)", tm.status.done === true && mm.status.done === false,
   "Tanya=" + tm.status.done + " Megan=" + mm.status.done);
 
+// ── The morning reminder goes only when something is NEW or DUE (29 Dec 2026) ──
+{
+  db.exec("DELETE FROM admin_tasks; DELETE FROM admin_task_done; CREATE TABLE IF NOT EXISTS app_config (tenant_id, key TEXT PRIMARY KEY, value)");
+  const at8 = new Date(); at8.setUTCHours(8, 20, 0, 0);                       // 08:20 (London = UTC in winter; the test only needs "hour 8")
+  const lonHour = Number(at8.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }).replace(/\D/g, ""));
+  if (lonHour !== 8) at8.setUTCHours(7, 20, 0, 0);                            // summer time
+  const ymd = d => d.toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const days = n => new Date(at8.getTime() + n * 86400000);
+  const ins = db.prepare("INSERT INTO admin_tasks (id,tenant_id,title,assignees,recurrence,due_time,due_date,active,created_at,category,shared) VALUES (?,?,?,?,?,?,?,1,?,?,?)");
+  const mk = (id, who, due, created, cat = "", shared = 0) => ins.run(id, 1, "Task " + id, JSON.stringify(who), "once", "17:00", ymd(due), created.toISOString(), cat, shared);
+  mk("old", ["Tanya"], days(-40), days(-45));                                  // long overdue — said once already, long ago
+  mk("today", ["Megan"], days(0), days(-10));                                  // due today
+  mk("fresh", ["Jamie Line"], days(5), new Date(at8.getTime() - 3600000));     // added an hour ago
+  mk("late", ["Old Hand"], days(-1), days(-9));                                // went overdue yesterday evening
+  mk("mail", ["Jamie Line", "Tanya"], days(0), new Date(at8.getTime() - 3600000), "Emails");   // email tasks have their own alert
+  mk("sharedold", ["Tanya", "Megan"], days(-35), days(-36), "Sites to link", 1);
+  const sent = [];
+  db.exec("CREATE TABLE IF NOT EXISTS user_notifications (id TEXT, tenant_id, username, title, body, url, tag, created_at, read_at, seen_at, actionable, resolved_at)");
+  const r = await tasks.sweepTaskReminders(env, at8);
+  for (const x of db.prepare("SELECT username, body FROM user_notifications WHERE tag='tasks-daily'").all()) sent.push(x);
+  const to = sent.map(x => x.username).sort().join(",");
+  ok("reminder ran once for the morning", r.ran === true, JSON.stringify(r));
+  ok("sent to the people with something due today, newly overdue or new", to === "Jamie Line,Megan,Old Hand", to);
+  ok("…not to someone whose only tasks are old ones (own or shared)", !sent.some(x => x.username === "Tanya"), to);
+  ok("the words say which", /due today/.test((sent.find(x => x.username === "Megan") || {}).body || "") && /overdue/.test((sent.find(x => x.username === "Old Hand") || {}).body || "") && /new/.test((sent.find(x => x.username === "Jamie Line") || {}).body || ""), JSON.stringify(sent));
+  // the count on the home page still shows everything outstanding, read in one go
+  const att = await (await tasks.handle(new Request("https://x/tasks/attention"), env, ctx, new URL("https://x/tasks/attention"), sessFor("Tanya"))).json();
+  ok("the home-page count still includes the old ones", att.outstanding === 3 && att.overdue >= 2, JSON.stringify(att));
+  db.prepare("INSERT INTO admin_task_done (tenant_id, task_id, username, period_key, done_at, done_by) VALUES (1,'sharedold','Megan','once',?,?)").run(new Date().toISOString(), "Megan");
+  const att2 = await (await tasks.handle(new Request("https://x/tasks/attention"), env, ctx, new URL("https://x/tasks/attention"), sessFor("Tanya"))).json();
+  ok("a shared task done by one person is done for the other", att2.outstanding === 2, JSON.stringify(att2));
+}
+
+// ── Old "reply to email" tasks: cleared on a reply, dropped at 30 days ──
+{
+  const et = await import("../src/routes/emailtasks.js");
+  db.exec("DELETE FROM admin_tasks; DELETE FROM admin_task_done");
+  const now = Date.now(), day = n => new Date(now - n * 86400000).toISOString().slice(0, 10);
+  const ins = db.prepare("INSERT INTO admin_tasks (id,tenant_id,title,assignees,recurrence,due_time,due_date,active,created_at,category,ref_date,ext_key,shared) VALUES (?,?,?,?,?,?,?,1,?,?,?,?,0)");
+  const mk = (id, age, key) => ins.run(id, 1, "Reply " + id, '["Jamie Line"]', "once", "17:00", day(age), new Date(now - age * 86400000).toISOString(), "Emails", day(age), key);
+  mk("inwin", 3, "outlook:c-inwin");        // still in the inbox window — the sweep's own job
+  mk("answered", 20, "outlook:c-answered"); // out of the window, replied to since
+  mk("waiting", 20, "outlook:c-waiting");   // out of the window, no reply, under 30 days
+  mk("ancient", 45, "outlook:c-ancient");   // no reply, 45 days old
+  ins.run("other", 1, "Call the bank", '["Jamie Line"]', "once", "17:00", day(60), new Date(now - 60 * 86400000).toISOString(), "", "", "", );
+  const sentLatest = new Map([["c-answered", now - 2 * 86400000], ["c-inwin", now - 86400000]]);
+  const r = await et.clearOldEmailTasks(env, 1, new Set(["outlook:c-inwin"]), sentLatest, now);
+  const open = db.prepare("SELECT id FROM admin_tasks t WHERE NOT EXISTS (SELECT 1 FROM admin_task_done x WHERE x.task_id=t.id) ORDER BY id").all().map(x => x.id).join(",");
+  ok("an old task is cleared once it has been replied to", r.replied === 1, JSON.stringify(r));
+  ok("an unanswered one is dropped after 30 days", r.dropped === 1, JSON.stringify(r));
+  ok("a recent unanswered one, one still in the inbox window and a non-email task are left alone", open === "inwin,other,waiting", open);
+}
+
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 process.exit(fail ? 1 : 0);

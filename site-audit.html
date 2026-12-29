@@ -125,15 +125,19 @@ function hasSLAAdmin(){ try{ const p=JSON.parse(sessionStorage.getItem("mostlane
 function shrinkImage(file, maxDim, quality){
   return new Promise(resolve=>{
     if(!file || !/^image\//.test(file.type)){ resolve(null); return; }
+    // Never hang: a phone can stall decoding a photo without ever calling back.
+    // After 8 seconds give up and let the caller send the original instead.
+    var fin=false, done=function(b){ if(fin) return; fin=true; resolve(b); };
+    setTimeout(function(){ done(null); }, 8000);
     const img=new Image(), u=URL.createObjectURL(file);
     img.onload=()=>{ URL.revokeObjectURL(u);
       let w=img.naturalWidth,h=img.naturalHeight,s=Math.min(1,maxDim/Math.max(w,h));
       w=Math.max(1,Math.round(w*s)); h=Math.max(1,Math.round(h*s));
       const cv=document.createElement("canvas"); cv.width=w; cv.height=h;
-      cv.getContext("2d").drawImage(img,0,0,w,h);
-      cv.toBlob(b=>resolve(b),"image/jpeg",quality||0.72);
+      try{ cv.getContext("2d").drawImage(img,0,0,w,h); }catch(e){ done(null); return; }
+      cv.toBlob(b=>done(b),"image/jpeg",quality||0.72);
     };
-    img.onerror=()=>{ URL.revokeObjectURL(u); resolve(null); };
+    img.onerror=()=>{ URL.revokeObjectURL(u); done(null); };
     img.src=u;
   });
 }

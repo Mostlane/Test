@@ -92,7 +92,13 @@
           ["Open the portal and type your <b>name</b> and <b>password</b>. Old-style names (like <i>jamie.line</i>), capital letters or your email address all work.", "login.png"],
           ["Tap the <b>👁 eye</b> to see what you've typed — tap it again to hide it."],
           ["Tap <b>Login</b>. On a new phone or computer you'll be asked to give the device a name — that registers it to you."],
+          ["<b>The first time you sign in on a phone or computer the portal doesn't know</b>, it emails a 6-digit code to the address on your account — type it in to finish. After that, that device signs in with your password alone. No email arriving? Check junk, then ask the office — they can see what address is on your account."],
           ["That's it for 90 days on that device. If you're asked to log in much sooner, tell the office."],
+        ]},
+        { icon: "✅", title: "My Tasks", perms: "always", intro: "Jobs set for you by a director, things the office needs to pick up, and (for the owner) emails still waiting for a reply.", steps: [
+          ["Tap <b>✅ My Tasks</b> on the menu. Tick a task when it's done. A task shared with the whole office clears for everyone as soon as one person ticks it."],
+          ["<b>You are only reminded when there is something new or due.</b> The morning message goes when a task was added since yesterday, is due today, or has just gone overdue — it no longer repeats every morning for old ones. The count on the home page still shows everything outstanding."],
+          ["<b>Reply-to-email tasks tidy themselves.</b> Once you have replied to the email its task is ticked off for you, however old it is. One that is still unanswered after 30 days is dropped from the list — if that person writes again, it comes back."],
         ]},
         { icon: "📧", title: "Reset a forgotten password", perms: "always", steps: [
           ["On the login screen tap <b>Forgot password?</b> and enter your name or email.", "forgot.png"],
@@ -267,6 +273,7 @@
         { icon: "🎚️", title: "Set someone's permissions", perms: ["Users"], steps: [
           ["Edit the user and open the <b>Permissions</b> tab. Each switch controls a menu button — and the matching help guides.", "perms.png"],
           ["<b>Full access</b> is the master switch that opens everything (use sparingly)."],
+          ["<b>Only a director (Full access) can</b> give or take away <b>Full access</b>, the <b>Users</b> permission or <b>Timesheet admin</b>, change a director's own account in any way, or edit the standard roles. Someone with the Users permission can do everything else — add people, set their other permissions, reset passwords, block a leaver — but those switches are greyed out for them, and so are all of their own."],
           ["The <b>Personalisation</b> group controls whether they can change their colour theme and/or menu background."],
           ["They need to log out and back in for new permissions to take effect."],
         ]},
@@ -290,7 +297,7 @@
           ["<b>My Hours</b> (sidebar or menu) shows your week: each day's clock times and total, plus the week total at the top. Use <b>← Prev / Next →</b> to look at other weeks.", "myhours.png"],
           ["Your hours come straight from your clock — there is no timesheet to fill in. A director <b>approves</b> each week; My Hours then shows <b>✓ Approved</b> and the week is <b>locked</b>. If you forgot to stop your timer, confirm your finish time when the portal asks — it can't be changed once the week is approved, so speak to a director if a locked week is wrong."],
         ]},
-        { icon: "⏱️", title: "Your weekly hours (engineers)", perms: ["EngTimesheet"], intro: "From Monday 4 January 2027 the office enters your hours for you — there is nothing to fill in.", steps: [
+        { icon: "⏱️", title: "Your weekly hours (engineers)", perms: ["EngTimesheet"], intro: "On your menu the button is called <b>My hours</b>. From Monday 4 January 2027 the office enters your hours for you — there is nothing to fill in.", steps: [
           ["Open <b>Timesheets</b> from the menu. It opens on your own week: one card per day, filled in by the office from the van tracker, your job statuses and SiteLog. Tap a day to see when you <b>left home</b> and <b>got home</b>, each <b>site</b> with its times, anything taken off (unpaid travel, lunch) and your <b>paid hours</b> in green. The page shows <b>hours only</b> — pay rates and pay are not shown in the app."],
           ["A day reads <b>Not entered yet</b> until the office has done it — usually the next working morning. A day you weren't in shows why (<b>Holiday</b>, <b>Sick</b>, <b>Unpaid leave</b> and so on)."],
           ["If a day is wrong, tap <b>❓ Query this day</b>, type what's wrong and send it. The office gets it straight away, corrects the day if needed and replies — you'll get a notification, and the reply shows on the day. You can change or withdraw a query until it's answered."],
@@ -382,6 +389,8 @@
         { icon: "🚨", title: "The SLA job board (office)", perms: ["SLAAdmin"], steps: [
           ["Tap <b>SLA</b> — the job board opens straight away. This is the <b>SLA Admin</b> area (dashboard, scheduler, add/edit jobs); give a user the <b>SLA Admin</b> permission for it. Engineers with just <b>SLA</b> land on <b>My Jobs</b> and can only see their own work."],
           ["The <b>status chips</b> across the top (Pending, Scheduled, In Progress…) show live counts — tap one to filter. Use the search box for a ref, site or description."],
+          ["An amber <b>⏳ waiting 16 days</b> or <b>⏳ booked 20 days ago</b> tag appears on any open job that has sat for two weeks, and turns red at 30 days. <i>Waiting</i> = no day has been booked since it arrived; <i>booked … ago</i> = it was booked for a day that has gone and still isn't finished. Finish it, re-book it, or cancel it and the tag goes."],
+          ["There is no <b>Invoiced</b> status any more — invoicing is tracked outside the job board, so a finished job stops at Complete or Closed Jobs."],
           ["The <b>📄 EM/PAT</b> chip at the end of the row is a switch: lit = the EM light test and PAT certificate jobs are on the board with everything else; tap it to hide them during the yearly test run (the count on the chip always shows how many are hidden, and it remembers your choice on that device)."],
           ["A <b>🙈</b> in a job's status pill means the engineer can't see the job yet — it's drip-fed (hidden until 5pm the evening before, a set time, or after their previous job — a queued job at the same site as the one just shown appears with it). Hover for when it's released. The same 🙈 shows on the block in the scheduler."],
           ["<b>👤 Send</b> on a job: tick <b>every engineer attending</b>, roll the smooth <b>start</b> and <b>finish</b> time wheels (finish auto-sets to an hour after start), and send. The job flips to <b>Scheduled</b> automatically and appears on each engineer's list."],

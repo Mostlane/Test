@@ -50,6 +50,12 @@ async function ensureLoginCodes__raw(env) {
     id TEXT PRIMARY KEY, tenant_id INTEGER NOT NULL DEFAULT 1, username TEXT NOT NULL,
     code_hash TEXT NOT NULL, device_id TEXT, expires_at INTEGER NOT NULL,
     tries INTEGER NOT NULL DEFAULT 0, created_at TEXT)`).run();
+  // Devices a person has already proved with a code. The owner is exempt from the
+  // device lock, so their phones are never in `devices` — this is what stops them
+  // being asked for a code on every sign-in.
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS login_devices (
+    tenant_id INTEGER NOT NULL DEFAULT 1, username TEXT NOT NULL, device_id TEXT NOT NULL,
+    added_at TEXT, PRIMARY KEY (tenant_id, username, device_id))`).run();
 }
 const ensureLoginCodes = onceMigration(ensureLoginCodes__raw);
 async function twoFactorEnabled(env, tid) {
@@ -62,11 +68,16 @@ async function twoFactorEnabled(env, tid) {
 }
 async function needsLoginCode(env, user, perms, deviceId) {
   if (!(await twoFactorEnabled(env, user.tenant_id))) return false;
-  if (perms && perms.FullAccess === "Yes") return true;
+  // A code is asked for the FIRST time someone signs in on a phone or computer —
+  // directors included (29 Dec 2026; it used to be every sign-in for Full Access).
   if (!deviceId) return true;
   const known = await env.DB.prepare("SELECT 1 AS k FROM devices WHERE tenant_id=? AND device_id=? AND username=?")
     .bind(user.tenant_id, deviceId, user.username).first().catch(() => null);
-  return !known;
+  if (known) return false;
+  await ensureLoginCodes(env);
+  const proved = await env.DB.prepare("SELECT 1 AS k FROM login_devices WHERE tenant_id=? AND device_id=? AND username=?")
+    .bind(user.tenant_id, deviceId, user.username).first().catch(() => null);
+  return !proved;
 }
 async function sendLoginCode(env, user, code) {
   const html = `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f2438">
@@ -202,6 +213,9 @@ export async function handle(request, env, ctx, url, sess) {
     const deviceId = row.device_id || (typeof rawDeviceId === "string" && /^[\w.-]{4,80}$/.test(rawDeviceId) ? rawDeviceId : null);
     const mismatch = await deviceMismatch(env, request, user, deviceId);
     if (mismatch) return mismatch;
+    // The code was right: remember this device for this person, so it isn't asked again.
+    if (deviceId) await env.DB.prepare("INSERT OR IGNORE INTO login_devices (tenant_id, username, device_id, added_at) VALUES (?,?,?,?)")
+      .bind(user.tenant_id, user.username, deviceId, new Date().toISOString()).run().catch(() => {});
     return finishLogin(env, ctx, request, user, { masterOk: false, deviceId });
   }
 

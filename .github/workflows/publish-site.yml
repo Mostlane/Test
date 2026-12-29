@@ -1,0 +1,75 @@
+name: Publish site (site files only)
+
+# Publishes the portal's own pages and assets to GitHub Pages and NOTHING else.
+# The repository also holds the worker source, tools, tests and internal notes;
+# those must never be served from the live site.
+#
+# It only deploys when the repository's Pages source is set to "GitHub Actions"
+# (Settings → Pages → Build and deployment → Source). Until then it checks the
+# copy and stops, so it never shows as a failed run.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: publish-site
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.mode.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy the site files only
+        run: |
+          mkdir _site
+          git ls-files -z \
+            | grep -zvE '^(\.github/|worker/|tools/|design/|node_modules/)|\.(md|toml|sql|mjs|cjs|sh|py)$|^(\.gitignore|_redirects|_headers)$' \
+            | xargs -0 cp --parents -t _site
+
+      - name: Refuse to publish anything internal
+        run: |
+          bad=$(find _site \( -name '*.md' -o -name '*.toml' -o -name '*.sql' -o -name '*.mjs' -o -name '*.cjs' -o -path '_site/worker*' -o -path '_site/tools*' -o -path '_site/.github*' \) | head -5)
+          if [ -n "$bad" ]; then echo "Internal files found in the site copy:"; echo "$bad"; exit 1; fi
+          for f in main.html login.html portal-config.js auth.js sw.js manifest.json icons/icon-192.png; do
+            test -f "_site/$f" || { echo "Missing site file: $f"; exit 1; }
+          done
+          echo "Site copy: $(find _site -type f | wc -l) files, $(du -sh _site | cut -f1)"
+
+      - name: Is Pages set to publish from GitHub Actions?
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          t=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || echo unknown)
+          echo "Pages source: $t"
+          if [ "$t" = "workflow" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Not deploying — Pages still publishes straight from the branch. Switch Settings → Pages → Source to GitHub Actions."
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.mode.outputs.ready == 'true'
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

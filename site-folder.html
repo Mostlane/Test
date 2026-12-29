@@ -296,6 +296,10 @@ function closeJobModal(){ $("jobModal").classList.remove("show"); }
 function shrinkImage(file, maxDim, quality){
   return new Promise((resolve) => {
     if(!file || !/^image\//.test(file.type)){ resolve(null); return; }
+    // Never hang: a phone can stall decoding a photo without ever calling back.
+    // After 8 seconds give up and let the caller send the original instead.
+    var fin=false, done=function(b){ if(fin) return; fin=true; resolve(b); };
+    setTimeout(function(){ done(null); }, 8000);
     const img = new Image(); const u = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(u);
@@ -303,10 +307,10 @@ function shrinkImage(file, maxDim, quality){
       const s = Math.min(1, maxDim / Math.max(w, h));
       w = Math.max(1, Math.round(w*s)); h = Math.max(1, Math.round(h*s));
       const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-      cv.getContext("2d").drawImage(img, 0, 0, w, h);
-      cv.toBlob(b => resolve(b), "image/jpeg", quality || 0.8);
+      try{ cv.getContext("2d").drawImage(img, 0, 0, w, h); }catch(e){ done(null); return; }
+      cv.toBlob(b => done(b), "image/jpeg", quality || 0.8);
     };
-    img.onerror = () => { URL.revokeObjectURL(u); resolve(null); };
+    img.onerror = () => { URL.revokeObjectURL(u); done(null); };
     img.src = u;
   });
 }

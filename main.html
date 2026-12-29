@@ -588,6 +588,9 @@ const MAP = window.ML_PERM_MAP || {
           if (!btn) return;
           for (const [perm, href] of choices) { if (has(perm)) { btn.href = href; return; } }
         };
+        // An engineer's tile opens their own hours (view-only once the office enters
+        // them), so it is called what it is.
+        if (isFieldUser) { const tt = document.getElementById("Timesheets"); if (tt) tt.innerHTML = '<span class="emoji">⏱️</span> My hours'; }
         setHref("Timesheets",     [["FullAccess", "timesheets-admin.html"],     ["TimesheetAdmin", "timesheets-admin.html"], ["EngTimesheet", "engineer-timesheet.html"]]);
         setHref("Users",          [["Users", "users-admin.html"],              ["DeviceAdmin", "device-admin.html"]]);
         setHref("Projects",       [["Projects", "projects-live.html"],         ["ProjectsAdmin", "projects-live.html"]]);

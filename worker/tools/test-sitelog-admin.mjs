@@ -76,4 +76,27 @@ r = await call("eng", "/sitelog/set-site-companies", { siteName: "Site A", compa
 ok(r.status === 403, "needs SiteLog admin");
 r = await call("office", "/sitelog/set-site-companies", { siteName: "Nowhere", companies: ["DCI"] });
 ok(r.status === 400, "unknown site refused");
+
+// ── Wrong-PIN guard: guesses at the admin PIN are counted per address ──
+{
+  const api = await import("../src/routes/sitelog-api.js");
+  const pushes = [];
+  main.exec("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, tenant_id INTEGER, username TEXT, p256dh TEXT, auth TEXT, ua TEXT, created_at TEXT, last_ok TEXT)");
+  const hit = async (pin, ip, path = "/engineers") => {
+    const h = { "Origin": "https://site-log.co.uk" }; if (pin != null) h["x-admin-secret"] = pin; if (ip) h["CF-Connecting-IP"] = ip;
+    const res = await api.handle(new Request("https://api2.site-log.co.uk" + path, { headers: h }), env, { waitUntil(p) { pushes.push(p); } });
+    await Promise.all(pushes.splice(0));
+    return res.status;
+  };
+  ok(await hit("s3cret-test", "203.0.113.5") === 200, "the right PIN works");
+  let last = 0; for (let i = 0; i < 8; i++) last = await hit("000" + i, "203.0.113.9");
+  ok(last === 401, "a wrong PIN is refused (eight tries)");
+  ok(await hit("0009", "203.0.113.9") === 429, "the ninth try from that address is shut out");
+  ok(await hit("s3cret-test", "203.0.113.9") === 429, "…even with the right PIN, until the time is up");
+  ok(await hit("s3cret-test", "203.0.113.5") === 200, "another address is not affected");
+  ok(sl.prepare("SELECT COUNT(*) n FROM admin_fails WHERE ip='203.0.113.5'").get().n === 0, "a right PIN is never counted");
+  ok(await hit("wrong", "") === 401 && sl.prepare("SELECT COUNT(*) n FROM admin_fails WHERE ip=''").get().n === 0, "the portal's own calls (no visitor address) are never counted or shut out");
+  sl.prepare("UPDATE admin_fails SET at='2020-01-01T00:00:00.000Z' WHERE ip='203.0.113.9'").run();
+  ok(await hit("s3cret-test", "203.0.113.9") === 200, "after the wait, that address works again");
+}
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

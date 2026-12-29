@@ -330,6 +330,50 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
 - **Test:** `node worker/tools/test-auth-gates.mjs` (mock D1/R2, 21 cases) — run it
   after touching any of the above.
 
+## Access tightening and tidy-ups (29 Dec 2026, from the owner / engineer / office review)
+Jamie asked for a review "as me (the company owner)… from an engineer's perspective… also the office staff", then
+answered a list of choices. What was built in the first pass — where an older bullet disagrees, THIS BLOCK WINS.
+Tests: `test-two-factor.mjs`, `test-auth-sessions.mjs` (Users-permission block), `test-job-list-wall.mjs`,
+`test-sitelog-admin.mjs` (PIN block), `test-tasks.mjs` (reminder + email-task blocks).
+- **The live site is published by `.github/workflows/publish-site.yml`** — it copies the SITE files only (pages,
+  scripts, images) and refuses to publish if anything else is in the copy. It only deploys once GitHub → Settings →
+  Pages → Source is "GitHub Actions" (Jamie's switch); until then it checks the copy and stops green. `_redirects`
+  does the same job for the Cloudflare Pages copy of the repo. **Anything new that is not a page or an asset must be
+  added to the exclude list in that workflow.** The repository itself stays public (Jamie's choice, for now).
+- **Sign-in code = a NEW device only, directors included** (auth.js `needsLoginCode`): a device already registered to
+  the person (`devices`), or one they have proved with a code before (`login_devices`, written by `/auth/login-verify`
+  — needed because the owner is exempt from the device register), signs in with the password alone. The "Full Access =
+  a code on every login" rule is gone. Switched back ON live (`auth:twofactor:<tid>` enabled) once this build was live.
+  An account with no email address cannot receive a code — it is refused on a new device ("ask the office").
+- **The Users permission = everything except directors' business** (users.js `DIRECTOR_ONLY_PERMS` = FullAccess, Users,
+  TimesheetAdmin; `refuseDirectorTarget`). Without Full Access a Users holder cannot: give those three, change any of
+  their OWN permissions, edit / block / reset / delete / re-welcome a Full Access account, change an existing account's
+  staff type or client settings, or save the standard roles. users-admin.html greys the matching controls (`IS_FULL`).
+- **GET /sla/jobs is the office's list** (`sla.canSeeBoard` = `canSeeMoney`, or SLAAdmin and not field/client). Anyone
+  else gets only their own jobs that are already visible to them. **GET /holiday/calendar** = holiday admin, office, or
+  an office SLA admin. **Client logins have a server-side wall** (index.js `clientMayCall`, `CLIENT_ALLOWED`): `/auth`,
+  `/client`, `/compliance`, `/device`, `/theme`, `/prefs`, `/push`, `/notify`, `/audit/pageview` — everything else,
+  `/batch` included, is 403 for a client. **A new endpoint a client page needs must be added to that list.**
+- **SiteLog's old admin page keeps its PIN, with a lock** (sitelog-api.js `handle` wrapper, table `admin_fails` in the
+  SiteLog DB): 8 wrong PINs from one address in 15 minutes → that address is refused for 15 minutes and the owner is
+  pushed. The portal's own in-process calls carry no visitor address and are never counted.
+- **Morning task reminder** (`sweepTaskReminders`) goes only when something is NEW (added since yesterday morning), DUE
+  today, or has JUST gone overdue — never daily for old tasks; "Emails" tasks are left out (the email sync has its own
+  message). `/tasks/mine` + `/tasks/attention` read every completion in one query (`loadDoneMap`) — the home-page count
+  was the slowest call on the portal.
+- **Reply-to-email tasks** (`emailtasks.clearOldEmailTasks`, each sweep, ≤60 a run): a task whose email has left the
+  inbox window is ticked once a reply exists, and dropped (ticked) when the email is 30 days old with no reply. A new
+  message on the thread re-opens it as before.
+- **Job board:** `ageTag(j)` — amber "⏳ waiting N days" (no day booked since it arrived) or "⏳ booked N days ago" (its
+  day has gone, not finished) from 14 days, red from 30. **"Invoiced" is no longer offered** as a status (bulk menu,
+  chips, editor `sla-jobedit.js?v=38`, job card) — invoicing is tracked outside the board; the server still accepts it
+  and a job carrying it still shows it.
+- **Engineers' menu:** the Timesheets tile reads "My hours" for a field user. **Daily Labour** no longer says IN BUILD.
+- **Photo uploads never hang** on add-job / site-audit / site-folder (`shrinkImage` gives up after 8 s and sends the
+  original — the same rule as engineer-job.html).
+- **Decided, not built here:** Dot's and Jay's accounts stay as they are; Jamie ticks Labour Log himself; the repo stays
+  public; nothing among Quotes / Client Orders / Certificates to review is retired until Jamie says which.
+
 ## Pay rates and project money never reach an engineer (29 Dec 2026)
 Jamie: "stop it sending [the contract value] to engineers" and "I don't want engineers rates to be shown in the app
 either as I don't want them showing each other". **Rule: no pay rate (per hour, per day, pence a mile, overtime
@@ -445,10 +489,8 @@ Tests: `test-project-money.mjs` (12), and cases in `test-labour-money.mjs`, `tes
   logged — so every Full-Access user (a code on EVERY login) was stuck in a retry loop
   (Jamie, locked out 8 Nov). Fix: the `login_codes` row is written first, then the send
   fires via `ctx.waitUntil` and the response returns at once; a send failure no longer
-  returns 503 (a login endpoint must not hang on an email provider). **2FA is currently
-  TOGGLED OFF** (`auth:twofactor:1 = {"enabled":false}`, set 8 Nov to restore access)
-  — once the non-blocking build is confirmed live AND a code is confirmed to actually
-  reach jamie@mostlane.com, remove that row (or set `enabled:true`) to turn it back on.
+  returns 503 (a login endpoint must not hang on an email provider). **2FA was off from 8 Nov to 29 Dec 2026**
+  and is on again with the new-device-only rule — see "Access tightening and tidy-ups (29 Dec 2026)". Kill switch unchanged.
 - Passwords: salted PBKDF2 100k (`pbkdf2$100000$salt$hash`), legacy sha256
   auto-upgraded on login. NEVER paste plaintext into D1 — it won't work.
 - **Sessions last 90 days** (SESSION_TTL_HOURS default 2160). login.html

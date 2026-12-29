@@ -201,6 +201,42 @@ const login = (env, u, deviceId, extra = {}) => call(env, authRoutes, "POST", "/
   r = await call(env, users, "POST", "/users", { Username: "Eve Engineer", FirstName: "Eve", Email: "eve@x.test", Profile: Object.assign({}, eveForOlive.Profile, { hourlyRate: 19 }) }, { "X-Device-Id": "dev-v" }, olive.body.token);
   ok("…and can change one", prof("Eve Engineer").hourlyRate === 19, prof("Eve Engineer"));
   ok("Full Access sees everything", (await get(dee, "dev-e", "Finn Field")).Profile.dayRate === 150);
+
+  // ── The Users permission without Full Access: what it can and can't change ──
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS ux_up ON user_permissions(username, permission)");
+  const permOf = (n, k) => { const x = db.prepare("SELECT value FROM user_permissions WHERE username=? AND permission=?").get(n, k); return !!(x && x.value === 1); };
+  const post = (who, dev, path, body) => call(env, users, "POST", path, body, { "X-Device-Id": dev }, who.body.token);
+  const eve = extra => Object.assign({ Username: "Eve Engineer", FirstName: "Eve", Email: "eve@x.test" }, extra);
+  for (const k of ["FullAccess", "Users", "TimesheetAdmin"]) {
+    r = await post(olive, "dev-v", "/users", eve({ [k]: "Yes" }));
+    ok("a Users holder can't give " + k, r.status === 403 && !permOf("Eve Engineer", k), r.body);
+  }
+  r = await post(olive, "dev-v", "/users", eve({ Holiday: "Yes", FullAccess: "No", Users: "No", TimesheetAdmin: "No" }));
+  ok("…but can give an ordinary permission (the page sends the others as No)", r.status === 200 && permOf("Eve Engineer", "Holiday") && !permOf("Eve Engineer", "FullAccess"), r.body);
+  r = await post(olive, "dev-v", "/users", { Username: "Olive Office", FirstName: "Olive", Email: "olive@x.test", FullAccess: "Yes" });
+  ok("she can't give herself Full Access", r.status === 403 && !permOf("Olive Office", "FullAccess"), r.body);
+  r = await post(olive, "dev-v", "/users", { Username: "Olive Office", FirstName: "Olive", Email: "olive@x.test", Vehicles: "Yes", Users: "No" });
+  ok("…or change any of her own permissions (her details still save)", r.status === 200 && !permOf("Olive Office", "Vehicles") && permOf("Olive Office", "Users"), r.body);
+  r = await post(olive, "dev-v", "/users", { Username: "Dee Director", FirstName: "Dee", Email: "someone-else@x.test" });
+  ok("a director's account can't be edited", r.status === 403 && db.prepare("SELECT email FROM users WHERE username='Dee Director'").get().email === "dee@x.test", r.body);
+  r = await post(olive, "dev-v", "/users/reset-password", { username: "Dee Director", newPassword: "Whatever123" });
+  ok("…or have its password reset", r.status === 403, r.body);
+  r = await post(olive, "dev-v", "/users/block", { username: "Dee Director" });
+  ok("…or be blocked", r.status === 403 && db.prepare("SELECT status FROM users WHERE username='Dee Director'").get().status === "Active", r.body);
+  r = await post(olive, "dev-v", "/users/delete", { username: "Dee Director", confirmPassword: PW });
+  ok("…or be deleted", r.status === 403 && !!db.prepare("SELECT 1 x FROM users WHERE username='Dee Director'").get(), r.body);
+  r = await post(olive, "dev-v", "/users", eve({ Profile: Object.assign({}, prof("Eve Engineer"), { staffType: "office" }) }));
+  ok("an existing person's staff type stays as it is", r.status === 200 && prof("Eve Engineer").staffType === "field", prof("Eve Engineer"));
+  r = await post(olive, "dev-v", "/users/reorder", { order: [{ Username: "Eve Engineer", StaffType: "office", SortOrder: 3 }] });
+  ok("…through the staff re-order too (the order itself saves)", r.status === 200 && prof("Eve Engineer").staffType === "field" && prof("Eve Engineer").sortOrder === 3, prof("Eve Engineer"));
+  r = await post(olive, "dev-v", "/users", { Username: "Nia New", FirstName: "Nia", Email: "nia@x.test", SuppressWelcome: true, Profile: { staffType: "field" }, SLA: "Yes" });
+  ok("she can still add a new person", r.status === 200 && r.body.isNewUser && permOf("Nia New", "SLA") && prof("Nia New").staffType === "field", r.body);
+  r = await post(olive, "dev-v", "/users/reset-password", { username: "Nia New", newPassword: "Whatever123" });
+  ok("…and reset an ordinary person's password", r.status === 200, r.body);
+  r = await post(olive, "dev-v", "/users/presets", { presets: [] });
+  ok("role presets are a director's to change", r.status === 403, r.body);
+  r = await post(dee, "dev-e", "/users", eve({ Users: "Yes", Profile: Object.assign({}, prof("Eve Engineer"), { staffType: "office" }) }));
+  ok("a director can do all of it", r.status === 200 && permOf("Eve Engineer", "Users") && prof("Eve Engineer").staffType === "office", r.body);
 }
 { // ── Job export is no longer public; a signed link still opens ─────────────
   ok("GET /sla/jobs/{id}/export is not a public route", !isPublic("GET", "/sla/jobs/00028541/export") && !isPublic("GET", "/sla/jobs/x/export.pdf") && isSignedJobExport("/sla/jobs/x/export.pdf"));

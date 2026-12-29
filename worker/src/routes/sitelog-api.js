@@ -794,7 +794,58 @@ export async function logScan(env, row) {
 }
 const SCAN_KINDS = { "/scan": "scan", "/confirm-checkin": "sign_in", "/confirm-checkout": "sign_out" };
 
+// ── Wrong-PIN guard (29 Dec 2026) ───────────────────────────────────────────
+// The admin lock is a short PIN while the old admin page is still in use, so
+// wrong tries are counted per address: PIN_MAX_FAILS inside PIN_WINDOW_MIN
+// minutes shuts that address out for the rest of the window (even with the right
+// PIN), and the owner is told. Correct PINs and the portal's own calls never count.
+const PIN_MAX_FAILS = 8;
+const PIN_WINDOW_MIN = 15;
+let PIN_TABLE_READY = false;
+async function pinTable(env) {
+  if (PIN_TABLE_READY) return;
+  await env.SITELOG_DB.prepare("CREATE TABLE IF NOT EXISTS admin_fails (ip TEXT NOT NULL, at TEXT NOT NULL)").run();
+  await env.SITELOG_DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_fails ON admin_fails(ip, at)").run();
+  PIN_TABLE_READY = true;
+}
 export async function handle(request, env, ctx) {
+  const supplied = request.headers.get("x-admin-secret");
+  const authPath = new URL(request.url).pathname === "/admin-auth" && request.method === "POST";
+  const ip = request.headers.get("CF-Connecting-IP") || "";
+  if (!env.SITELOG_DB || !ip || (supplied == null && !authPath)) return handleLogged(request, env, ctx);
+  const since = new Date(Date.now() - PIN_WINDOW_MIN * 60000).toISOString();
+  try {
+    await pinTable(env);
+    const r = await env.SITELOG_DB.prepare("SELECT COUNT(*) AS n FROM admin_fails WHERE ip=? AND at>=?").bind(ip, since).first();
+    if (r && Number(r.n) >= PIN_MAX_FAILS) {
+      return new Response(JSON.stringify({ ok: false, error: "Too many wrong attempts. Wait " + PIN_WINDOW_MIN + " minutes and try again." }),
+        { status: 429, headers: { ...corsFor(request), "Content-Type": "application/json" } });
+    }
+  } catch (e) { /* the guard must never take the admin pages down */ }
+  const res = await handleLogged(request, env, ctx);
+  const secret = env.SITELOG_ADMIN_SECRET || "";
+  const wrong = (supplied != null && supplied !== "" && !constantTimeEqual(supplied, secret)) || (authPath && res.status === 401);
+  if (wrong) {
+    const note = (async () => {
+      try {
+        await env.SITELOG_DB.prepare("INSERT INTO admin_fails (ip, at) VALUES (?,?)").bind(ip, new Date().toISOString()).run();
+        await env.SITELOG_DB.prepare("DELETE FROM admin_fails WHERE at < ?").bind(new Date(Date.now() - 86400000).toISOString()).run();
+        const r = await env.SITELOG_DB.prepare("SELECT COUNT(*) AS n FROM admin_fails WHERE ip=? AND at>=?").bind(ip, since).first();
+        if (r && Number(r.n) === PIN_MAX_FAILS && env.DB) {
+          const { sendToUser } = await import("./push.js");
+          await sendToUser(env, 1, env.OWNER_USERNAME || "Jamie Line", {
+            title: "SiteLog admin: wrong PIN tried " + PIN_MAX_FAILS + " times",
+            body: "That address is shut out for " + PIN_WINDOW_MIN + " minutes. If it wasn't one of you, tell me.",
+            url: "/sitelog.html", tag: "sitelog-pin:" + new Date().toISOString().slice(0, 13)
+          });
+        }
+      } catch (e) {}
+    })();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(note); else await note;
+  }
+  return res;
+}
+async function handleLogged(request, env, ctx) {
   const u0 = new URL(request.url);
   const kind = SCAN_KINDS[u0.pathname];
   if (kind && request.method === "POST" && env.SITELOG_DB) {
