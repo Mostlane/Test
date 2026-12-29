@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>EICR Tracker</title>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <script src="docviewer.js?v=8"></script>
@@ -85,7 +85,7 @@
     <h1>⚡ EICR tracker</h1>
     <button class="hbtn" id="pasteBtn" type="button" title="Standard lines to copy onto a certificate">📝 Paste text</button>
     <a class="hbtn" href="/eicr-portal.html">📋 Compliance chart</a>
-    <a class="hbtn" href="/five-year-remedials.html" title="The previous 5-year pages">Old 5-year page</a>
+    <button class="hbtn" id="alexBtn" type="button" title="Items to discuss with Alex">📋 Alex list<span id="alexCount" hidden style="margin-left:6px;background:#fff;color:#003468;border-radius:999px;padding:0 7px;font-size:12px;"></span></button>
   </header>
   <div class="wrap">
     <div class="tabs" id="tabs"></div>
@@ -99,6 +99,13 @@
   </div>
 
   <div class="mback" id="mb"><div class="mcard" id="mc"></div></div>
+  <!-- Alex list: things to raise with Alex, ticked off as he sorts them (moved here from the old 5-year page). -->
+  <div class="mback" id="alexBack"><div class="mcard">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;"><h3>📋 Alex list</h3><button id="alexClose" type="button" style="border:none;background:none;font-size:24px;line-height:1;cursor:pointer;color:#64748b;">×</button></div>
+    <div style="color:#64748b;font-size:13px;">Items to discuss with Alex — tick them off as he sorts them.</div>
+    <div style="display:flex;gap:8px;margin:12px 0;"><input id="alexInput" placeholder="Add an item to discuss…" maxlength="500"><button id="alexAdd" type="button" style="border:none;background:#003468;color:#fff;border-radius:8px;padding:8px 14px;font:inherit;font-weight:700;cursor:pointer;">Add</button></div>
+    <div id="alexList"></div>
+  </div></div>
 
 <script>
 const API = window.MOSTLANE_API;
@@ -789,6 +796,46 @@ g("body").addEventListener("click", e => {
   const tr = e.target.closest("[data-open]"); if (tr) { const r = rowBy(tr.dataset.open); if (r) openDetail(r); }
 });
 load();
+
+/* ── Alex list — a shared checklist of items to discuss with Alex ── */
+let ALEX = [];
+const alexDay = s => { const d = new Date(s); return isNaN(d) ? "" : d.toLocaleDateString("en-GB", { day:"numeric", month:"short", year:"2-digit" }); };
+function renderAlex(){
+  const open = ALEX.filter(i => !i.done).length, c = document.getElementById("alexCount");
+  c.hidden = !open; c.textContent = open;
+  const box = document.getElementById("alexList");
+  if (!ALEX.length){ box.innerHTML = '<div style="color:#64748b;padding:10px 0;">Nothing on the list yet. Add anything you need to raise with Alex.</div>'; return; }
+  box.innerHTML = ALEX.slice().sort((a,b) => (a.done?1:0)-(b.done?1:0)).map(i => {
+    const meta = i.done ? (i.doneBy ? "done by "+esc(i.doneBy) : "done")+(i.doneAt ? " · "+alexDay(i.doneAt) : "")
+      : "added"+(i.addedBy ? " by "+esc(i.addedBy) : "")+(i.addedAt ? " · "+alexDay(i.addedAt) : "")+(i.storeCode||i.siteName ? " · "+esc([i.storeCode,i.siteName].filter(Boolean).join(" ")) : "");
+    return '<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid #eef2f7;'+(i.done?"opacity:.55;":"")+'">'
+      + '<input type="checkbox" data-ax-toggle="'+esc(i.id)+'"'+(i.done?" checked":"")+' style="width:20px;height:20px;margin-top:2px;flex:none;">'
+      + '<span style="flex:1;font-size:14px;'+(i.done?"text-decoration:line-through;":"")+'">'+esc(i.text)+'<span style="display:block;font-size:11.5px;color:#64748b;text-decoration:none;">'+meta+'</span></span>'
+      + '<button type="button" data-ax-del="'+esc(i.id)+'" title="Remove" style="border:none;background:none;cursor:pointer;font-size:15px;">🗑</button></div>';
+  }).join("");
+  box.querySelectorAll("[data-ax-toggle]").forEach(cb => cb.onchange = () => alexPost({ id: cb.dataset.axToggle, done: cb.checked }));
+  box.querySelectorAll("[data-ax-del]").forEach(b => b.onclick = async () => {
+    const ok = window.MLUI ? await MLUI.confirm("Remove this item?", { danger:true }) : confirm("Remove this item?");
+    if (ok) alexPost({ id: b.dataset.axDel, delete: true });
+  });
+}
+async function loadAlex(){ try { const d = await authFetch("/concerto/alex-list").then(r => r.json()); if (d && d.ok){ ALEX = d.items || []; renderAlex(); } } catch (e) {} }
+async function alexPost(payload){
+  try {
+    const d = await authFetch("/concerto/alex-list", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(payload) }).then(r => r.json());
+    if (d && d.ok){ ALEX = d.items || []; renderAlex(); } else alert((d && d.error) || "Couldn't update the list.");
+  } catch (e) { alert("Couldn't update the list — check your signal."); }
+}
+(function(){
+  const back = document.getElementById("alexBack");
+  document.getElementById("alexBtn").onclick = () => { back.classList.add("on"); loadAlex(); document.getElementById("alexInput").focus(); };
+  document.getElementById("alexClose").onclick = () => back.classList.remove("on");
+  back.onclick = e => { if (e.target === back) back.classList.remove("on"); };
+  const add = () => { const el = document.getElementById("alexInput"), v = el.value.trim(); if (!v) return; el.value = ""; alexPost({ add: v }); };
+  document.getElementById("alexAdd").onclick = add;
+  document.getElementById("alexInput").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); add(); } });
+  loadAlex();
+})();
 </script>
 </body>
 </html>

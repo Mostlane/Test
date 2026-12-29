@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <meta charset="utf-8"/>
   <title>Mostlane • Site Manager</title>
@@ -205,7 +205,7 @@
     <div class="title">Site Manager</div>
     <button class="btn outline" id="btnTidy" type="button" style="display:none">🧹 Tidy &amp; merge</button>
     <a class="btn outline" id="btnArrival" href="site-arrival.html" style="display:none">📋 Visitor arrival &amp; docs</a>
-    <a class="btn outline" href="job-costing.html">📊 Job costing</a>
+    <a class="btn outline" href="job-costs.html" id="jobCostsLink" style="display:none">💷 Job costs</a>
   </div>
   <div class="controls">
         <div class="tabs">
@@ -1400,6 +1400,8 @@ btnRecalc.onclick = async () => {
   // Visitor arrival & documents (SiteLog) — Full Access only, matching that page.
   var btnArrivalEl=document.getElementById("btnArrival");
   if(btnArrivalEl && TIDY_PERMS.FullAccess==="Yes"){ btnArrivalEl.style.display=""; }
+  // Job costs is a directors' page.
+  var jcl=document.getElementById("jobCostsLink"); if(jcl && TIDY_PERMS.FullAccess==="Yes") jcl.style.display="";
 
   async function loadCandidates(){
     var host=document.getElementById("candList"); host.textContent="Loading…";

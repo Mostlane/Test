@@ -1233,7 +1233,7 @@ export async function upsertFiveYearFromJob(env, tid, job, opts) {
   try {
     const body = `${siteName || store}: ${rems.length} remedial${rems.length === 1 ? "" : "s"} to review — quote the client.`;
     await sendToPermission(env, tid, ["FullAccess", "SLAAdmin", "Compliance"],
-      { title: "⚡ 5-Year remedials to review", body, url: "/five-year-remedials.html", tag: "fyr-review:" + id }, null, true);
+      { title: "⚡ 5-Year remedials to review", body, url: "/eicr-tracker.html", tag: "fyr-review:" + id }, null, true);
   } catch {}
 }
 

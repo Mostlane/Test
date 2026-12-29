@@ -410,5 +410,65 @@ const cnt = sq.prepare("SELECT COUNT(*) c FROM sla_jobs WHERE id LIKE 'tm:%'").g
 sw = await tomorrow.sweepTomorrow(env, 1);
 ok("switched off again: nothing more is made", sw.off === true && sq.prepare("SELECT COUNT(*) c FROM sla_jobs WHERE id LIKE 'tm:%' AND json_extract(data,'$.tomorrow.day')>'2027-01-18'").get().c === 0, cnt);
 
+/* ═════════════ 14. Project days close themselves at night ═════════════ */
+{ const MON = "2027-01-18", TUE2 = "2027-01-19", SAT = "2027-01-16";
+  sq.exec("DELETE FROM sla_jobs");
+  const pj = (id, extra) => mkJob(Object.assign({ id, siteCode: "P0801", siteName: "Alpha Works", storeType: "projects", projectId: "PRJ-A", assignedEngineers: ["Pia Project"], scheduledAt: at(MON, "08:00"), scheduledEnd: at(MON, "16:00") }, extra || {}));
+  await pj("PD-never");                                                             // booked yesterday, never opened
+  await pj("PD-open", { assignedEngineers: ["Finn Follow"] });                     // opened and left In Progress
+  { const j = job("PD-open"); j.status = "In Progress"; (j.statusHistory ||= []).push({ status: "In Progress", at: at(MON, "08:10"), by: "Finn Follow" }); await sla.saveJob(env, 1, j);
+    sq.prepare("INSERT INTO job_time_segments (tenant_id,username,job_id,started_at,kind) VALUES (1,'Finn Follow','PD-open',?,'onsite')").run(at(MON, "08:10")); }
+  await pj("PD-skip", { seriesId: "S1", seriesSkipped: true, assignedEngineers: ["Rex Reactive"] });   // a drip day that stepped aside
+  await pj("PD-inuse", { scheduledAt: at(SAT, "08:00"), scheduledEnd: at(SAT, "16:00"), assignedEngineers: ["Lee Lead"] });   // old booking, worked on today
+  sq.prepare("INSERT INTO job_time_segments (tenant_id,username,job_id,started_at,ended_at,kind) VALUES (1,'Lee Lead','PD-inuse',?,?,'onsite')").run(at(TUE2, "09:00"), at(TUE2, "15:00"));
+  await pj("PD-hold", { status: "On Hold" });                                       // parked by the office
+  await pj("PD-today", { scheduledAt: at(TUE2, "08:00"), scheduledEnd: at(TUE2, "16:00") });
+  await pj("PD-next", { scheduledAt: at("2027-01-20", "08:00"), scheduledEnd: at("2027-01-20", "16:00") });
+  await pj("PD-long", { scheduledEnd: at("2027-01-21", "16:00") });                 // one job spanning several days
+  await pj("PD-sign", { requiresSignature: true });                                 // the office ticked "needs a signature"
+  await pj("PD-list", { auditItems: [{ id: "i1", text: "Snag one" }] });           // a snag list
+  await mkJob({ id: "RX-late", reference: "88888/1", siteCode: "0108", siteName: "Late Store", priority: "Priority 3", assignedEngineers: ["Rex Reactive"], scheduledAt: at(MON, "09:00") });
+  await mkJob({ id: "tm:pia.project:2027-01-10", siteCode: "P0801", siteName: "Alpha Works", storeType: "projects", projectId: "PRJ-A", assignedEngineers: ["Pia Project"], scheduledAt: at("2027-01-10", "08:00"), fallback: true, tomorrow: { day: "2027-01-10" } });
+
+  setNow(at(TUE2, "19:30"));
+  let r = await tomorrow.sweepProjectDays(env, 1);
+  ok("project days: nothing happens before 8pm", r.skipped === "early" && job("PD-never").status === "Scheduled", r);
+  setNow(at(TUE2, "20:05"));
+  r = await tomorrow.sweepProjectDays(env, 1);
+  ok("never opened → Closed (still on the scheduler, greyed)", job("PD-never").status === "Closed Jobs" && /Nobody opened/.test(JSON.stringify(job("PD-never").events)), job("PD-never").status);
+  ok("opened and left running → Complete, its clock stopped", job("PD-open").status === "Complete"
+    && !sq.prepare("SELECT 1 FROM job_time_segments WHERE job_id='PD-open' AND ended_at IS NULL").get()
+    && sq.prepare("SELECT auto_closed a FROM job_time_segments WHERE job_id='PD-open'").get().a === 1, job("PD-open").status);
+  ok("a drip day that stepped aside and was never opened is removed", job("PD-skip") === null);
+  ok("an older job somebody worked on today is left alone", job("PD-inuse").status === "Scheduled");
+  ok("a job the office parked is left alone", job("PD-hold").status === "On Hold");
+  ok("today's job closes tonight", job("PD-today").status === "Closed Jobs");
+  ok("a job for a later day is untouched", job("PD-next").status === "Scheduled");
+  ok("a job still running over later days is untouched", job("PD-long").status === "Scheduled");
+  ok("a reactive job is never closed this way", job("RX-late").status === "Scheduled");
+  ok("a project job that needs a signature, or has a checklist, is left for a person", job("PD-sign").status === "Scheduled" && job("PD-list").status === "Scheduled", [job("PD-sign").status, job("PD-list").status]);
+  ok("Tomorrow's own day jobs are not this sweep's", job("tm:pia.project:2027-01-10").status === "Scheduled");
+  ok("the reply counts what it did", r.closed === 2 && r.completed === 1 && r.removed === 1 && r.left === 0, r);
+  await pj("PD-again");
+  r = await tomorrow.sweepProjectDays(env, 1);
+  ok("it runs once a night", r.skipped === "done" && job("PD-again").status === "Scheduled", r);
+  setNow(at("2027-01-20", "20:05"));
+  r = await tomorrow.sweepProjectDays(env, 1);
+  ok("next night: yesterday's leftovers close; the job worked on yesterday is still left alone",
+    job("PD-again").status === "Closed Jobs" && job("PD-inuse").status === "Scheduled" && job("PD-next").status === "Closed Jobs" && job("PD-long").status === "Scheduled", [job("PD-inuse").status, job("PD-next").status, r]);
+  // a backlog clears a batch at a time
+  for (let i = 0; i < 30; i++) await pj("PB" + i, { scheduledAt: at("2027-01-05", "08:00"), scheduledEnd: at("2027-01-05", "16:00") });
+  setNow(at("2027-01-21", "20:05"));
+  r = await tomorrow.sweepProjectDays(env, 1);
+  const leftOpen = () => sq.prepare("SELECT COUNT(*) c FROM sla_jobs WHERE id LIKE 'PB%' AND status='Scheduled'").get().c;
+  ok("a backlog: 25 a run, the rest on the next tick", r.left > 0 && leftOpen() >= 5 && leftOpen() <= 6, { r, left: leftOpen() });
+  r = await tomorrow.sweepProjectDays(env, 1);
+  ok("…and the second run finishes it", r.left === 0 && leftOpen() === 0, { r, left: leftOpen() });
+  ok("three days on, the rolling job is still open…", job("PD-inuse").status === "Scheduled");
+  setNow(at("2027-01-23", "20:05"));
+  r = await tomorrow.sweepProjectDays(env, 1);
+  ok("…and once it has gone quiet it closes as Complete (time was recorded on it)", job("PD-inuse").status === "Complete", [job("PD-inuse").status, r]);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

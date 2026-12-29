@@ -695,6 +695,98 @@ async function tidyDayJobs(env, tid, now) {
   }
   return { closed };
 }
+// ── Project day jobs close themselves at night (29 Dec 2026) ─────────────────
+// A project job is a day's work on a project: it needs no paperwork, so nobody
+// ever closed one, and hundreds sat at "Scheduled" for months. From 20:00 each
+// night, any project job whose booked day is over is closed:
+//   • opened by an engineer (a status tap / recorded time) → Complete;
+//   • never opened → Closed Jobs (greyed on the scheduler — where they were planned);
+//   • a drip / standby day that stepped aside for other work and was never
+//     opened → removed (it was never anyone's day).
+// Left alone: a "rolling" job — booked for an earlier day but worked on since, within
+// the last PD_INUSE_DAYS days (the gap covers a weekend; it closes the first night it
+// has gone quiet), a job somebody must finish by hand (needsAPerson), anything parked (On Hold…)
+// or in an office category, college and van-appointment jobs, and the Tomorrow
+// day jobs (they have their own tidy above). At most PD_BATCH a run, so a backlog
+// clears over a few five-minute ticks instead of one long one.
+const PD_BATCH = 25, PD_INUSE_DAYS = 3, PD_LIVE = new Set(["scheduled", "travelling", "in progress"]);
+// A project job somebody must finish by hand is never closed for them: one with a
+// requirement ticked (risk assessment, signature, photo, note), a checklist, its
+// own certificate or record, or one passed to a subcontractor.
+const needsAPerson = j => !!(j.requiresRA || j.requiresSignature || j.requiresPhoto || j.requiresNote
+  || j.siteAudit || (Array.isArray(j.auditItems) && j.auditItems.length)
+  || j.firestopping || j.elecTest || j.emTest || j.pat || j.pumpMaintenance || j.subcontract);
+export async function sweepProjectDays(env, tid = 1, nowArg) {
+  const now = nowArg || S.londonNow();
+  if (now.hour < CLOSE_HOUR) return { skipped: "early" };
+  const key = `sla:projdays:${tid}`;
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, key).first();
+    if (row && row.value === now.date) return { skipped: "done" };
+  } catch {}
+  const today = now.date;
+  const jobs = (await windowJobs(env, tid, addDays(today, -400), today)).filter(j =>
+    (S.jobIsProject(j) || j.projectId) && !String(j.id || "").startsWith("tm:") && !j.college && !j.fleetRenewal
+    && PD_LIVE.has(lc(j.status)) && !needsAPerson(j));
+  // The last day anybody recorded time on each job, over the last few days (one indexed read).
+  const lastUsed = new Map();
+  try {
+    const [ty, tm2, td] = addDays(today, -PD_INUSE_DAYS).split("-").map(Number);
+    const since = new Date(S.londonInstant(ty, tm2, td, 0, 0)).toISOString();
+    const rows = (await env.DB.prepare("SELECT job_id, MAX(started_at) AS last FROM job_time_segments WHERE tenant_id=? AND started_at>=? GROUP BY job_id").bind(tid, since).all()).results || [];
+    for (const r of rows) lastUsed.set(r.job_id, londonDay(r.last));
+  } catch {}
+  const endDay = j => {
+    let d = londonDay(j.scheduledEnd || j.scheduledAt) || londonDay(j.scheduledAt);
+    for (const s of Object.values(j.engSchedule || {})) { const x = londonDay((s && (s.scheduledEnd || s.scheduledAt)) || ""); if (x && x > d) d = x; }
+    return d;
+  };
+  // "Rolling" = worked on, lately, on a day AFTER the one it was booked for.
+  const rolling = (j, d) => { const u = lastUsed.get(j.id); return !!u && u > d; };
+  const due = jobs.filter(j => { const d = endDay(j); return d && (d < today ? !rolling(j, d) : d === today); });
+  const out = { closed: 0, completed: 0, removed: 0, left: Math.max(0, due.length - PD_BATCH) };
+  const batch = due.slice(0, PD_BATCH);
+  // Time recorded against a job counts as "opened", whatever its status says.
+  const timed = new Set();
+  if (batch.length) {
+    try {
+      const rows = (await env.DB.prepare(`SELECT DISTINCT job_id FROM job_time_segments WHERE tenant_id=? AND job_id IN (${batch.map(() => "?").join(",")})`).bind(tid, ...batch.map(j => j.id)).all()).results || [];
+      for (const r of rows) timed.add(r.job_id);
+    } catch {}
+  }
+  for (const j of batch) {
+    const at = new Date().toISOString();
+    const started = timed.has(j.id) || S.assignedList(j).some(a => S.autoJobStarted(j, S.normId(a)))
+      || (j.statusHistory || []).some(h => PD_LIVE.has(lc(h && h.status)) && lc(h.status) !== "scheduled");
+    if ((j.seriesSkipped) && !started) {
+      await env.DB.prepare("DELETE FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, j.id).run();
+      out.removed++; continue;
+    }
+    const to = started ? "Complete" : "Closed Jobs";
+    j.status = to; j.updatedAt = at; j.closedAt = j.closedAt || at;
+    if (j.engStatus) for (const k of Object.keys(j.engStatus)) j.engStatus[k] = { status: to, at, by: "auto" };
+    (j.statusHistory ||= []).push({ status: to, at, by: "auto" });
+    (j.events ||= []).push({ at, by: "system", type: "note", note: started ? "Project day — closed by itself once the day was over." : "Project day — closed by itself. Nobody opened it." });
+    await S.saveJob(env, tid, j);
+    // A clock left running stops the way a forgotten one always has: about 7pm on
+    // the day it started (or an hour after it started), never later than now — and
+    // it is marked, so Daily Labour asks for the real finish instead of trusting it.
+    try {
+      const open = (await env.DB.prepare("SELECT id, started_at FROM job_time_segments WHERE tenant_id=? AND job_id=? AND ended_at IS NULL").bind(tid, j.id).all()).results || [];
+      for (const s of open) {
+        const plus1 = Date.parse(s.started_at) + 3600000, seven = Date.parse(londonDay(s.started_at) + "T18:00:00Z");
+        const end = new Date(Math.min(Date.parse(at), Math.max(plus1, seven || plus1))).toISOString();
+        await env.DB.prepare("UPDATE job_time_segments SET ended_at=?, auto_closed=1 WHERE id=? AND tenant_id=?").bind(end, s.id, tid).run();
+      }
+    } catch {}
+    if (started) out.completed++; else out.closed++;
+  }
+  if (!out.left) {
+    try { await env.DB.prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, key, today).run(); } catch {}
+  }
+  return out;
+}
+
 function lateDue(now, working) {
   const m = now.minute, h = now.hour;
   return working ? (h >= 17 && h < 22 && (m < 5 || (m >= 30 && m < 35))) : (h >= 8 && h <= 20 && m < 5);

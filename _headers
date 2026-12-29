@@ -273,3 +273,5 @@
   Cache-Control: no-cache
 /fleet-nearest.js
   Cache-Control: no-cache
+/today.html
+  Cache-Control: no-cache

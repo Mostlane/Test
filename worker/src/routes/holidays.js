@@ -412,17 +412,27 @@ export async function handle(request, env, ctx, url, sess) {
     if (half) days = 0.5;
     // Warn (don't block) if this clashes with a booking already on the calendar.
     const clashes = await overlappingBookings(user, start, end, null);
+    // A self-employed person has no paid holiday: their time off is recorded as
+    // Unpaid whatever was picked, so it shows on the calendar and the scheduler
+    // without touching an allowance or pay. ("Other" is left as it is.)
+    let reqType = body.type || null, selfEmp = false;
+    try {
+      const er = await env.DB.prepare("SELECT employment_type FROM users WHERE tenant_id=? AND username=?").bind(tenantId, user).first();
+      selfEmp = /self/i.test(String((er && er.employment_type) || ""));
+    } catch {}
+    if (selfEmp && reqType !== "Other") reqType = "Unpaid";
     await db.prepare(`
       INSERT INTO holidays (tenant_id, id, engineer, username, year, start_date, end_date, days, half, type, notes, status, submitted_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,'Pending',?)
-    `).bind(db.tenantId, id, user.replace(".", " "), user, year, start, end, days, half, body.type || null, note, new Date().toISOString()).run();
+    `).bind(db.tenantId, id, user.replace(".", " "), user, year, start, end, days, half, reqType, note, new Date().toISOString()).run();
     await logAction(id, "Submitted", user);
     ctx?.waitUntil(sendToPermission(env, tenantId, ["FullAccess", "HolidayAdmin"], {
       title: "Holiday request",
       body: `${user.replace(".", " ")} requested ${days} day(s) off (${start} → ${end}).`,
       url: "/holiday-admin.html", tag: "holiday-admin:" + id, actionable: true
     }, user));
-    return json({ success: true, id, warning: overlapWarning(clashes) || undefined });
+    return json({ success: true, id, warning: overlapWarning(clashes) || undefined,
+      note: selfEmp && reqType === "Unpaid" ? "Sent. As you're self-employed this is recorded as unpaid time off." : undefined });
   }
 
   // POST /holiday/cancel  (engineer self-cancel — Pending or Approved).
@@ -606,7 +616,15 @@ export async function handle(request, env, ctx, url, sess) {
       const bookedJobs = await jobsBookedInLeaveRange(env, tenantId, record.username, record.start, record.end);
       if (bookedJobs.length) return json({ clash: true, jobs: bookedJobs });
     }
-    const newType = ["Holiday", "Unpaid", "Other"].includes(body.type) ? body.type : null;
+    let newType = ["Holiday", "Unpaid", "Other"].includes(body.type) ? body.type : null;
+    // A self-employed person's time off is never paid holiday — approving it "as
+    // Holiday" (or an old request still typed Holiday) records it as Unpaid.
+    if (status === "Approved" && (newType === "Holiday" || (!newType && (record.type || "Holiday") === "Holiday"))) {
+      try {
+        const er = await env.DB.prepare("SELECT employment_type FROM users WHERE tenant_id=? AND username=?").bind(tenantId, record.username).first();
+        if (/self/i.test(String((er && er.employment_type) || ""))) newType = "Unpaid";
+      } catch {}
+    }
     await db.prepare(
       "UPDATE holidays SET status=?, approved_by=?, decision_at=?, type=COALESCE(?, type) WHERE tenant_id=? AND id=?"
     ).bind(status, user, new Date().toISOString(), newType, db.tenantId, id).run();

@@ -286,6 +286,23 @@ async function computeDriverChecks(db) {
   }).sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : (a.status === "due" ? -1 : 1)));
 }
 
+// How many drivers (active, with a van) still need THIS month's licence check.
+// A lean count for the monthly office reminder — it reads no personal details.
+export async function driverChecksDue(env, tid) {
+  const users = ((await env.DB.prepare(
+    "SELECT username, status FROM users WHERE tenant_id=? AND vehicle_assigned IS NOT NULL AND TRIM(vehicle_assigned)<>''"
+  ).bind(tid).all()).results || []).filter(u => { const s = String(u.status || "").trim().toLowerCase(); return s === "" || s === "active"; });
+  const month = todayISO().slice(0, 7);
+  const done = new Set();
+  try {
+    const rows = (await env.DB.prepare(
+      "SELECT DISTINCT username FROM staff_records WHERE tenant_id=? AND kind='licence_check' AND substr(issued,1,7)=?"
+    ).bind(tid, month).all()).results || [];
+    for (const r of rows) done.add(r.username);
+  } catch {}
+  return { total: users.length, due: users.filter(u => !done.has(u.username)).length };
+}
+
 export async function handle(request, env, ctx, url, sess) {
   const path = url.pathname;
   const method = request.method.toUpperCase();

@@ -1,107 +1,14 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
-  <script src="auth.js"></script>
-  <title>Check In / Out</title>
+  <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-
-  <style>
-    /* 🔒 GLOBAL RESET */
-    * {
-      box-sizing: border-box;
-    }
-
-    html, body {
-      height: 100%;
-      margin: 0;
-    }
-
-    body.index-body {
-      font-family: "Segoe UI", sans-serif;
-      background: #e6e8eb  no-repeat center center fixed;
-      background-size: 180%;
-      overflow-x: hidden;
-
-      /* TRUE CENTERING */
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .content-box {
-      background: rgba(255, 255, 255, 0.65);
-      padding: 36px 24px;
-      width: 92%;
-      max-width: 420px;
-      border-radius: 14px;
-      box-shadow: 0 6px 20px rgba(0,0,0,0.08);
-
-      text-align: center;
-    }
-
-    .content-box img {
-      display: block;
-      width: 150px;
-      max-width: 60%;
-      margin: 0 auto 24px;
-    }
-
-    h1 {
-      margin: 0 0 28px;
-      background-color: rgba(0, 74, 153, 0.65);
-      color: white;
-      padding: 14px 20px;
-      border-radius: 10px;
-      font-size: 22px;
-      font-weight: bold;
-    }
-
-    a.button {
-      display: block;
-      width: 100%;
-      padding: 15px 20px;
-      margin: 12px 0;
-      font-size: 17px;
-
-      background-color: rgba(0, 74, 153, 0.75);
-      color: white;
-      text-decoration: none;
-      border-radius: 8px;
-
-      transition: background-color 0.15s ease;
-    }
-
-    a.button:hover {
-      background-color: rgba(0, 74, 153, 0.9);
-    }
-
-    /* 📱 SMALL PHONES */
-    @media (max-width: 400px) {
-      .content-box {
-        padding: 28px 18px;
-      }
-
-      h1 {
-        font-size: 20px;
-        padding: 12px 16px;
-      }
-    }
-  </style>
+  <title>Mostlane Portal</title>
+  <!-- The site's front door: straight to the menu (which sends anyone not signed in to the login page). -->
+  <meta http-equiv="refresh" content="0; url=/main.html">
+  <script>location.replace("/main.html");</script>
 </head>
-
-<body class="index-body">
-
-  <div class="content-box">
-    <img src="mostlane-logo.jpg" alt="Mostlane Logo">
-
-    <h1>Check In / Out</h1>
-
-    <a class="button" href="checkin.html">Check In</a>
-    <a class="button" href="checkout.html">Check Out</a>
-    <a class="button" href="timesheet-locked.html">Timesheets</a>
-    <a class="button" href="main.html">Main Menu</a>
-  </div>
-
+<body style="font-family:'Segoe UI',sans-serif;padding:24px;">
+  <a href="/main.html">Open the Mostlane Portal</a>
 </body>
 </html>

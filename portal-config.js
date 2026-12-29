@@ -1225,6 +1225,7 @@
       var NAV = [
         { title: "Operations", items: [
           { label: "Home", href: "main.html", icon: "home", always: true, match: ["main.html", ""] },
+          { label: "Today", href: "today.html", icon: "gauge", perms: ["__fullOnly"], match: ["today.html"] },
           { label: "SLA / Jobs", href: "sla-main.html?reset=1", icon: "jobs", perms: ["SLA", "SLAAdmin"], match: ["sla-menu.html", "sla-main.html", "job-view.html", "sla-settings.html", "sla-scheduler.html", "engineer-jobs.html", "add-job.html"] },
           { label: "Where's everyone", href: "engineers-live.html", icon: "jobs", perms: ["SLAAdmin", "WhereEveryone"], match: ["engineers-live.html"] },
           { label: "Sites", href: "sites.html", icon: "sites", perms: ["Sites", "AddSite"] },
@@ -1245,7 +1246,6 @@
           { label: "My Hours", href: "office-my-hours.html", icon: "clock", perms: ["OfficeClock", "OfficeTimesheet"] },
           { label: "Holiday", href: "holiday.html", icon: "holiday", perms: ["Holiday"] },
           { label: "Holiday Admin", href: "holiday-admin.html", icon: "holidayAdmin", perms: ["HolidayAdmin"], match: ["holiday-admin.html", "holiday-config.html"] },
-          { label: "Hours Dashboard", href: "hours-dashboard-simple-v2.html", icon: "gauge", perms: ["HoursDashboard"] },
           // Daily Labour — directors (Full Access sees everything) + holders of the LabourLog permission (main.html tile id LabourLog).
           { label: "Daily Labour", href: "labour-log.html", icon: "clock", perms: ["LabourLog"], match: ["labour-log.html"] },
           // Labour Planning unlinked on request (legacy, unused) — page file kept.
@@ -1271,7 +1271,7 @@
           { label: "CPD Training", href: "cpd.html", icon: "forms", perms: ["CPD"], match: ["cpd.html", "cpd-admin.html"] },
           { label: "Programmes", href: "programmes.html", icon: "chart", perms: ["Programmes"], match: ["programmes.html", "programme-edit.html"] },
           { label: "Valuations", href: "valuations.html", icon: "chart", perms: ["Valuations"], match: ["valuations.html", "valuation-edit.html"] },
-          { label: "Settings", href: "settings.html", icon: "settings", perms: ["__fullOnly"] },
+          { label: "System settings", href: "settings.html", icon: "settings", perms: ["__fullOnly"] },
           { label: "My Documents", href: "my-documents.html", icon: "forms", always: true, match: ["my-documents.html"] },
           { label: "Settings", href: "personalise.html", icon: "paint", always: true, match: ["personalise.html", "theme.html"] },
           { label: "Help & guides", href: "help.html", icon: "help", always: true },
@@ -2111,6 +2111,55 @@
       window.mlRemedialCheck = check;        // let cert-review re-pop right after finalising
       check();
       setInterval(check, 15 * 60 * 1000);   // re-pop when a 4h snooze expires
+    } catch (e) {}
+  })();
+
+  // ── "Turn on notifications" — asked once a day until they are on (29 Dec 2026) ──
+  // Jobs, changes to the day and messages all arrive as notifications; a phone
+  // with them off misses the lot. Anyone signed in whose device has them off is
+  // asked once a day, with "Not today". Skipped where the device can't have them
+  // (no push support), for client logins, while viewing as someone else, and on
+  // the sign-in / signing pages.
+  (function notifyNudge() {
+    try {
+      try { if (window.self !== window.top) return; } catch (e) { return; }
+      var page = (location.pathname.split("/").pop() || "").toLowerCase();
+      var SKIP = ["login.html", "onboard.html", "confirmation.html", "forgot-password.html", "reset-password.html",
+        "change-password.html", "hash.html", "notifications.html", "memo-sign.html", "document-sign.html",
+        "hs-sign.html", "programme-view.html", "install.html", "offline.html", "index.html", ""];
+      if (SKIP.indexOf(page) !== -1) return;
+      if (!localStorage.getItem(TOKEN_KEY)) return;
+      if (typeof mlIsClientUser === "function" && mlIsClientUser()) return;
+      if (localStorage.getItem("mostlaneViewAsReal")) return;
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+      var KEY = "mlNotifyAsked", today = "";
+      try { today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" }); } catch (e) { today = new Date().toISOString().slice(0, 10); }
+      if (localStorage.getItem(KEY) === today) return;
+      var isOn = function () {
+        if (Notification.permission !== "granted") return Promise.resolve(false);
+        return navigator.serviceWorker.getRegistration()
+          .then(function (r) { return r ? r.pushManager.getSubscription() : null; })
+          .then(function (s) { return !!s; })
+          .catch(function () { return true; });   // can't tell → don't nag
+      };
+      var show = function () {
+        if (document.getElementById("mlNotifyNudge")) return;
+        var ov = document.createElement("div");
+        ov.id = "mlNotifyNudge";
+        ov.style.cssText = "position:fixed;inset:0;z-index:9500;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;padding:16px;";
+        ov.innerHTML = '<div style="background:#fff;border-radius:16px;max-width:420px;width:100%;padding:20px 18px 16px;box-shadow:0 20px 50px rgba(0,0,0,.3);font-family:Segoe UI,system-ui,sans-serif;">'
+          + '<div style="font-size:19px;font-weight:800;color:#003468;margin-bottom:6px;">🔔 Notifications are off on this device</div>'
+          + '<div style="font-size:14.5px;line-height:1.45;color:#334155;">New jobs, changes to your day and messages from the office all arrive as notifications. With them off you only find out when you open the portal.</div>'
+          + '<button id="mlNotifyOn" type="button" style="display:block;width:100%;margin-top:14px;padding:13px;border:none;border-radius:11px;background:#003468;color:#fff;font:700 16px Segoe UI,system-ui,sans-serif;cursor:pointer;">Turn them on</button>'
+          + '<button id="mlNotifyNo" type="button" style="display:block;width:100%;margin-top:8px;padding:11px;border:none;border-radius:11px;background:#eef2f7;color:#334155;font:600 15px Segoe UI,system-ui,sans-serif;cursor:pointer;">Not today</button>'
+          + '</div>';
+        document.body.appendChild(ov);
+        var done = function () { try { localStorage.setItem(KEY, today); } catch (e) {} };
+        document.getElementById("mlNotifyNo").onclick = function () { done(); ov.remove(); };
+        document.getElementById("mlNotifyOn").onclick = function () { done(); location.href = "/notifications.html"; };
+      };
+      var go = function () { setTimeout(function () { isOn().then(function (on) { if (!on) show(); }); }, 2500); };
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
     } catch (e) {}
   })();
 

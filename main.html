@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <script src="/van-check-gate.js?v=4"></script>
   <script src="/timesheet-gate.js?v=1"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
@@ -66,6 +66,13 @@ html, body {
     .full-width {
       grid-column: span 2 !important;
     }
+    /* Section headings on a long menu */
+    .menu-grid .sec-h {
+      grid-column: 1 / -1; justify-self: start; margin: 10px 0 -2px;
+      font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      color: #003468; background: rgba(255,255,255,.86); border-radius: 999px; padding: 4px 12px;
+    }
+    .menu-grid .sec-h:first-child { margin-top: 0; }
     @media (min-width: 800px) {
       .full-width {
         grid-column: span 3 !important;
@@ -339,8 +346,9 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
   </script>
 
   <div class="menu-grid" id="menuGrid">
+    <!-- Directors' one screen: what is waiting, who is where, what is stuck. -->
+    <a class="button" href="today.html" id="Today"><span class="emoji">📅</span> Today</a>
     
-    <a class="button" href="index.html" id="CheckInOut"><span class="emoji">🕒</span> Check In / Out</a>
     <!-- ONE Timesheets tile (Sep 2026): office/admins land on Engineer Timesheets,
          an engineer on My Timesheet — setHref routes it per person. -->
     <a class="button" href="timesheets-admin.html" id="Timesheets"><span class="emoji">⏱️</span> Timesheets</a>
@@ -351,25 +359,18 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <a class="button" href="cctv.html" id="CCTV"><span class="emoji">📹</span> CCTV Wall</a>
     <a class="button" href="yard-gate.html" id="YardGate"><span class="emoji">🚧</span> Yard Gate</a>
     <a class="button" href="holiday.html" id="Holiday"><span class="emoji">🌴</span> Holiday</a>
-    <a class="button" href="engineers-hours-menu.html" id="EngineersHoursMenu"><span class="emoji">🛠️</span> Engineers Hours Menu</a>
     <a class="button" href="sites.html" id="Sites"><span class="emoji">📍</span> Manage Sites</a>
     <a class="button" href="customers.html" id="Customers"><span class="emoji">🏢</span> Customers</a>
     <a class="button" href="#" id="HSPlan"><span class="emoji">🦺</span> H&amp;S Plans</a>
     <a class="button" href="po.html" id="PurchaseOrders2"><span class="emoji">🧾</span> PO System</a>
     <a class="button" href="sitelog.html" id="SiteLog"><span class="emoji">📍</span> SiteLog</a>
     <a class="button" href="my-assets.html" id="Assets"><span class="emoji">⚙️</span> Plant & Equipment</a>
-    <!-- Unlinked on request (legacy, unused). Page file kept — uncomment to restore.
-    <a class="button" href="timesheet-admin.html" id="TimesheetAdmin">
-  <span class="emoji">🧾</span> Timesheet Admin
-</a>
-    -->
     <!-- Legacy SharePoint "My Documents" tile removed — the portal My Documents
          (#MyDocs → my-documents.html, always visible below) replaced it. The old
          one was a dead javascript:void(0) button for anyone without a SharePointPath. -->
     <a class="button" id="Projects" href="projects-live.html">
   <span class="emoji">🏗️</span> Projects
 </a>
-    <a class="button" href="weekly.html" id="Weekly"><span class="emoji">📊</span> Weekly Summary</a>
     <a class="button" href="forms.html" id="Forms"><span class="emoji">📝</span> Forms</a>
     <a class="button" href="employees.html" id="StaffRecords"><span class="emoji">👷</span> Employees</a>
     <a class="button" href="compliance.html" id="Compliance"><span class="emoji">✔️</span> Compliance</a>
@@ -382,7 +383,6 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <a class="button" href="cpd.html" id="CPD"><span class="emoji">📚</span> CPD Training</a>
     <a class="button" href="programmes.html" id="Programmes"><span class="emoji">📊</span> Programmes</a>
     <a class="button" href="valuations.html" id="Valuations"><span class="emoji">💷</span> Valuations</a>
-    <a class="button" href="hours-dashboard-simple-v2.html" id="HoursDashboard"><span class="emoji">⏳</span> Hours Dashboard</a>
     <a class="button" href="users-admin.html" id="Users"><span class="emoji">👥</span> Users</a>
     <a class="button" href="office-my-hours.html" id="MyHours"><span class="emoji">🕒</span> My Hours</a>
 
@@ -392,11 +392,6 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <a class="button" href="stats.html" id="Stats"><span class="emoji">📊</span> Stats</a>
     <a class="button" href="health.html" id="Health"><span class="emoji">🩺</span> Health</a>
     <a class="button" href="notification-centre.html" id="Notifications"><span class="emoji">🔕</span> Notification Centre</a>
-<!-- Unlinked on request (legacy, unused). Page file kept — uncomment to restore.
-<a class="button" href="labour-planning.html" id="LabourPlanning">
-  <span class="emoji">📈</span> Labour Planning
-</a>
--->
     <a class="button visible" href="my-tasks.html" id="MyTasks"><span class="emoji">✅</span> My Tasks</a>
     <a class="button visible" href="my-documents.html" id="MyDocs"><span class="emoji">📄</span> My Documents</a>
     <a class="button visible" href="personalise.html" id="Personalise"><span class="emoji">⚙️</span> Settings</a>
@@ -432,16 +427,12 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
 // the field-user app). The inline copy below is only a fallback if that file
 // ever fails to load, so office gating never breaks.
 const MAP = window.ML_PERM_MAP || {
-  CheckInOut: ["CheckInOut", "CheckIn/Out", "checkinBtn", "checkinhtml"],
   Vehicles: ["Vehicles", "vehiclesBtn"],
   Holiday: ["HolidayRequests", "Holiday", "holidayBtn"],
-  EngineersHoursMenu: ["EngineersHoursMenu", "engineersHoursMenu", "engineersHoursMenuBtn"],
-  HoursDashboard: ["HoursDashboard", "hours-dashboard-btn"],
   PurchaseOrders: ["PurchaseOrders", "purchaseBtn", "poMenuBtn", "PurchaseOrders2"],
   Sites: ["Sites", "AddSite", "sitesBtn", "Customers"],
   Assets: ["Assets", "Plant&Equipment", "assetsBtn", "assetmenuhtml", "myassetshtml", "assetsadminhtml"],
   Projects: ["Projects", "ProjectsAccess", "projects", "projectsBtn", "ProjectsAdmin", "ProjectsAdminAccess", "projectsAdmin"],
-  Weekly: ["Weekly"],
   Forms: ["Forms", "formsBtn"],
   Compliance: ["Compliance", "complianceBtn", "complianceformshtml"],
   FiveYear: ["Compliance", "SLAAdmin"],
@@ -456,19 +447,11 @@ const MAP = window.ML_PERM_MAP || {
   Valuations: ["Valuations"],
   LabourLog: ["LabourLog"],   // Daily Labour — directors (Full Access) + anyone given the "Daily Labour" permission
   Users: ["Users", "usersAdmin", "usersAdminBtn", "DeviceAdmin", "deviceAdmin", "deviceAdminAccess", "deviceadmin"],
-  TimesheetAdmin: [
-  "TimesheetAdmin",
-  "TimesheetAdminAccess",
-  "Timesheets",
-  "TimesheetsAdmin",
-  "Payroll",
-  "Office"
-],
-  LabourPlanning: ["LabourPlanning", "labourplanning", "Labour", "Labour Planning", "LabourPlanningAccess"],
   SLA: ["SLA", "SLAAdmin", "slaMenu", "slaAccess"],
   // Client orders board — carries order VALUES, so office roles only (the page +
   // API also require Full Access or office staff; a field engineer is refused).
   ClientOrders: ["SLAAdmin", "Compliance", "PurchaseOrders"],
+  Today: ["__fullOnly"],
   Stats: ["__fullOnly"],
   Health: ["__fullOnly"],
   Notifications: ["__fullOnly"],
@@ -623,21 +606,55 @@ const MAP = window.ML_PERM_MAP || {
         try { const v = JSON.parse(localStorage.getItem(orderKey()) || "[]"); return Array.isArray(v) ? v : []; }
         catch (e) { return []; }
       }
-      // Apply the saved order to the grid, then re-run the odd-tile full-width rule.
+      // Menu sections (29 Dec 2026). Only shown when someone has more than 12 tiles —
+      // an engineer's short menu stays one plain grid. A tile keeps its saved place
+      // WITHIN its section; dragged into another section it goes back to its own.
+      const MENU_SECTIONS = [["jobs", "Jobs"], ["people", "People and pay"], ["vehicles", "Vehicles and equipment"],
+        ["compliance", "Compliance"], ["admin", "Admin"], ["me", "You"]];
+      const SEC_OF = {
+        Today: "jobs", SLA: "jobs", ClientOrders: "jobs", Projects: "jobs", PurchaseOrders2: "jobs", Sites: "jobs", Customers: "jobs",
+        SiteLog: "jobs", FBC: "jobs", Chapplins: "jobs", Programmes: "jobs", Valuations: "jobs",
+        Timesheets: "people", LabourLog: "people", StaffRecords: "people", Users: "people",
+        Vehicles: "vehicles", LiveMap: "vehicles", VanCheck: "vehicles", Assets: "vehicles",
+        Compliance: "compliance", FiveYear: "compliance", Remedials: "compliance", EicrCheck: "compliance",
+        CableCalc: "compliance", CPD: "compliance", HSPlan: "compliance", Forms: "compliance",
+        Stats: "admin", Health: "admin", Notifications: "admin", CCTV: "admin", YardGate: "admin",
+        Holiday: "me", MyHours: "me", MyTasks: "me", MyDocs: "me", Personalise: "me", Help: "me", Logout: "me"
+      };
+      const SEC_KEYS = Object.keys(SEC_OF);   // the order tiles sit in until someone drags them
+      const secIdx = el => { const s = SEC_OF[el.id] || "admin"; return MENU_SECTIONS.findIndex(x => x[0] === s); };
+      // Apply the saved order to the grid, add the section headings, then re-run the
+      // odd-tile full-width rule (per section when there are headings).
       function layoutTiles() {
         const grid = document.getElementById("menuGrid");
         if (!grid) return;
+        grid.querySelectorAll(".sec-h").forEach(h => h.remove());
         const order = readMenuOrder();
-        if (order.length) {
-          const kids = [...grid.children].filter(c => c.classList && c.classList.contains("button"));
+        const kids = [...grid.children].filter(c => c.classList && c.classList.contains("button"));
+        const grouped = kids.filter(k => k.classList.contains("visible")).length > 12 && !document.getElementById("backToMyDay");
+        if (order.length || grouped) {
           const rank = el => el.id === "backToMyDay" ? -1
             : (order.indexOf(el.id) === -1 ? 9999 : order.indexOf(el.id));
-          kids.sort((a, b) => rank(a) - rank(b));   // stable → unknown ids keep their order at the end
+          const defIdx = el => { const i = SEC_KEYS.indexOf(el.id); return i === -1 ? 999 : i; };
+          kids.sort((a, b) => (grouped ? secIdx(a) - secIdx(b) : 0) || (rank(a) - rank(b))
+            || (grouped ? defIdx(a) - defIdx(b) : 0));   // stable → unknown ids keep their order
           kids.forEach(c => grid.appendChild(c));
         }
-        const vis = [...grid.querySelectorAll(".button.visible")];
-        vis.forEach(b => b.classList.remove("full-width"));
-        if (vis.length % 2 === 1) vis[vis.length - 1].classList.add("full-width");
+        grid.querySelectorAll(".button.full-width").forEach(b => b.classList.remove("full-width"));
+        const vis = kids.filter(k => k.classList.contains("visible"));
+        if (!grouped) { if (vis.length % 2 === 1) vis[vis.length - 1].classList.add("full-width"); return; }
+        let cur = -1, run = [];
+        const close = () => { if (run.length % 2 === 1) run[run.length - 1].classList.add("full-width"); run = []; };
+        vis.forEach(b => {
+          const si = secIdx(b);
+          if (si !== cur) {
+            close(); cur = si;
+            const h = document.createElement("div"); h.className = "sec-h"; h.textContent = MENU_SECTIONS[si][1];
+            grid.insertBefore(h, b);
+          }
+          run.push(b);
+        });
+        close();
       }
       // Persist the current DOM order (skips the pinned Story tile).
       function saveMenuOrder() {

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
   <meta charset="UTF-8">
@@ -498,6 +498,7 @@
         const res = await authFetch(`/holiday/request?year=${bookYear}`, { method:"POST", headers:{ "Content-Type":"application/json" },
           body: JSON.stringify({ start: s, end: e, type: g("bType").value, notes: note, half: (s === e && g("bHalf").value) || undefined }) });
         if (!res.ok) throw new Error(await res.text());
+        try { const jr = await res.clone().json(); if (jr && jr.note) alert(jr.note); } catch (e2) {}
         closeBook();
         if (bookYear !== YEAR) { YEAR = bookYear; g("yearSel").value = String(bookYear); }
         loadAll();

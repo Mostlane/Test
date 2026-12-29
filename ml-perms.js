@@ -14,23 +14,18 @@
 (function () {
   "use strict";
   var MAP = {
-    CheckInOut: ["CheckInOut", "CheckIn/Out", "checkinBtn", "checkinhtml"],
     Vehicles: ["Vehicles", "vehiclesBtn"],
     Holiday: ["HolidayRequests", "Holiday", "holidayBtn"],
-    EngineersHoursMenu: ["EngineersHoursMenu", "engineersHoursMenu", "engineersHoursMenuBtn"],
-    HoursDashboard: ["HoursDashboard", "hours-dashboard-btn"],
     PurchaseOrders: ["PurchaseOrders", "purchaseBtn", "poMenuBtn", "PurchaseOrders2"],
     Sites: ["Sites", "AddSite", "sitesBtn", "Customers"],
     Assets: ["Assets", "Plant&Equipment", "assetsBtn", "assetmenuhtml", "myassetshtml", "assetsadminhtml"],
     MyDocuments: ["MyDocuments", "my-documents-btn"],
     Projects: ["Projects", "ProjectsAccess", "projects", "projectsBtn", "ProjectsAdmin", "ProjectsAdminAccess", "projectsAdmin"],
     HolidayAdmin: ["HolidayAdmin", "HolidayAdminAccess", "holidayAdmin", "HolidayAdminBtn"],
-    Weekly: ["Weekly"],
     Forms: ["Forms", "formsBtn"],
     Compliance: ["Compliance", "complianceBtn", "complianceformshtml"],
     Users: ["Users", "usersAdmin", "usersAdminBtn", "DeviceAdmin", "deviceAdmin", "deviceAdminAccess", "deviceadmin"],
     TimesheetAdmin: ["TimesheetAdmin", "TimesheetAdminAccess", "Timesheets", "TimesheetsAdmin", "Payroll", "Office"],
-    LabourPlanning: ["LabourPlanning", "labourplanning", "Labour", "Labour Planning", "LabourPlanningAccess"],
     SLA: ["SLA", "SLAAdmin", "slaMenu", "slaAccess"],
     Stats: ["__fullOnly"],
     Notifications: ["__fullOnly"],
@@ -89,15 +84,11 @@
     { key: "Assets", href: "my-assets.html", label: "Plant & equipment", icon: "🧰", group: "Work" },
     { always: true, href: "van-check.html", label: "Van check", icon: "🚐", group: "Work" },
     { key: "Vehicles", href: "vehicles.html", label: "Vehicles / fleet", icon: "🛻", group: "Work" },
-    { key: "CheckInOut", href: "index.html", label: "Check in / out", icon: "🕒", group: "Work" },
     // Records
     { key: "MyDocuments", href: "my-documents.html", label: "My documents", icon: "📄", group: "Records" },
     { key: "Holiday", href: "holiday.html", label: "Holiday", icon: "🌴", group: "Records" },
     { key: "EngTimesheet", href: "engineer-timesheet.html", label: "My timesheet", icon: "⏱️", group: "Records" },
     { key: "OfficeTimesheet", href: "office-timesheet.html", label: "Office timesheet", icon: "💼", group: "Records" },
-    { key: "EngineersHoursMenu", href: "engineers-hours-menu.html", label: "Engineers hours", icon: "🛠️", group: "Records" },
-    { key: "HoursDashboard", href: "hours-dashboard-simple-v2.html", label: "Hours dashboard", icon: "⏳", group: "Records" },
-    { key: "Weekly", href: "weekly.html", label: "Weekly summary", icon: "📊", group: "Records" },
     // Portal
     { key: "Forms", href: "forms.html", label: "Forms", icon: "📝", group: "Portal" },
     { key: "Compliance", href: "compliance.html", label: "Compliance", icon: "✔️", group: "Portal" },
@@ -112,7 +103,6 @@
     { key: "Users", href: "users-admin.html", label: "Users", icon: "👥", group: "Admin" },
     { key: "EngTsAdmin", href: "timesheets-admin.html", label: "Engineer timesheets", icon: "🧾", group: "Admin" },
     { key: "HolidayAdmin", href: "holiday-admin.html", label: "Holiday admin", icon: "🗂️", group: "Admin" },
-    { key: "LabourPlanning", href: "labour-planning.html", label: "Labour planning", icon: "📅", group: "Admin" },
     { key: "Stats", href: "stats.html", label: "Stats", icon: "📈", group: "Admin" },
     { key: "Notifications", href: "notification-centre.html", label: "Notification centre", icon: "🛎️", group: "Admin" },
     // Settings (personal — always available)

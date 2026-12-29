@@ -69,6 +69,7 @@ import * as valuations from "./routes/valuations.js"; // DONE (valuation sheets:
 import * as projects from "./routes/projects-api.js"; // DONE (projects: wizard record + project-site link + docs + costing spine)
 import * as health from "./routes/health.js";      // DONE  (self-monitoring watchdog: probes, error capture, slow-endpoint tracking, alerts)
 import * as tomorrow from "./routes/tomorrow.js";  // "Tomorrow": who is where next working day (replaces Fallback) + project teams + an engineer's own projects
+import * as officeReminders from "./routes/officereminders.js";   // weekly van-score + monthly licence-check reminders
 import * as labour from "./routes/labour.js";      // daily labour log → job costing → weekly payroll (capture=LabourLog, money=FullAccess)
 import * as xeropayroll from "./routes/xeropayroll.js"; // approved hours → Xero Payroll timesheets (Full Access; OFF until a director switches it on)
 import * as tuya from "./routes/tuya.js";          // DONE  (yard gate: Tuya Cloud open command + left-open watch)
@@ -312,6 +313,14 @@ const worker = {
     // "Tomorrow" (replaces Fallback once a director switches it on): the 3:30pm
     // message, the 5pm day jobs, apprentices mirroring their lead, day jobs closing.
     ctx.waitUntil(tomorrow.sweepTomorrow(env, 1).catch(e => console.error("scheduled tomorrow sweep:", e)));
+    // Office reminders — the weekly van driving scores and the monthly driver licence
+    // checks, to whoever is named in the settings, and only while they are not done.
+    ctx.waitUntil(officeReminders.sweepOfficeReminders(env, 1).catch(e => console.error("scheduled office reminders:", e)));
+    // Supplier invoices: overnight, fill in a PO's cost when the match is certain;
+    // at 08:00 tell the office what was filled in and what is waiting for them.
+    ctx.waitUntil(po.sweepInvoicesNightly(env, 1).catch(e => console.error("scheduled invoice sweep:", e)));
+    // Project day jobs close themselves once their day is over (from 20:00, once a night).
+    ctx.waitUntil(tomorrow.sweepProjectDays(env, 1).catch(e => console.error("scheduled project-day close:", e)));
     // Daily Labour alerts — the morning "who's still to confirm" email and the
     // weekly director summary. Self-gates on London time, deduped per day, and
     // does nothing until a director switches them on (Daily Labour → People).

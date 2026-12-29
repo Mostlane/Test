@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <script src="/portal-config.js?v=61"></script>
+  <script src="/portal-config.js?v=62"></script>
   <script src="auth.js"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -151,6 +151,10 @@
       [/^POST \/ts\/admin\/save/,         "✏️ Edited an engineer's timesheet"],
       [/^POST \/ts\/admin\/config/,       "⚙️ Changed timesheet settings"],
       [/^POST \/holiday\/request/,        "🌴 Requested time off"],
+      [/^POST \/po\/api\/invoice\/auto-switch/,   "🤖 Purchase orders — switched overnight invoice filling on or off"],
+      [/^POST \/po\/api\/invoice\/sweep-apply/,   "🧾 Purchase orders — attached an invoice and set the cost"],
+      [/^POST \/po\/api\/invoice\/sweep-dismiss/, "🧾 Purchase orders — marked a document as not an invoice"],
+      [/^POST \/concerto\/alex-list/,            "📋 EICR tracker — updated the Alex list"],
       [/^POST \/holiday\/approve/,        "✅ Approved a holiday request"],
       [/^POST \/holiday\/reject/,         "❌ Rejected a holiday request"],
       [/^POST \/holiday\/cancel/,         "🔁 Cancelled a holiday"],
@@ -340,7 +344,7 @@
     // to the page where you'd go to see/act on it. Everything ends up clickable.
     const ACTION_PAGE = [
       [/\/(add|update)-site|\/sites\b|\/customers/, "sites.html"],
-      [/\/sites\/register|\/costing/, "job-costing.html"],
+      [/\/sites\/register|\/costing/, "job-costs.html"],
       [/\/fleet\/|\/vancheck\//, "vehicles.html"],
       [/\/key\b|\/keys\b/, "keys.html"],
       [/\/holiday\//, "holiday-admin.html"],
@@ -372,7 +376,7 @@
       "vehicle-maintenance.html": "Vehicle Maintenance", "vehicle-checks.html": "Vehicle Checks",
       "van-check.html": "Weekly Van Check", "van-condition.html": "Van Condition Checks", "tomorrow.html": "Tomorrow", "my-projects.html": "Projects", "van-handover.html": "Van Handover", "van-checks.html": "Van Checks Admin",
       "fuel-cards.html": "Fuel Cards", "van-timesheet.html": "Van Timesheet", "fleet-report.html": "Fleet Report",
-      "job-costing.html": "Job Costing", "sites-register.html": "Site Register", "sitelog-links.html": "People Links",
+      "job-costs.html": "Job costs", "sites-register.html": "Site Register", "sitelog-links.html": "People Links",
       "engineer-timesheet.html": "My Timesheet", "timesheets-admin.html": "Engineer Timesheets",
       "assets-admin.html": "All Assets", "my-assets.html": "Plant & Equipment", "job-view.html": "a Job",
       "sla-scheduler.html": "the SLA Scheduler", "job-archive.html": "the Job Archive", "sla-data-tools.html": "SLA Data Tools",
