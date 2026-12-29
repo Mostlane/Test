@@ -280,6 +280,32 @@ function sanitiseVisible(v) {
   return out;
 }
 
+// The site details every job on a project carries (address, postcode, map pin),
+// read from the project's own P-number site. Shared by the hub's "create a job",
+// the multi-day series and "Tomorrow" (routes/tomorrow.js), so a project day made
+// by any of them reads the same to the engineer.
+export async function projectJobBase(env, tenantId, row, data) {
+  let d = data;
+  if (!d) { try { d = row && row.data ? JSON.parse(row.data) : {}; } catch { d = {}; } }
+  let siteRow = null;
+  try {
+    siteRow = await env.DB.prepare(
+      "SELECT site_number, site_name, postcode, data FROM sites WHERE tenant_id=? AND client='projects' AND site_number=?"
+    ).bind(tenantId, row.number).first();
+  } catch {}
+  let siteData = {}; try { if (siteRow && siteRow.data) siteData = JSON.parse(siteRow.data); } catch {}
+  return {
+    projectId: row.id,
+    siteCode: row.number, siteName: row.name, storeType: "projects",
+    address: (siteRow && [siteData.address1, siteData.town, siteData.county, siteRow.postcode].filter(Boolean).join(", ")) || "",
+    telephone: siteData.telephone || siteData.phone || "",
+    postcode: (siteRow && siteRow.postcode) || d.postcode || "",
+    lat: d.lat != null ? d.lat : (siteData.lat != null ? siteData.lat : undefined),
+    lon: d.lon != null ? d.lon : (siteData.lng != null ? siteData.lng : (siteData.lon != null ? siteData.lon : undefined)),
+    requiresRA: false, requiresSignature: false, requiresPhoto: false, requiresNote: false,
+  };
+}
+
 export async function handle(request, env, ctx, url, sess) {
   const tenantId = sess ? sess.tenantId : await resolveTenantId(env, request);
   const db = tenantDB(env, tenantId);

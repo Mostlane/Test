@@ -68,6 +68,7 @@ import * as programmes from "./routes/programmes.js"; // DONE (job programmes: b
 import * as valuations from "./routes/valuations.js"; // DONE (valuation sheets: line-item applications for payment + AI draft + PDF)
 import * as projects from "./routes/projects-api.js"; // DONE (projects: wizard record + project-site link + docs + costing spine)
 import * as health from "./routes/health.js";      // DONE  (self-monitoring watchdog: probes, error capture, slow-endpoint tracking, alerts)
+import * as tomorrow from "./routes/tomorrow.js";  // "Tomorrow": who is where next working day (replaces Fallback) + project teams + My projects
 import * as labour from "./routes/labour.js";      // daily labour log → job costing → weekly payroll (capture=LabourLog, money=FullAccess)
 import * as xeropayroll from "./routes/xeropayroll.js"; // approved hours → Xero Payroll timesheets (Full Access; OFF until a director switches it on)
 import * as tuya from "./routes/tuya.js";          // DONE  (yard gate: Tuya Cloud open command + left-open watch)
@@ -149,6 +150,7 @@ const ROUTES = [
   ["*", "/tasks",      tasks.handle],    // recurring admin task list (deadlines, auto-complete, per-user stat)
   ["*", "/email-tasks", emailtasks.handle], // Outlook unreplied-email → portal task sync (status / manual run / config)
   ["*", "/fbc",        fbc.handle],      // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
+  ["*", "/tomorrow",   tomorrow.handle], // who is where tomorrow, project teams, an engineer's My projects
   ["*", "/labour",     labour.handle],   // daily labour log (capture/confirm days), job costing + weekly payroll
   ["*", "/xero-payroll", xeropayroll.handle], // Xero payroll feed: set-up, preview, send (Full Access only; switched off by default)
   ["*", "/eicr",       eicr.handle],     // EICR tracker
@@ -299,6 +301,9 @@ const worker = {
     // about field engineers with no job for the next working day, then auto-assign
     // each still-empty engineer their configured fallback at 19:00 (Fri covers Mon).
     ctx.waitUntil(sla.sweepFallbacks(env, 1).catch(e => console.error("scheduled fallback sweep:", e)));
+    // "Tomorrow" (replaces Fallback once a director switches it on): the 3:30pm
+    // message, the 5pm day jobs, apprentices mirroring their lead, day jobs closing.
+    ctx.waitUntil(tomorrow.sweepTomorrow(env, 1).catch(e => console.error("scheduled tomorrow sweep:", e)));
     // Daily Labour alerts — the morning "who's still to confirm" email and the
     // weekly director summary. Self-gates on London time, deduped per day, and
     // does nothing until a director switches them on (Daily Labour → People).

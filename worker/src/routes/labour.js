@@ -1017,7 +1017,7 @@ const milesBaseOf = (d, cfg) => { const m = (d && d.miles && typeof d.miles === 
 // Mutates each day: stops[].legMi/legSrc, homeLeg, and — card-only, never
 // stored — `milesInfo` (where the miles start; the home postcode itself only for
 // a director), `noPc` on a stop and `milesNote` on the day.
-const CARD_ONLY = new Set(["milesInfo", "milesNote", "noPc", "priceIn", "preAbsent"]);
+const CARD_ONLY = new Set(["milesInfo", "milesNote", "noPc", "priceIn", "preAbsent", "withLead"]);
 const storeJson = o => JSON.stringify(o, (k, v) => CARD_ONLY.has(k) ? undefined : v);
 async function fillMiles(env, tid, cfg, P, linker, days, money, pick) {
   const on = milesOn(env, cfg);
@@ -1768,6 +1768,18 @@ async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   }
   await linker.link(days.filter(d => d.stored).map(d => d.stops));
   await annotateDays(env, tid, dayStr, P, linker, days);
+  // Someone set to work WITH another engineer (the Tomorrow setting) who was on
+  // that engineer's jobs this day: say who, so the office can match their day to
+  // the lead's in one tap. Read off the jobs themselves; shown, never stored.
+  try {
+    const withMap = await (await import("./tomorrow.js")).withLeadOn(env, tid, dayStr);
+    for (const d of days) {
+      const lead = withMap[normId(d.username)];
+      if (!lead || PAID(d.status) || d.status === "none" || d.status === "off") continue;
+      const per = P.person(lead);
+      d.withLead = { username: per ? per.username : lead, name: per ? per.name : lead };
+    }
+  } catch {}
   // Price work for the people set up for it (every job, and/or their usual price) — only on days still being entered.
   for (const d of days) if (!PAID(d.status) && d.status !== "none" && d.status !== "off") { if (!d.day) d.day = dayStr; applyPriceDefaults(d, cfg, await pricedElsewhere(env, tid, cfg, d.username, dayStr)); }
   // Miles for every journey not typed by hand — on days still being entered (a
@@ -2377,8 +2389,11 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   let pos = null, reg = null;
   if (env.PO_DB) {
     const base = " FROM po_log WHERE (deleted IS NULL OR deleted=0) AND substr(issued_at,1,10) BETWEEN ? AND ?";
-    try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, description, cost_ex_vat, cost_category, job_id, job_ref, vehicle_reg, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; }
-    catch { try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, cost_ex_vat, cost_category, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; } catch { pos = null; } }
+    // `project_id` (the portal project a PO was raised against) is newer than the
+    // rest — read it when the column is there, carry on without it when it isn't.
+    try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, description, cost_ex_vat, cost_category, job_id, job_ref, vehicle_reg, project_id, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; }
+    catch { try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, description, cost_ex_vat, cost_category, job_id, job_ref, vehicle_reg, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; }
+    catch { try { pos = (await env.PO_DB.prepare("SELECT po_number, supplier, site, cost_ex_vat, cost_category, substr(issued_at,1,10) AS d" + base).bind(from, to).all()).results || []; } catch { pos = null; } } }
   }
   // Receipts someone paid out of their own pocket FOR a job: a materials cost on that job.
   const recs = [];
@@ -2406,7 +2421,8 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
     if (String(po.vehicle_reg || "").trim()) continue;                 // a van's own running cost, not a job's
     const jm = po.job_id ? jobs.get(String(po.job_id)) : null;
     let r;
-    const named = !jm ? projByName.get(lc(po.site).trim()) : null;       // the PO system lists live projects by NAME
+    // A PO raised against a project carries the project itself; older ones only its NAME.
+    const named = !jm ? ((po.project_id && projById.get(String(po.project_id))) || projByName.get(lc(po.site).trim())) : null;
     if (jm && !isProjCode(jm.code) && !jm.projectId) r = rowFor("j:" + po.job_id, "job", { name: jm.siteName || po.site || "", code: jm.code, ref: jm.ref, jobId: String(po.job_id) });
     else if (jm && jm.projectId) r = rowFor(projKey(String(jm.projectId), jm.code, dupes), "project", { name: jm.siteName || po.site || "", code: jm.code, projectId: String(jm.projectId) });
     else if (named) r = rowFor(keyOfProject(named), "project", { name: named.name, code: named.number || "", projectId: String(named.id) });

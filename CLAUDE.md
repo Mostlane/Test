@@ -881,6 +881,7 @@ as binary — use `grep -a` or it drops out of every sweep. Provides:
   `seriesId`/`seriesSkipped` + `release.hour` are threaded through
   createOrUpdateJobFromPayload + patchJob and surfaced on `releaseView`
   (mode "skipped" / `series:true`).
+  **(29 Dec 2026: superseded by "Tomorrow" — see its own section — once a director switches that on; until then this still runs.)**
   **Per-engineer FALLBACK jobs — "at least a job for tomorrow" (Aug 2026, REWORKED):**
   so an engineer always knows where they're heading next day. **A fallback is now a
   REAL job made in the normal editor but kept DORMANT** — `job.fallbackTemplate=true`
@@ -2346,6 +2347,87 @@ theme, header.page, cards — NOT the old dark embossed page) and is the hub.
   toggles recompute live).
 - Legacy `vehicles.jamie-def.workers.dev` is now import-only; the standalone
   /vehicles and /fsm sub-app folders are separate and unmigrated.
+
+## Tomorrow, project teams and My projects (routes/tomorrow.js + tomorrow.html + my-projects.html — 29 Dec 2026)
+Jamie: Fallback "has never worked very well"; some people only do project work — "leave them in a project until I change
+it, appearing to them at 5pm the night before"; people across several projects "need the project jobs assigned to them to
+be able to raise PO's"; "minimal effort from myself or the office". **Tomorrow REPLACES Fallback once switched on. It went
+live SWITCHED OFF — only a director switches it on, after checking each person's setting.** Test:
+`node --no-warnings worker/tools/test-tomorrow.mjs` (104 — real tomorrow + sla + po handlers on two in-memory SQLite DBs,
+the clock set by the test, `fetch` stubbed; made-up people and projects).
+- **Why Fallback failed (live data, Dec 2026):** nearly everyone was on its omit list; the configured fallback jobs pointed
+  at a finished project / a job already assigned (a fallback only works once); it ran at 19:00; project people had blank
+  scheduler days on roughly half of working days; engineers could only raise a PO from a job card.
+- **Three app_config blobs** (never mix writers): `sla:tomorrow:<tid>` = settings `{enabled, start "08:00", hours 8,
+  yardProjectId, notify[], people:{<normId>:{mode, projectId?, withUser?, withAlt?}}}` (office-written);
+  `sla:tomorrow:picks:<tid>` = one-tap choices `{day:{<day>:{<normId>:{kind,…}}}, withSwitch:{<normId>:{user, day?}}}`;
+  `sla:tomorrow:state:<tid>` = `{warn, apply, told}` (timer-written). `notify` blank = `sla.FALLBACK_NOTIFY` (the three directors).
+- **Per-person `mode`** (`MODES`): `project` (stays on one project until changed) · `follow` (carries on wherever they
+  were last — evidence over 28 days: booked jobs, then SiteLog scans at a project's site, then Daily Labour days; latest
+  day wins) · `reactive` (suggest a day of unbooked jobs near them) · `with` (works with a lead) · `out`. No setting =
+  listed as "No setting yet", nothing made.
+- **`buildPlan(env,tid,day)`** → one row per FIELD person with `state`: `off` (leave / a block over the start) · `booked`
+  (already has a real job) · `notin` · `unset` · `out` · `with` · `auto` (carrying on, nothing to decide) · `set` (their
+  day job is made) · `decide` (+ `suggestions[]`, `first:true` on the top one). Suggestions, best first: reactive people
+  (and carry-on people whose last day was reactive) get a **day of jobs** first; then the project they were on last →
+  other live projects they've been on → the yard. The day of jobs comes from ONE `sla.autoScheduleDay` run for everyone who
+  needs a decision (explicit durations — no AI; a fair share each when work is short), so the same job is never offered twice.
+- **The timer `sweepTomorrow`** (every 5-min cron tick, London time, working days = Mon–Fri not a bank holiday):
+  **15:30** one message to `notify` (only the people who need a decision, + who is carrying on / with whom / unset;
+  "✅ covered" when nobody does), actionable tag `tomorrow:<day>`; **17:00** `settle()` makes each still-empty person's day
+  job (their project, or the FIRST suggestion — real reactive jobs are assigned to them) and tells the directors who was
+  auto-decided. Friday's run targets Monday. After that first run the whole plan is re-checked only on the half hour to
+  22:00 (hourly 08–20 on a weekend / bank holiday) — `lateDue` — and a late settle only ever makes place-holder day jobs,
+  never hands out reactive work. `mirrorMates` + `tidyDayJobs` run every tick (cheap, date-indexed reads).
+- **The day job** = id **`tm:<normId>:<YYYY-MM-DD>`**, a normal project job (`projects-api.projectJobBase`) or the yard
+  (plain job, `storeType:"projects"`, PO15 5RQ, or `yardProjectId`), `fallback:true` + `tomorrow:{day,kind,for,by}`,
+  release `{mode:"dayBefore",hour:17}` (Friday's shows Sunday 17:00), 08:00 for 8h, no paperwork gates. It **steps aside**
+  when the person gets a real job that day (`engineerHasOtherJobThatDay` — now per engineer; a job its engineer has STARTED
+  never steps aside — `autoJobStarted`) and **comes back** if that job goes (`tidyDayJobs`). **20:00**: opened → Complete
+  (+ its open time segment closed, `auto_closed=1`); never opened → "Closed Jobs" (greyed on the scheduler); stepped aside
+  all day → deleted. A day job deleted by hand is not re-made (`noteDeleted` writes a `none` pick). A project marked
+  complete puts anyone parked on it back on the list.
+- **While switched off:** `/plan` is a preview, `/decide` → 409, the timer only tidies day jobs already made, and a "stays
+  on" setting puts nobody on a team. `sla.tomorrowIsOn` makes `sweepFallbacks` return early and the scheduler's 🛟 Fallbacks
+  button open tomorrow.html instead.
+- **Works with (a pair)** — `job.mateOf = {<mate normId>: <lead username>}` (threaded through create/patch; `pruneMateOf`).
+  `mirrorMates` keeps the mate on exactly the jobs the lead has today + the next working day (`sla.addEngineerToJob` /
+  `removeEngineerFromJob`, compare-and-swap writes — a failed write is retried next tick): never college jobs, fleet
+  appointments or a lead's stepped-aside day job; not when either is on leave; a day chosen for the mate by hand wins; ONE
+  push per day ("Tomorrow you're with …"), not one per job. In `patchJob` a status tap by EITHER sets the partner's slice
+  too (`pair:true`), so a job is never left open on one phone; notes/photos/RA/signature are the job's own (shared).
+  **Time stays separate:** `trackPairTime` opens/closes the partner's `job_time_segments` only if they have started their
+  day (a `shifts` row with clock_on and no clock_off). Daily Labour: `tomorrow.withLeadOn` → card-only `d.withLead` →
+  "👥 Was with … that day" + a button that runs the existing mate-match once the lead's day is confirmed (own rate, no
+  second fuel). One-tap switch to `withAlt` for the day or until changed back (`picks.withSwitch`); lead off → the mate
+  is `decide` with the other lead first. A side that only followed taps (never tapped by the mate) is not "started", so
+  switching leads takes them off cleanly. Ordinary two-person jobs are untouched (no `mateOf`).
+- **Fixed in passing (live for every shared job):** on a 2+ engineer job, time tracking now follows the ACTOR's own status,
+  not the job's rollup — before, a second engineer starting a job the first was already on recorded no time, and the first
+  one's clock didn't stop when they finished first. And "In Progress" no longer demands a risk assessment on a job whose
+  `requiresRA` is false (`raRequiredFor`, mirrors the job page) — project jobs could never be set In Progress before.
+- **Project teams** (live straight away, not behind the switch) — `buildTeams`: anyone who has genuinely HAD a job on the
+  project (`hadJob`: on/before today, or already visible to them — a hidden future day doesn't count) · anyone set to stay
+  on it in Tomorrow (only while switched on) · `projects.data.team.add` minus `.remove` (office ticks). Live projects only.
+  `teamProjectsFor(env,tid,username)`. GET/POST `/tomorrow/team` (office); the **👷 Team** card on project-hub.html.
+- **My projects** — `GET /tomorrow/my-projects` (any session) → my-projects.html (field tile `MyProjects` on main.html +
+  a link at the top of engineer-jobs.html): the person's live projects, each with **🧾 Raise PO** →
+  `po-raise.html#mlpo=<base64url {projectId, project, number}>` (project filled in and locked) and "Open today's job".
+- **Project POs (po.js)** — `po_log.project_id` (self-migrating). `getRaiseOptions` offers an engineer ONLY their team
+  projects; `issuePO` refuses an engineer's project PO unless the project is live AND they are on its team (typing the
+  name doesn't get round it); a job-card PO and a van PO are unchanged; the office can raise against anything and a site
+  typed exactly as a live project's name is tied to it. Any project PO stores `site = the project's name` + `project_id`,
+  and `labour.jobCostsReport` puts a `project_id` PO on that project whatever name is on it. Live check at build: every
+  engineer project PO since August came from a job card by someone already on that team — nobody loses anything.
+  NB engineers can raise at any hour only because PO config `force_open_ooh` is `1` (it is, live).
+- **Endpoints** (`/tomorrow/*`): `GET /my-projects` (any session); office (`canSeeMoney`): `GET /plan?day=`, `POST /config`
+  (`enabled` director-only; `start`, `hours`, `yardProjectId`, `person:{username, mode, projectId, withUser, withAlt}`),
+  `POST /decide {username, day, kind: project|yard|jobs|none|with|clear, projectId?, withUser?, scope: day|always}`,
+  `GET/POST /team`. Page **tomorrow.html** (scheduler 🛠 Tools → 📅 Tomorrow; no tile or sidebar entry — avoids a
+  portal-config sweep): tabs "The day" / "Each person's setting"; sections Needs a decision · Carrying on · Working with
+  someone · Already booked · Off · No setting yet.
+- **Not built:** moving old POs filed under variant site names onto their project; clearing out old closed day jobs (one
+  per project person per working day — they add to `sla_jobs`); the two live projects sharing one P-number are still two.
 
 ## Van condition checks (routes/vancondition.js + van-condition.html — 29 Dec 2026)
 A DIRECTOR looks round each van at the office: how it is kept, kit on board, dents and scratches. Separate from the

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>My projects — Mostlane</title>
+  <script src="/portal-config.js?v=61"></script>
+  <script src="auth.js"></script>
+  <link rel="stylesheet" href="/portal.css?v=1">
+  <style>
+    *{box-sizing:border-box}
+    html{background:#eef1f4}
+    body{margin:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2937}
+    header.page{background:#003366;color:#fff;padding:14px 16px;display:flex;align-items:center;gap:12px}
+    header.page h1{font-size:18px;margin:0;flex:1}
+    .wrap{max-width:640px;margin:14px auto 90px;padding:0 12px}
+    .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;box-shadow:0 2px 10px rgba(6,24,54,.06);padding:14px 16px;margin-bottom:12px}
+    .muted{color:#6b7a90}
+    .pname{font-size:17px;font-weight:800;color:#003366;line-height:1.25;overflow-wrap:anywhere}
+    .pnum{font-size:12.5px;color:#6b7a90;margin-top:2px}
+    .acts{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+    .acts a{flex:1 1 140px;text-align:center;text-decoration:none;font-weight:700;font-size:15px;border-radius:11px;padding:12px 10px;border:1px solid #c9d2dd;background:#eef2f7;color:#003366}
+    .acts a.go{background:#003366;border-color:#003366;color:#fff}
+    .empty{color:#6b7a90;text-align:center;padding:26px 10px;line-height:1.5}
+    .hint{font-size:12.5px;color:#6b7a90;text-align:center;line-height:1.5;margin:14px 6px;background:rgba(255,255,255,.82);border-radius:12px;padding:10px 12px}
+    .err{color:#b42318;text-align:center;padding:20px 10px}
+  </style>
+</head>
+<body>
+  <header class="page">
+    <a class="ml-back" href="/main.html" title="Back">‹ Back</a>
+    <h1>📁 My projects</h1>
+  </header>
+  <div class="wrap">
+    <div id="list"><div class="card"><div class="empty">Loading your projects…</div></div></div>
+    <p class="hint">These are the live projects you are on. A project appears here once you have had a job on it, or when the office adds you to it. Not there? Ask the office to add you.</p>
+  </div>
+  <script>
+    const API=(window.MOSTLANE_API||"https://mostlane-api.jamie-def.workers.dev");
+    const tok=()=>localStorage.getItem("mostlaneToken")||"";
+    function authFetch(p,o={}){ o.headers=Object.assign({Authorization:"Bearer "+tok()},o.headers||{}); return fetch(API+p,o); }
+    function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+    // The PO form reads the project off the link, fills it in and locks it.
+    function poLink(p){
+      const json=JSON.stringify({projectId:p.id,project:p.name,number:p.number||""});
+      const b64=btoa(unescape(encodeURIComponent(json))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+      return "po-raise.html#mlpo="+b64;
+    }
+    async function load(){
+      const box=document.getElementById("list");
+      let d=null;
+      try{
+        const r=await Promise.race([authFetch("/tomorrow/my-projects"), new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),20000))]);
+        if(r.status===401){ location.href="login.html"; return; }
+        d=await r.json();
+        if(!r.ok) throw new Error(d&&d.error||("HTTP "+r.status));
+      }catch(e){
+        box.innerHTML='<div class="card"><div class="err">Couldn’t load your projects'+(e&&e.message==="timeout"?" — the signal is weak":"")+'.</div><div class="acts"><a href="#" id="again" class="go">↻ Try again</a></div></div>';
+        document.getElementById("again").onclick=ev=>{ ev.preventDefault(); box.innerHTML='<div class="card"><div class="empty">Loading your projects…</div></div>'; load(); };
+        return;
+      }
+      const list=(d&&d.projects)||[];
+      if(!list.length){ box.innerHTML='<div class="card"><div class="empty">You are not on any live project at the moment.<br>For a reactive job, raise the PO from the job itself.</div></div>'; return; }
+      box.innerHTML=list.map(p=>
+        '<div class="card"><div class="pname">'+esc(p.name)+'</div>'
+        +'<div class="pnum">'+esc(p.number||"")+(p.postcode?' · '+esc(p.postcode):'')+'</div>'
+        +'<div class="acts"><a class="go" href="'+esc(poLink(p))+'">🧾 Raise PO</a>'
+        +(p.todayJob?'<a href="engineer-job.html?jobId='+encodeURIComponent(p.todayJob)+'">Open today’s job</a>':'')
+        +'</div></div>').join("");
+    }
+    load();
+  </script>
+</body>
+</html>

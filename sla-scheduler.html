@@ -310,6 +310,7 @@
           <div class="toolmenu" id="toolsMenu" hidden>
             <button class="btn" id="openAutoBtn" title="Auto-build a day from unscheduled jobs, across the team">🤖 Auto day</button>
             <button class="btn" id="openFillBtn" title="Find loose jobs that fit into engineers' days">💡 Fill-ins</button>
+            <a class="btn" href="tomorrow.html" title="Who is where on the next working day — settings, suggestions and the 5pm day jobs">📅 Tomorrow</a>
             <button class="btn" id="openFallbackBtn" title="Auto-give each engineer at least one job for the next working day">🛟 Fallbacks</button>
             <button class="btn" id="openMapBtn">🗺️ Map view</button>
             <a class="btn" href="engineers-live.html" title="Live: where every engineer is right now">📍 Where's everyone</a>
@@ -2611,9 +2612,12 @@ function fbTmplLabel(t){
 function fbExistingLabel(t){ var lbl = fbTmplLabel(t); if(t.audit) lbl = "📋 "+lbl; if(t.assignedTo) lbl += "  (→ "+t.assignedTo+")"; return lbl; }
 function fbJobById(id){ return FB_ALLJOBS.find(function(j){ return j.id===id; }) || null; }
 function fbPoolJobs(){ return FB_POOL.map(fbJobById).filter(Boolean); }
+// "Tomorrow" (tomorrow.html) replaces this panel once a director switches it on:
+// the old fallback run stops, so the button goes straight to the new screen.
+let FB_TOMORROW = false;
 async function loadFbConfig(){
   let cfg = { enabled:false, startHour:8, byEngineer:{}, pool:[] };
-  try { const d = await authFetch("/sla/fallbacks").then(r=>r.json()); if(d && d.ok){ cfg = d.config || cfg; FB_TEMPLATES = d.templates || []; FB_ALLJOBS = d.allJobs || []; FB_POOL = Array.isArray(cfg.pool)?cfg.pool.slice():[]; } } catch(e){}
+  try { const d = await authFetch("/sla/fallbacks").then(r=>r.json()); if(d && d.ok){ cfg = d.config || cfg; FB_TEMPLATES = d.templates || []; FB_ALLJOBS = d.allJobs || []; FB_POOL = Array.isArray(cfg.pool)?cfg.pool.slice():[]; FB_TOMORROW = !!d.tomorrowOn; } } catch(e){}
   return cfg;
 }
 // The per-engineer dropdown lists ONLY the fallback list: standby jobs + the
@@ -2734,6 +2738,7 @@ function renderFbOmit(){
 async function openFallbacks(){
   $("fbBackdrop").style.display = "flex"; $("fbMsg").textContent = "Loading…";
   FB_CFG = await loadFbConfig();
+  if(FB_TOMORROW){ location.href = "tomorrow.html"; return; }
   $("fbEnabled").checked = !!FB_CFG.enabled;
   $("fbStart").value = String(FB_CFG.startHour!=null?FB_CFG.startHour:8).padStart(2,"0") + ":00";
   $("fbSearchWrap").style.display = "none"; $("fbSearch").value = "";

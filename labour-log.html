@@ -1182,6 +1182,16 @@
     if(d.basis==="site") out+='<div class="flagbox need">📍 <b>Site time only.</b> This day came from their SiteLog scans, so travel and fuel are not counted.'+(LOCKED?'':' <button class="addstop" data-act="addtravel" style="margin-top:8px">＋ Add travel from the tracker</button>')+'</div>';
     if(d.status==="matched") out+='<div class="flagbox match">👥 <b>Matched to '+esc(d.matchTo||"—")+'\'s day.</b> Same sites and times, paid on this person\'s own rate, no second fuel.'+(LOCKED?'':' <button class="addstop" data-act="unmatch" style="margin-top:8px;border-color:#d9c7f5;color:#5b21b6">✕ Unmatch</button>')+'</div>';
     var done=isDone(d);
+    // Set to work WITH another engineer (Tomorrow) and was on their jobs that day:
+    // one tap matches this day to theirs, once theirs is confirmed.
+    if(d.withLead && !done){
+      var wl=DAYS.filter(function(x){ return lcU(x)===String(d.withLead.username).toLowerCase(); })[0];
+      var wf=String(d.withLead.name||"").split(" ")[0]||"their lead";
+      var wready=!!wl && (wl.status==="ok");
+      out+='<div class="flagbox match">👥 <b>Was with '+esc(d.withLead.name)+' that day.</b> '+(wready
+        ? 'Match this day to theirs — same sites and times, paid on this person\'s own rate, no second fuel.'+(LOCKED?'':' <button class="addstop" data-act="matchwith" style="margin-top:8px">👥 Match to '+esc(wf)+'\'s day</button>')
+        : 'Confirm '+esc(wf)+'\'s day first, then this one can be matched to it in one tap.')+'</div>';
+    }
     if(d._err) out+='<div class="flagbox held">'+esc(d._err)+'</div>';
     if(d.noCost) out+='<div class="flagbox off">🧾 <b>Not paid by us — on a subcontractor\'s PO.</b> The hours show on the job; no labour cost is added.</div>';
     if(d.missing&&d.missing.length){
@@ -1748,6 +1758,7 @@
       else if(act==="addsupp"){ d.stops=d.stops||[]; d.stops.push({kind:"supplier",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); renderDay(); markDirty(d); }
       else if(act==="matchbtn"){ d._matchOpen=!d._matchOpen; renderDay(); }
       else if(act==="matchadd"){ var v=(card.querySelector("[data-matesearch]").value||"").trim().toLowerCase(); var u=(ALLU||[]).filter(function(x){ return String(x.name||"").toLowerCase()===v || lcU(x)===v; })[0]; if(u) matchMate(d.username,u.username); else toast("Pick a name from the list."); }
+      else if(act==="matchwith"){ if(d.withLead) matchMate(d.withLead.username, d.username); }
       else if(act==="unmatch"||act==="reset"){ removeStored(d.username); }
       else if(act==="confirm"){ if(d.needRate) openRatePrompt(d,function(){ act1(d,"confirm"); }); else act1(d,"confirm"); }
       else if(act==="setrate"){ openRatePrompt(d,function(){ if(isDone(d)) loadDay(); else act1(d,"confirm"); }); }
