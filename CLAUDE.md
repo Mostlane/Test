@@ -2348,7 +2348,7 @@ theme, header.page, cards — NOT the old dark embossed page) and is the hub.
 - Legacy `vehicles.jamie-def.workers.dev` is now import-only; the standalone
   /vehicles and /fsm sub-app folders are separate and unmigrated.
 
-## Tomorrow, project teams and My projects (routes/tomorrow.js + tomorrow.html + my-projects.html — 29 Dec 2026)
+## Tomorrow, project teams and Raise PO on the Projects page (routes/tomorrow.js + tomorrow.html + projects-live.html — 29 Dec 2026)
 Jamie: Fallback "has never worked very well"; some people only do project work — "leave them in a project until I change
 it, appearing to them at 5pm the night before"; people across several projects "need the project jobs assigned to them to
 be able to raise PO's"; "minimal effort from myself or the office". **Tomorrow REPLACES Fallback once switched on. It went
@@ -2414,9 +2414,17 @@ the clock set by the test, `fetch` stubbed; made-up people and projects).
   project (`hadJob`: on/before today, or already visible to them — a hidden future day doesn't count) · anyone set to stay
   on it in Tomorrow (only while switched on) · `projects.data.team.add` minus `.remove` (office ticks). Live projects only.
   `teamProjectsFor(env,tid,username)`. GET/POST `/tomorrow/team` (office); the **👷 Team** card on project-hub.html.
-- **My projects** — `GET /tomorrow/my-projects` (any session) → my-projects.html (field tile `MyProjects` on main.html +
-  a link at the top of engineer-jobs.html): the person's live projects, each with **🧾 Raise PO** →
-  `po-raise.html#mlpo=<base64url {projectId, project, number}>` (project filled in and locked) and "Open today's job".
+- **Raise PO lives on the ONE Projects page — there is NO "My projects" tile or page (29 Dec 2026, Jamie: "I don't know
+  why we have My Projects when we already have Projects. It's too much").** Most engineers already hold the Projects
+  permission, so a second tile was a duplicate. `my-projects.html` is now only a redirect to `projects-live.html`; the
+  `MyProjects` tile is gone. **projects-live.html** for a FIELD engineer also reads `GET /tomorrow/my-projects` (any
+  session — the person's live team projects + today's job): those projects sort first and carry **🧾 Raise PO** →
+  `po-raise.html#mlpo=<base64url {projectId, project, number}>` (project filled in and locked) + "Open today's job".
+  An engineer WITHOUT the Projects permission still gets the page (main.html shows the Projects tile to every field
+  user, not Story users) — it lists just the projects they are on, with no tabs and no link into the project page
+  (`teamOnly` cards; the same for a team project hidden from them by `visibleTo`). Office users see the page exactly as
+  before (no Raise PO — they raise from the PO system). The shortcut at the top of engineer-jobs.html says "🏗️ Projects".
+  **Don't add a second projects tile or page for engineers — put it on projects-live.html.**
 - **Project POs (po.js)** — `po_log.project_id` (self-migrating). `getRaiseOptions` offers an engineer ONLY their team
   projects; `issuePO` refuses an engineer's project PO unless the project is live AND they are on its team (typing the
   name doesn't get round it); a job-card PO and a van PO are unchanged; the office can raise against anything and a site

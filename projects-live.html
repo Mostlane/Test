@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>Live Projects</title>
+  <title>Projects</title>
   <script src="/portal-config.js?v=61"></script>
   <link rel="stylesheet" href="/portal.css?v=1">
   <script src="auth.js"></script>
@@ -30,13 +30,20 @@
     .prog { height:8px; background:#eef1f4; border-radius:999px; overflow:hidden; margin-top:2px; }
     .prog > span { display:block; height:100%; background:var(--ok); }
     .meta { font-size:12.5px; color:#6b7a90; }
-    .empty { text-align:center; color:#8a97a6; padding:40px 10px; }
+    .empty { text-align:center; color:#8a97a6; padding:40px 10px; grid-column:1/-1; line-height:1.5; }
+    /* An engineer's own projects: Raise PO sits on the card. */
+    .pcard.flat { cursor:default; }
+    .pcard.mine { border-color:#9db7d6; }
+    .acts { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+    .acts a { flex:1 1 130px; text-align:center; text-decoration:none; font-weight:700; font-size:15px; border-radius:11px; padding:11px 10px; border:1px solid #c9d2dd; background:#eef2f7; color:#003366; }
+    .acts a.go { background:#003366; border-color:#003366; color:#fff; }
+    .hint { font-size:12.5px; color:#6b7a90; text-align:center; line-height:1.5; margin:14px 6px; background:rgba(255,255,255,.82); border-radius:12px; padding:10px 12px; }
   </style>
 </head>
 <body>
   <header class="page">
     <a class="ml-back" data-role="home" href="/main.html" style="text-decoration:none;">‹ Back</a>
-    <h1>🏗️ Live Projects</h1>
+    <h1>🏗️ Projects</h1>
     <a class="btn" id="newBtn" href="/project-new.html">➕ New project</a>
   </header>
   <div class="wrap">
@@ -47,6 +54,7 @@
       <button data-status="">All</button>
     </div>
     <div class="grid" id="grid"><p class="muted" style="padding:20px;">Loading…</p></div>
+    <p class="hint hide" id="fieldHint">🧾 <b>Raise PO</b> shows on the projects you are on. You are added when you have a job on a project, or when the office adds you. For a reactive job, raise the PO from the job itself.</p>
   </div>
 
   <script>
@@ -58,15 +66,27 @@
       return fetch(API + path, opts);
     }
     let STATUS = "live", CAN_MANAGE = false, ALL = [];
+    // ONE Projects page for everyone (there is no separate "My projects"):
+    //  CAN_OPEN  has the Projects permission — the project list and each project's page.
+    //  IS_FIELD  a field engineer — Raise PO shows on the live projects they are on
+    //            (MINE, from the project teams). An engineer WITHOUT the Projects
+    //            permission still gets this page, listing just those projects.
+    let CAN_OPEN = false, IS_FIELD = false, MINE = {}, FAILED = false;
 
     (async () => {
       try {
         const me = await authFetch("/auth/me").then(r => r.json());
-        if (!me.ok || !(me.user.FullAccess === "Yes" || me.user.Projects === "Yes" || me.user.ProjectsAdmin === "Yes")) {
-          alert("This page needs Projects access."); location.href = "/main.html"; return;
-        }
-        CAN_MANAGE = me.user.FullAccess === "Yes" || me.user.ProjectsAdmin === "Yes";
+        const u = (me && me.ok && me.user) || null;
+        if (!u) { location.href = "/main.html"; return; }
+        const full = u.FullAccess === "Yes";
+        const st = String(u.StaffType || "").toLowerCase();
+        CAN_OPEN = full || u.Projects === "Yes" || u.ProjectsAdmin === "Yes";
+        IS_FIELD = !full && (st === "field" || (st !== "office" && st !== "client" && String(u.SLA || "").toLowerCase() === "yes"));
+        if (!CAN_OPEN && !IS_FIELD) { alert("This page needs Projects access."); location.href = "/main.html"; return; }
+        CAN_MANAGE = full || u.ProjectsAdmin === "Yes";
         g("newBtn").classList.toggle("hide", !CAN_MANAGE);
+        g("tabs").classList.toggle("hide", !CAN_OPEN);      // without the permission: live projects they're on, nothing else
+        g("fieldHint").classList.toggle("hide", !IS_FIELD);
       } catch (e) { location.href = "/main.html"; return; }
       load();
     })();
@@ -78,27 +98,60 @@
       render();
     });
 
+    // The PO form reads the project off the link, fills it in and locks it.
+    function poLink(p) {
+      const json = JSON.stringify({ projectId: p.id, project: p.name, number: p.number || "" });
+      const b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      return "po-raise.html#mlpo=" + b64;
+    }
+    const timed = (pr) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 20000))]);
     async function load() {
-      try {
-        const d = await authFetch("/projects/list").then(r => r.json());
-        ALL = d.ok ? d.projects : [];
-      } catch { ALL = []; }
+      let list = [], mine = [], bad = 0, asked = 0;
+      await Promise.all([
+        CAN_OPEN ? (asked++, timed(authFetch("/projects/list")).then(r => r.json()).then(d => { if (d && d.ok) list = d.projects || []; else bad++; }).catch(() => { bad++; })) : null,
+        IS_FIELD ? (asked++, timed(authFetch("/tomorrow/my-projects")).then(r => r.json()).then(d => { if (d && d.ok) mine = d.projects || []; else bad++; }).catch(() => { bad++; })) : null
+      ]);
+      FAILED = asked > 0 && bad === asked;
+      MINE = {}; mine.forEach(p => { MINE[p.id] = p; });
+      // A project the engineer is on but can't open (no Projects permission, or it
+      // is limited to certain people) still shows, so they can raise a PO for it.
+      const have = new Set(list.map(p => p.id));
+      mine.forEach(p => { if (!have.has(p.id)) list.push({ id: p.id, name: p.name, number: p.number, postcode: p.postcode, status: "live", teamOnly: true }); });
+      ALL = list;
       render();
     }
+    g("grid").addEventListener("click", e => {
+      const again = e.target.closest("#again");
+      if (again) { e.preventDefault(); g("grid").innerHTML = '<p class="muted" style="padding:20px;">Loading…</p>'; load(); return; }
+      if (e.target.closest(".acts")) return;                 // Raise PO / Open today's job are plain links
+      const c = e.target.closest("[data-open]");
+      if (c) location.href = "/project-hub.html?id=" + encodeURIComponent(c.dataset.open);
+    });
     function pct(p) { const t = p.todo || []; if (!t.length) return null; return Math.round(100 * t.filter(x => x.done).length / t.length); }
     function render() {
-      const items = STATUS ? ALL.filter(p => (p.status || "live") === STATUS) : ALL;
-      if (!items.length) { g("grid").innerHTML = `<div class="empty">No ${STATUS || ""} projects yet.${CAN_MANAGE ? ' <br><a class="btn" style="margin-top:12px" href="/project-new.html">➕ Create one</a>' : ""}</div>`; return; }
+      if (FAILED) { g("grid").innerHTML = `<div class="empty">Couldn’t load the projects.<br><a class="btn" style="margin-top:12px" href="#" id="again">↻ Try again</a></div>`; return; }
+      const items = STATUS ? ALL.filter(p => (p.status || "live") === STATUS) : ALL.slice();
+      // An engineer's own projects come first (the sort is stable — the rest keep their order).
+      if (IS_FIELD) items.sort((a, b) => (MINE[b.id] ? 1 : 0) - (MINE[a.id] ? 1 : 0));
+      if (!items.length) {
+        g("grid").innerHTML = !CAN_OPEN
+          ? `<div class="empty">You are not on any live project at the moment.<br>For a reactive job, raise the PO from the job itself.</div>`
+          : `<div class="empty">No ${STATUS || ""} projects yet.${CAN_MANAGE ? ' <br><a class="btn" style="margin-top:12px" href="/project-new.html">➕ Create one</a>' : ""}</div>`;
+        return;
+      }
       g("grid").innerHTML = items.map(p => {
         const p2 = pct(p);
         const done = (p.todo || []).filter(x => x.done).length, tot = (p.todo || []).length;
-        return `<div class="pcard" onclick="location.href='/project-hub.html?id=${encodeURIComponent(p.id)}'">
+        const mine = IS_FIELD && (p.status || "live") === "live" ? MINE[p.id] : null;
+        const open = CAN_OPEN && !p.teamOnly;
+        return `<div class="pcard${open ? "" : " flat"}${mine ? " mine" : ""}"${open ? ` data-open="${esc(p.id)}"` : ""}>
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
             <div><h3>${esc(p.name)}</h3><div class="pnum">${esc(p.number)}</div></div>
             <span class="badge b-${esc(p.status || "live")}">${esc((p.status || "live").toUpperCase())}</span>
           </div>
           ${p.postcode ? `<div class="meta">📍 ${esc(p.postcode)}${p.mileageRoundTrip != null ? " · " + esc(p.mileageRoundTrip) + " mi" : ""}</div>` : ""}
-          ${tot ? `<div class="meta">✅ ${done}/${tot} to-do done</div><div class="prog"><span style="width:${p2}%"></span></div>` : `<div class="meta">No documents required</div>`}
+          ${p.teamOnly ? "" : tot ? `<div class="meta">✅ ${done}/${tot} to-do done</div><div class="prog"><span style="width:${p2}%"></span></div>` : `<div class="meta">No documents required</div>`}
+          ${mine ? `<div class="acts"><a class="go" href="${esc(poLink(p))}">🧾 Raise PO</a>${mine.todayJob ? `<a href="engineer-job.html?jobId=${encodeURIComponent(mine.todayJob)}">Open today’s job</a>` : ""}</div>` : ""}
         </div>`;
       }).join("");
     }

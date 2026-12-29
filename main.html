@@ -348,7 +348,6 @@ a.button.dragging { opacity: .96; box-shadow: 0 16px 42px rgba(0,0,0,0.45); }
     <a class="button" href="vehicles.html" id="Vehicles"><span class="emoji">🚐</span> Vehicles</a>
     <a class="button" href="fleet-map.html" id="LiveMap"><span class="emoji">🗺️</span> Live Map</a>
     <a class="button" href="van-check.html" id="VanCheck"><span class="emoji">🚐</span> Van Check</a>
-    <a class="button" href="my-projects.html" id="MyProjects"><span class="emoji">📁</span> My projects</a>
     <a class="button" href="cctv.html" id="CCTV"><span class="emoji">📹</span> CCTV Wall</a>
     <a class="button" href="yard-gate.html" id="YardGate"><span class="emoji">🚧</span> Yard Gate</a>
     <a class="button" href="holiday.html" id="Holiday"><span class="emoji">🌴</span> Holiday</a>
@@ -549,10 +548,12 @@ const MAP = window.ML_PERM_MAP || {
         const hasVan = !!String(user.VehicleAssigned || "").trim();
         const vc = document.getElementById("VanCheck");
         if (vc) vc.classList.toggle("visible", isFieldUser && hasVan);
-        // My projects — field engineers only: the live projects they are on, each
-        // with a Raise PO button (the office raises project POs from the PO system).
-        const mp = document.getElementById("MyProjects");
-        if (mp) mp.classList.toggle("visible", isFieldUser);
+        // Projects — ONE tile for everyone (there is no separate "My projects").
+        // A field engineer always gets it, even without the Projects permission:
+        // the page then lists just the live projects they are on. Raise PO sits
+        // on that page, against the projects the engineer is on.
+        const pj = document.getElementById("Projects");
+        if (pj && isFieldUser && !isStory) pj.classList.add("visible");
         // Live Van Map — OFFICE users only (Full Access or staffType "office");
         // field engineers never see van locations. Not in MAP (no perms key), so
         // it's toggled here; the page + /fleet-live/* endpoints enforce the same.

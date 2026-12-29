@@ -11114,7 +11114,7 @@ async function makeDayJob(env, tid, ctx, u, place, by) {
       ...base,
       reference: p.number || void 0,
       description: `${p.name} \u2014 ${label2}.
-Your day on this project. Raise any purchase order for it from this job, or from My projects.
+Your day on this project. Raise any purchase order for it from this job, or from Projects on the menu.
 This job closes by itself at the end of the day.`,
       tomorrow: { day: ctx.day, kind: "project", for: u.username, by }
     };
@@ -67502,7 +67502,7 @@ var ROUTES = [
   ["*", "/fbc", handle25],
   // FBC (Fareham BC) job tracker — quotes, cost, invoice month/status, conversation log
   ["*", "/tomorrow", handle8],
-  // who is where tomorrow, project teams, an engineer's My projects
+  // who is where tomorrow, project teams, an engineer's own projects
   ["*", "/labour", handle11],
   // daily labour log (capture/confirm days), job costing + weekly payroll
   ["*", "/xero-payroll", handle10],

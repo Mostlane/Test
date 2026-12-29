@@ -484,13 +484,13 @@
         ]},
         { icon: "🧾", title: "Raise a purchase order", perms: "always", steps: [
           ["<b>For a job</b>: open the job and tap <b>Raise PO for this job</b>, so the cost lands on that job."],
-          ["<b>For a project</b>: tap <b>📁 My projects</b> on the menu (or at the top of your jobs list), then <b>Raise PO</b> next to the project. It works on any day — you don't need a job on the project that day. The project is filled in for you."],
+          ["<b>For a project</b>: tap <b>🏗️ Projects</b> on the menu (or at the top of your jobs list). The projects you are on are at the top, each with a <b>Raise PO</b> button. It works on any day — you don't need a job on the project that day. The project is filled in for you."],
           ["<b>For your van</b>: open <b>Raise a PO</b> and pick your vehicle."],
           ["Raise the PO <b>before</b> you buy; the office sees it immediately."],
-          ["A project isn't in My projects? You see a project once you have had a job on it, or once the office adds you to its team — ask the office to add you."],
+          ["No Raise PO button on a project? You get it once you have had a job on that project, or once the office adds you to its team — ask the office to add you."],
         ]},
         { icon: "👷", title: "A project's team — who can raise a PO for it", perms: ["ProjectsAdmin", "SLAAdmin"], steps: [
-          ["Open the project and find <b>👷 Team</b>. Engineers on the team see the project under <b>My projects</b> on their phone and can raise a purchase order against it on any day."],
+          ["Open the project and find <b>👷 Team</b>. Engineers on the team get a <b>Raise PO</b> button for the project under <b>Projects</b> on their phone, and can raise a purchase order against it on any day."],
           ["People join <b>by themselves</b> when they have a job on the project, or when they are set to stay on it in <b>Tomorrow</b>. Use <b>Add someone</b> for a person who is being sent there before any job is booked, and <b>Take off</b> to remove someone."],
           ["An engineer can't raise a PO for a project they are not on, and a project marked complete takes no more POs. The office can still raise a PO against any project or site."],
           ["A project PO is tied to the project itself, so it lands on that project in <b>Job costs</b> whatever name was typed."],
@@ -672,7 +672,7 @@
       { id:"vancheck", icon:"🚐", title:"Do your weekly van check", role:"field", perms:"always",
         text:"When you're reminded, open <b>Van Check</b>, walk round the van and answer each item — it only takes a minute.", page:"van-check.html" },
       { id:"po", icon:"🧾", title:"Raise a PO for materials", role:"field", perms:["PurchaseOrders"],
-        text:"For a job, do it from the <b>job card</b> (\"Raise PO for this job\"). For a project, tap <b>My projects</b> and <b>Raise PO</b> next to it.", page:"my-projects.html" },
+        text:"For a job, do it from the <b>job card</b> (\"Raise PO for this job\"). For a project, tap <b>Projects</b> and <b>Raise PO</b> next to it.", page:"projects-live.html" },
       { id:"ftimesheet", icon:"⏱️", title:"Check your hours", role:"field", perms:["EngTimesheet"],
         text:"The office enters your hours for you. Open <b>Timesheets</b> to check each day, and tap <b>Query this day</b> if something is wrong.", page:"engineer-timesheet.html" },
       // Office / admin
