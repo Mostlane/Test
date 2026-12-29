@@ -378,6 +378,24 @@ ok("the office can still raise against any site", r.status === 200 && lastPo().p
 r = await call(po, "/po", "Olive Office", "GET", "/api/sites");
 ok("the office's site list includes the live projects by name", r.j.some(s => s.name === "Alpha Works" || s.name === "Beta Barn") && !r.j.some(s => s.name === "Gamma Gate" && s.project), r.j.map(s => s.name));
 
+// Nearby jobs are worked out from where the person lives: no home saved → said plainly, yard offered.
+await mkJob({ id: "U9", reference: "39999/1", siteCode: "0209", siteName: "Unbooked Store 9", priority: "Priority 3", durationMinutes: 60, status: "Pending", postcode: "AB1 2CD" });
+{ const lookups = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u, o) => { lookups.push(String(u && u.url || u)); return String(u).includes("api.postcodes.io/postcodes") && o && o.method === "POST"
+    ? new Response(JSON.stringify({ result: [{ query: "AB12CD", result: { latitude: 50.86, longitude: -1.2 } }] }), { status: 200 }) : new Response("no network", { status: 503 }); };
+  plan = await T("Olive Office", "GET", "/plan?day=2027-01-15");
+  const x = who(plan, "Rex Reactive");
+  const got = (plan.j.people || []).filter(p => (p.suggestions || []).some(s => s.kind === "jobs" && s.legs.some(l => l.jobId === "U9"))).map(p => p.name);
+  ok("a job with only a postcode is found on the map with ONE lookup for all of them", x.state === "decide" && got.length === 1
+    && lookups.filter(u => u.includes("postcodes.io")).length === 1, { got, lookups: lookups.filter(u => u.includes("postcodes.io")).length });
+  sq.prepare("UPDATE users SET profile=? WHERE username='Rex Reactive'").run(JSON.stringify({ staffType: "field" }));
+  plan = await T("Olive Office", "GET", "/plan?day=2027-01-15");
+  const y = who(plan, "Rex Reactive");
+  ok("no home postcode saved → no nearby jobs, and the screen says why", y.state === "decide" && !y.suggestions.some(s => s.kind === "jobs") && /home postcode/i.test(y.note || ""), y);
+  sq.prepare("UPDATE users SET profile=? WHERE username='Rex Reactive'").run(JSON.stringify({ staffType: "field", homeLat: 50.85, homeLng: -1.20 }));
+  sq.prepare("DELETE FROM sla_jobs WHERE id='U9'").run();
+  globalThis.fetch = realFetch; }
+
 /* ═════════════ 13. Weekends and switching off ═════════════ */
 setNow("2027-01-15T17:02:00.000Z");                       // Friday 5pm
 await tomorrow.sweepTomorrow(env, 1);

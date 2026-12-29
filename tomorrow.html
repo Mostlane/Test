@@ -177,7 +177,7 @@
       h+=sec("need","Needs a decision",need.length);
       if(!need.length) h+='<div class="card"><div class="muted">Nobody. Everyone is carrying on, booked or off.</div></div>';
       for(const p of need){
-        h+='<div class="card"><div class="person">'+esc(p.name)+'</div><div class="why">'+esc(p.reason||"nothing booked")+'</div>'
+        h+='<div class="card"><div class="person">'+esc(p.name)+'</div><div class="why">'+esc(p.reason||"nothing booked")+'</div>'+(p.note?'<div class="why" style="color:#8a3b00">'+esc(p.note)+'</div>':'')
           +(p.suggestions||[]).map((s,i)=>sugHtml(p,s,i)).join("")
           +'<div class="foot"><button type="button" class="btn" data-act="else" data-user="'+esc(p.username)+'"'+dis+'>Something else</button>'
           +'<button type="button" class="btn warn" data-act="none" data-user="'+esc(p.username)+'"'+dis+'>Not in</button></div></div>';

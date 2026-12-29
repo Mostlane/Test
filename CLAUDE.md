@@ -2353,7 +2353,7 @@ Jamie: Fallback "has never worked very well"; some people only do project work �
 it, appearing to them at 5pm the night before"; people across several projects "need the project jobs assigned to them to
 be able to raise PO's"; "minimal effort from myself or the office". **Tomorrow REPLACES Fallback once switched on. It went
 live SWITCHED OFF — only a director switches it on, after checking each person's setting.** Test:
-`node --no-warnings worker/tools/test-tomorrow.mjs` (104 — real tomorrow + sla + po handlers on two in-memory SQLite DBs,
+`node --no-warnings worker/tools/test-tomorrow.mjs` (106 — real tomorrow + sla + po handlers on two in-memory SQLite DBs,
 the clock set by the test, `fetch` stubbed; made-up people and projects).
 - **Why Fallback failed (live data, Dec 2026):** nearly everyone was on its omit list; the configured fallback jobs pointed
   at a finished project / a job already assigned (a fallback only works once); it ran at 19:00; project people had blank
@@ -2372,6 +2372,10 @@ the clock set by the test, `fetch` stubbed; made-up people and projects).
   (and carry-on people whose last day was reactive) get a **day of jobs** first; then the project they were on last →
   other live projects they've been on → the yard. The day of jobs comes from ONE `sla.autoScheduleDay` run for everyone who
   needs a decision (explicit durations — no AI; a fair share each when work is short), so the same job is never offered twice.
+  Postcodes are looked up in ONE `geocodePcBulk` call (never one per job — a plan used to make ~70 outside calls); a day
+  that is more driving than working is not suggested; a person with no home postcode in Users Admin gets no nearby jobs
+  and the card says so (`note`). Unbooked pool = unassigned, undated jobs at Pending / Co-op Pending / Scheduled (not
+  projects, certificates, audits, or anything with a subcontractor). Checked against a copy of live data before go-live.
 - **The timer `sweepTomorrow`** (every 5-min cron tick, London time, working days = Mon–Fri not a bank holiday):
   **15:30** one message to `notify` (only the people who need a decision, + who is carrying on / with whom / unset;
   "✅ covered" when nobody does), actionable tag `tomorrow:<day>`; **17:00** `settle()` makes each still-empty person's day

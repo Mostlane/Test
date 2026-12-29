@@ -119,7 +119,8 @@ export async function loadStaff(env, tid) {
     const active = !u.status || lc(u.status) === "active";
     const name = (`${u.first_name || ""} ${u.last_name || ""}`).trim() || u.username;
     out.push({ username: u.username, norm: S.normId(u.username), name, first: first(name), active, staffType: st,
-      field: active && st !== "office" && st !== "client", sortOrder: Number(prof.sortOrder) || 0 });
+      field: active && st !== "office" && st !== "client", sortOrder: Number(prof.sortOrder) || 0,
+      hasHome: !!((Number(prof.homeLat) && Number(prof.homeLng ?? prof.homeLon)) || String(prof.homePostcode || "").trim()) });
   }
   out.sort((a, b) => a.name.localeCompare(b.name));
   return out;
@@ -332,6 +333,19 @@ async function reactiveDays(ctx, people) {
     .map(j => ({ id: j.id, ref: j.helpdeskRef || j.siteName || j.id, site: j.siteName || "", priority: j.priority || "", postcode: j.postcode || "",
       lat: j.lat, lng: j.lon != null ? j.lon : j.lng, workArea: j.workArea || "",
       durationMinutes: Number(j.durationMinutes) > 0 ? Number(j.durationMinutes) : (Number(dur[j.id]) > 0 ? Number(dur[j.id]) : 60) }));
+  // Where each job is: its own map position, else its postcode — looked up in ONE
+  // call for all of them (never one call per job). A job that can't be placed is left out.
+  const placed = j => { const la = Number(j.lat), lo = Number(j.lng); return j.lat != null && j.lng != null && isFinite(la) && isFinite(lo) && (la || lo); };
+  const need = jobs.filter(j => !placed(j) && j.postcode);
+  if (need.length) {
+    try {
+      const geo = await S.geocodePcBulk(need.map(j => j.postcode));
+      for (const j of need) { const g = geo.get(String(j.postcode).toUpperCase().replace(/\s+/g, "")); if (g) { j.lat = g[0]; j.lng = g[1]; } }
+    } catch { /* left out below */ }
+  }
+  for (let i = jobs.length - 1; i >= 0; i--) if (!placed(jobs[i])) jobs.splice(i, 1);
+  people = people.filter(u => u.hasHome);
+  if (!people.length || !jobs.length) return out;
   // A full day each when there is plenty of work; a fair share each when there
   // isn't (so one person isn't handed everything and the next sent to the yard).
   const full = Math.round(ctx.cfg.hours * 60) + 30;
@@ -344,6 +358,10 @@ async function reactiveDays(ctx, people) {
   } catch { res = null; }
   if (res && res.ok) for (const p of res.plan || []) {
     if (!p.legs || !p.legs.length) continue;
+    // "Near them" has to mean it: a day that is more driving than working is not
+    // suggested (the jobs stay unbooked for the office to place).
+    const site = p.legs.reduce((s, l) => s + (Number(l.durationMin) || 0), 0), drive = p.summary ? Number(p.summary.driveMins) || 0 : 0;
+    if (drive > Math.max(90, site)) continue;
     out.set(S.normId(p.username), {
       legs: p.legs.map(l => ({ jobId: l.jobId, ref: l.ref, site: l.site, priority: l.priority, at: l.arrivalOffset, mins: l.durationMin })),
       driveMins: p.summary ? p.summary.driveMins : 0, dayMins: p.summary ? p.summary.dayLengthMins : 0, why: p.why || "",
@@ -444,7 +462,9 @@ async function personState(ctx, u, deep = 0) {
   for (const x of (h ? h.projects : [])) addProject(x.project, "worked there " + dayLabel(x.day));
   if (!wantsJobsFirst && rxSugg) sugg.push(rxSugg);
   sugg.push(yardPick(ctx));
-  return set({ ...base, state: "decide", reason, suggestions: mark(sugg), tm: tm ? briefJob(tm) : null });
+  // Nearby jobs are worked out from where the person lives.
+  const note = (wantsJobsFirst && !u.hasHome) ? "No home postcode is saved for them in Users Admin, so nearby jobs can't be suggested." : "";
+  return set({ ...base, state: "decide", reason, note, suggestions: mark(sugg), tm: tm ? briefJob(tm) : null });
 }
 function mark(sugg) { sugg.forEach((x, i) => { x.first = i === 0; if (x.kind === "project" && !x.label) x.label = x.project.name; }); return sugg; }
 
@@ -771,7 +791,7 @@ export async function withLeadOn(env, tid, day) {
 /* ───────────────────────── routes ───────────────────────── */
 function personOut(st) {
   const o = { username: st.username, name: st.name, mode: st.mode, state: st.state };
-  for (const k of ["why", "jobs", "count", "by", "reason", "suggestions", "place", "lastDay", "tm", "lead", "doing", "switched", "other"]) if (st[k] !== undefined) o[k] = st[k];
+  for (const k of ["why", "jobs", "count", "by", "reason", "note", "suggestions", "place", "lastDay", "tm", "lead", "doing", "switched", "other"]) if (st[k] !== undefined) o[k] = st[k];
   return o;
 }
 export async function handle(request, env, ctx, url, sess) {
