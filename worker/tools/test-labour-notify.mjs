@@ -37,6 +37,7 @@ db.exec(`CREATE TABLE users (tenant_id INTEGER, username TEXT, first_name TEXT, 
   CREATE TABLE sla_jobs (id TEXT PRIMARY KEY, tenant_id INTEGER, helpdesk_ref TEXT, description TEXT, status TEXT, assigned_to TEXT, site_code TEXT, scheduled_at TEXT, created_at TEXT, data TEXT);
   CREATE TABLE sites (tenant_id INTEGER, client TEXT, site_number TEXT, site_name TEXT, postcode TEXT, active INTEGER, archived INTEGER, job_number TEXT, data TEXT);
   CREATE TABLE projects (id TEXT, tenant_id TEXT, number TEXT, name TEXT, status TEXT, site_number TEXT);
+  CREATE TABLE eng_timesheets (tenant_id INTEGER, week TEXT, username TEXT, data TEXT, approved_at TEXT, approved_by TEXT, at TEXT, admin_note TEXT);
   CREATE TABLE holidays (id TEXT, tenant_id INTEGER, username TEXT, start_date TEXT, end_date TEXT, type TEXT, half TEXT, status TEXT);
   CREATE TABLE shifts (tenant_id INTEGER, username TEXT, date TEXT, clock_on_at TEXT, clock_off_at TEXT, data TEXT);
   CREATE TABLE audit_log (tenant_id INTEGER, username TEXT, at TEXT);
@@ -168,6 +169,11 @@ await L(OFF, "POST", "/day", { date: WED, username: EVE, mode: "confirm", day: d
 await L(OFF, "POST", "/day", { date: THU, username: EVE, mode: "confirm", day: day8(proj("08:00", "16:00")) });
 await L(OFF, "POST", "/day", { date: WED, username: SOL, mode: "confirm", day: Object.assign(day8(proj("08:00", "16:00", { legMi: 10 })), { fuel: "allowance", homeLeg: { legMi: 10 } }) });
 r = await L(OFF, "POST", "/day", { date: THU, username: SOL, mode: "none", day: {}, absence: { type: "notneeded" } });
+r = await L(DIR, "POST", "/week/approve", { week: WK });
+ok("time off with no paid hours stops the approval — nobody is paid nothing for a holiday", r.status === 409 && r.j.payStops.length === 1 && /Eve Engineer ×2/.test(r.j.payStops[0]), r.j);
+ap = (await notes(DIR)).find(x => x.kind === "approve");
+ok("…and the director isn't told that week is ready", ap && ap.ready === false && ap.pending === 2, ap);
+for (const d of [TUE, FRI]) await L(OFF, "POST", "/leave", { date: d, username: EVE, hours: 8 });
 ap = (await notes(DIR)).find(x => x.kind === "approve");
 ok("once every day is accounted for, the director is told it is ready", ap && ap.ready === true && ap.pending === 0, ap);
 pushes.length = 0;

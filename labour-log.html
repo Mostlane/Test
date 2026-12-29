@@ -882,6 +882,18 @@
     }
     if((lt.pending||0)>0) html+='<div class="wkbanner warn">⚠ '+lt.pending+' day'+(lt.pending>1?'s':'')+' still to confirm this week — finish those on <b>Daily entry</b> before approving.</div>';
     if((lt.leaveMissing||0)>0) html+='<div class="wkbanner warn">🌴 '+lt.leaveMissing+' leave day'+(lt.leaveMissing>1?'s have':' has')+' no paid hours yet — enter them under <b>Leave this week</b> below (0 if unpaid).</div>';
+    // Anything that would pay somebody the wrong amount stops the approval (the server refuses it too).
+    var pstop=WK.payStops||[];
+    if(status==="open" && WK.officeEntered && pstop.length) html+='<div class="wkbanner bad">⛔ <b>Before this week can be approved:</b><br>'+pstop.map(function(x){ return "• "+esc(x.charAt(0).toUpperCase()+x.slice(1)); }).join("<br>")+'</div>';
+    // Re-approved after payroll was run: only the DIFFERENCE is owed.
+    var rb=(status==="approved" && WK.frozen && WK.frozen.ranBefore)||null;
+    if(rb){
+      var dl=[], seenP={};
+      (WK.frozen.sheet||[]).forEach(function(p){ var k=String(p.username).toLowerCase(); seenP[k]=1; var was=(rb.people[k]||{}).toPay||0, now=p.toPay!=null?p.toPay:0, df=Math.round((now-was)*100)/100; if(Math.abs(df)>0.004) dl.push("<b>"+esc(p.name)+"</b>: paid "+money(was)+", now "+money(now)+" — "+(df>0?"pay "+money(df)+" more":money(-df)+" overpaid")); });
+      Object.keys(rb.people||{}).forEach(function(k){ if(!seenP[k]&&rb.people[k].toPay) dl.push("<b>"+esc(rb.people[k].name)+"</b>: paid "+money(rb.people[k].toPay)+", now nothing — "+money(rb.people[k].toPay)+" overpaid"); });
+      (WK.frozen.office||[]).forEach(function(o){ var w=(rb.office||{})[String(o.username).toLowerCase()], df=(o.paid||0)-((w&&w.paid)||0); if(Math.abs(df)>=60) dl.push("<b>"+esc(o.name)+"</b>: "+hm(Math.abs(df)/60)+(df>0?" more":" fewer")+" hours than were paid"); });
+      html+='<div class="wkbanner bad">⚠ <b>Payroll was already run for this week'+(rb.at?" ("+esc(fmtWhen(rb.at))+")":"")+'.</b> '+(dl.length?'Do not pay the whole sheet again — only the difference:<br>'+dl.join("<br>"):'The figures are the same — nothing more to pay.')+'</div>';
+    }
     var needP=(WK.prices||[]).filter(function(x){ return x.confirmed&&!x.set; });
     if(needP.length && status==="open") html+='<div class="wkbanner bad">💷 <b>'+needP.length+' price-work job'+(needP.length>1?'s have':' has')+' no price yet</b> — the week can\'t be approved until '+(CANMONEY?'you add '+(needP.length>1?'them':'it')+' under <b>Price work this week</b> below.':'a director adds '+(needP.length>1?'them':'it')+'.')+'</div>';
     if((lt.expensesPending||0)>0) html+='<div class="wkbanner warn">🧾 '+lt.expensesPending+' receipt'+(lt.expensesPending>1?'s are':' is')+' still to check — only accepted receipts are paid. See <b>Receipts this week</b> below.</div>';
@@ -892,7 +904,7 @@
     html+=sheetTable(shown);
     // Leave this week — where paid hours for holiday / bank-holiday days are entered.
     // …and days someone wasn't in, with the reason the office gave (paid hours only where the reason is a paid one).
-    var lv=[]; (live.sheet||[]).forEach(function(p){ Object.keys(p.perDay||{}).sort().forEach(function(dt){ var c=p.perDay[dt]; if(c&&(c.status==="off"||(c.status==="none"&&c.absence))) lv.push({u:p.username,n:p.name,d:dt,c:c}); }); });
+    var lv=[]; (live.sheet||[]).forEach(function(p){ Object.keys(p.perDay||{}).sort().forEach(function(dt){ var c=p.perDay[dt]; if(c&&(c.status==="off"||(c.status==="none"&&c.absence))) lv.push({u:p.username,n:p.name,d:dt,c:c}); else if(c&&c.halfLeave) lv.push({u:p.username,n:p.name,d:dt,c:{status:"off",leave:c.halfLeave+" — half day, worked the rest",hours:c.halfHours}}); }); });
     if(lv.length){
       html+='<div class="costh">Leave and absence this week</div><table class="wktab"><thead><tr><th>Name</th><th>Day</th><th>Type</th><th class="num">Paid hours</th></tr></thead><tbody>';
       lv.forEach(function(x){
@@ -933,7 +945,7 @@
     if(CANMONEY) html+='<div class="costh">Where this week\'s labour went</div><div id="wkSpend"><div class="building">Working it out…</div></div>';
     html+='<div class="wkact">';
     if(CANMONEY){
-      var stop=miss.length?"Every working day has to be accounted for first":needP.length?"Every price-work job needs its price first":"";
+      var stop=miss.length?"Every working day has to be accounted for first":needP.length?"Every price-work job needs its price first":(WK.officeEntered&&WK.ended===false)?"This week isn't finished yet":(WK.officeEntered&&pstop.length)?"See what is listed at the top first":"";
       if(status==="open") html+='<button class="btn'+(stop?" dim":"")+'" id="wkApprove"'+(stop?' disabled title="'+stop+'"':'')+'>✓ Approve this week</button>';
       else html+='<button class="btn ghost" id="wkApprove">↻ Re-approve with latest</button>';
     }
@@ -994,7 +1006,7 @@
           if(stale.length) extra.push("invoice "+stale.map(function(x){return x.number+" ("+x.name+")";}).join(", ")+" was made from the earlier figures — delete it on Engineer Timesheets if it needs sending again");
           loadWeek().then(function(){ $("#wkState").textContent="Approved ✓"+(extra.length?" · "+extra.join(" · "):""); $("#wkState").className="savestate "+((failed.length||stale.length)?"bad":"ok"); });
         }
-        else if(r.status===409&&r.j&&(r.j.unaccounted||r.j.needPrices)){ loadWeek().then(function(){ $("#wkState").textContent=errText(r); $("#wkState").className="savestate bad"; }); }
+        else if(r.status===409&&r.j&&(r.j.unaccounted||r.j.needPrices||r.j.payStops||r.j.notEnded)){ loadWeek().then(function(){ $("#wkState").textContent=errText(r); $("#wkState").className="savestate bad"; }); }
         else if(r.status===409&&r.j&&r.j.openQueries&&!force){
           // A query came in since this page was loaded — put it in front of the director first.
           $("#wkState").textContent="";

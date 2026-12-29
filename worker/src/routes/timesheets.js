@@ -1587,7 +1587,10 @@ export async function sweepTimesheetInvoiceEmails(env, tid = 1) {
     const L = londonDowHour();
     const wantDow = Number(cfg.defaults && cfg.defaults.emailDow != null ? cfg.defaults.emailDow : 3);
     const wantHour = parseInt(String((cfg.defaults && cfg.defaults.emailTime) || "13:00").split(":")[0], 10) || 0;
-    if (L.dow !== wantDow || L.hour !== wantHour) return;
+    // From the set time to the end of Friday: an invoice sent in after the slot goes out
+    // within the hour instead of waiting a whole week (each is only ever emailed once).
+    const slot = L.dow === wantDow && L.hour >= wantHour, late = wantDow >= 1 && L.dow > wantDow && L.dow <= 5 && L.hour >= 8 && L.hour <= 18;
+    if (!slot && !late) return;
     await forwardPendingInvoices(env, tid);
   } catch {}
 }
@@ -1965,8 +1968,8 @@ export async function handle(request, env, ctx, url, sess) {
     if ("homePostcode" in b) mine.homePostcode = String(b.homePostcode || "").toUpperCase().slice(0, 10);
     if ("details" in b) mine.details = (Array.isArray(b.details) ? b.details : String(b.details || "").split(/\n/))
       .map(s => String(s).trim()).filter(Boolean).slice(0, 6);
-    if ("rate" in b) { const n = parseFloat(b.rate); if (isFinite(n) && n >= 0) mine.rate = n; }
-    if ("rateType" in b && (b.rateType === "hour" || b.rateType === "day")) mine.rateType = b.rateType;
+    // A pay rate is NEVER set here: this is the person's own page, and the rate decides
+    // what Daily Labour pays them. Rates are set by the office / a director.
     await saveCfg(env, tid, cfg);
     return json({ ok: true }, {}, env, request);
   }
@@ -2601,6 +2604,8 @@ export async function handle(request, env, ctx, url, sess) {
     // OWN (frees the week + the invoice number to regenerate).
     const admin = await isTsAdmin(env, tid, sess);
     if (!admin && row.username !== me) return error("You can only delete your own invoices.", 403, env, request);
+    // Already with accounts: a second one under the same number could be paid twice.
+    if (!admin && row.emailed_at) return error("That invoice has already gone to accounts — ask the office if it needs changing.", 409, env, request);
     await env.DB.prepare("DELETE FROM eng_invoices WHERE tenant_id=? AND id=?").bind(tid, row.id).run();
     try { await env.JOB_FILES.delete(row.r2_key); } catch {}
     return json({ ok: true, deleted: row.number, username: row.username }, {}, env, request);
