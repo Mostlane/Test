@@ -208,6 +208,11 @@ ok("office staff's clock hours are on the sheet (8h + 7h), with the unconfirmed 
 ok("…and no open queries are left", r.j.queries.length === 0);
 pushes.length = 0;
 r = await L(DIR, "POST", "/week/approve", { week: WK });
+ok("an office finish nobody has confirmed stops the approval", r.status === 409 && /not confirmed \(Olly Office\)/.test(r.j.payStops[0]), r.j);
+{ const seg = db.prepare("SELECT id FROM office_shifts WHERE date=? AND username='Olly Office'").get(TUE);
+  r = await O(OFF, "POST", "/confirm-finish", { id: seg.id, time: "16:00" }); }
+pushes.length = 0;
+r = await L(DIR, "POST", "/week/approve", { week: WK });
 ok("the director approves the week", r.j.ok && r.j.status === "approved", r.j);
 ok("…everyone on the sheet is told their hours are locked in; the self-employed person is asked for the invoice", pushes.some(p => p.u === SOL && /locked in/.test(p.title) && /send your invoice/.test(p.body)) && pushes.some(p => p.u === EVE && /locked in/.test(p.title) && !/invoice/.test(p.body)), pushes.map(p => [p.u, p.title, p.body]));
 r = await L(DIR, "GET", "/week?week=" + WK);
@@ -222,9 +227,11 @@ r = await L(EVE, "GET", "/my?week=" + WK);
 ok("the engineer sees it approved and locked — still no money for an employee", r.j.locked === true && r.j.approvedBy === DIR && r.j.canQuery === false && r.j.money === null, { l: r.j.locked, by: r.j.approvedBy, m: r.j.money });
 r = await L(OFF, "POST", "/day", { date: MON, username: EVE, mode: "confirm", day: eveDay });
 ok("the office can't change an approved day", r.status === 409);
-const seg = db.prepare("SELECT id FROM office_shifts WHERE date=? AND username='Olly Office'").get(TUE);
-r = await O(OFF, "POST", "/confirm-finish", { id: seg.id, time: "18:30" });
+os.run(WED, WED + "T09:00:00Z", WED + "T16:00:00Z", "auto-stop");
+const seg = db.prepare("SELECT id FROM office_shifts WHERE date=? AND username='Olly Office'").get(TUE), segW = db.prepare("SELECT id FROM office_shifts WHERE date=? AND username='Olly Office'").get(WED);
+r = await O(OFF, "POST", "/confirm-finish", { id: segW.id, time: "18:30" });
 ok("office staff can't change their hours in an approved week", r.status === 409 && /approved/.test(r.j.error), r.j);
+db.prepare("DELETE FROM office_shifts WHERE id=?").run(segW.id);
 r = await O(OFF, "GET", "/config");
 ok("…and their clock stops asking them to confirm that finish", r.j.ok && r.j.pendingAutoStop === null, r.j && r.j.pendingAutoStop);
 r = await O(OFF, "GET", "/my?week=" + WK);

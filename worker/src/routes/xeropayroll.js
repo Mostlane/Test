@@ -173,6 +173,9 @@ function dayItems(src, date, bank, absTypes) {
         if (ord > 0) items.push({ kind: "ordinary", label: "Normal hours", hours: ord / 60 });
         if (ot > 0) items.push({ kind: "overtime", label: "Overtime", hours: ot / 60 });
       }
+      // Half the day worked, half booked off.
+      if (Number(pd.halfHours) > 0) items.push({ kind: pd.halfBank ? "bank" : /holiday/i.test(pd.halfLeave || "") ? "holiday" : "leave", label: (pd.halfLeave || "Leave") + " (half day)", hours: Number(pd.halfHours) });
+      else if (pd.halfLeave && pd.halfHours == null) notes.push(`${niceDay(date)}: ${pd.halfLeave} (half day) — the paid hours were never entered, so nothing is sent.`);
       if (Number(pd.fuel) > 0) notes.push(`${niceDay(date)}: mileage £${Number(pd.fuel).toFixed(2)} is not sent — add it to the pay run in Xero.`);
       // Price work is an agreed price, not hours — only hours go to Xero.
       if (Number(pd.priceN) > 0) notes.push(`${niceDay(date)}: price work £${Number(pd.price || 0).toFixed(2)} is not sent (it isn't hours) — add it to the pay run in Xero.`);

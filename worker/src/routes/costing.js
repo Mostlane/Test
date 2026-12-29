@@ -340,7 +340,10 @@ export async function handle(request, env, ctx, url, sess) {
       "SELECT username, started_at, ended_at FROM job_time_segments WHERE tenant_id=? AND job_id=? AND ended_at IS NOT NULL"
     ).bind(tid, jobId).all();
     const byEng = {};
+    // From the switch-over date the labour is the CONFIRMED days in Daily Labour.
+    const cut = await labourFrom(env, tid);
     for (const s of segs || []) {
+      if (cut && londonDate(new Date(String(s.started_at).replace(" ", "T") + (/[zZ]$/.test(String(s.started_at)) ? "" : "Z")).toISOString()) >= cut) continue;
       const st = new Date(String(s.started_at).replace(" ", "T") + "Z"), en = new Date(String(s.ended_at).replace(" ", "T") + "Z");
       let mins = (en - st) / 60000; if (!isFinite(mins) || mins <= 0) continue; if (mins > 14 * 60) mins = 14 * 60;
       const u = s.username || ""; if (!u) continue;
@@ -366,6 +369,7 @@ export async function handle(request, env, ctx, url, sess) {
         if (!startISO) continue;
         const day = String(startISO).slice(0, 10);
         if (day > todayISO) continue;   // not worked yet
+        if (cut && day >= cut) continue;   // Daily Labour's confirmed days decide it from here
         let mins = 0;
         const endISO = es.scheduledEnd || jd.scheduledEnd;
         if (endISO) { const dmin = (Date.parse(endISO) - Date.parse(startISO)) / 60000; if (dmin >= 15 && dmin <= 24 * 60) mins = Math.round(dmin); }
@@ -421,6 +425,23 @@ export async function handle(request, env, ctx, url, sess) {
       engineers.push({ name: u, onSiteMins: Math.round(e.mins), days, roundTripMiles: r1(engMiles), travelMins: Math.round(tMins), rate, onSiteCost: r2(oCost), travelCost: r2(tCost), fuelCost: r2(fCost), noRate: rate == null, planned: plannedEng.has(u) });
     }
 
+    // 4b) the confirmed days (Daily Labour) — their own miles, driving time and pay
+    let confirmed = 0;
+    if (cut) {
+      const { confirmedLabour } = await import("./labour.js");
+      const per = new Map();
+      for (const l of await confirmedLabour(env, tid, cut, "2999-12-31", jobId)) {
+        confirmed++;
+        const p = per.get(l.name) || { days: new Set(), s: 0, d: 0, ws: 0, wd: 0, f: 0, mi: 0, noRate: false, rate: l.rate, rateType: l.rateType };
+        p.days.add(l.day); p.s += l.siteMins; p.d += l.driveMins; p.ws += l.wagesSite; p.wd += l.wagesDrive; p.f += l.fuel; p.mi += l.miles; if (l.noRate) p.noRate = true;
+        per.set(l.name, p);
+      }
+      for (const [name, p] of per) {
+        onSiteMins += p.s; travelMins += p.d; totalMiles += p.mi; onSiteCost += p.ws; travelCost += p.wd; fuelCost += p.f; if (p.noRate) anyNoRate = true;
+        engineers.push({ name, onSiteMins: Math.round(p.s), days: p.days.size, roundTripMiles: r1(p.mi), travelMins: Math.round(p.d), rate: p.rateType === "day" ? (p.rate ? p.rate / 8 : null) : p.rate, onSiteCost: r2(p.ws), travelCost: r2(p.wd), fuelCost: r2(p.f), noRate: p.noRate, planned: false, confirmed: true });
+      }
+    }
+
     // 5) materials from POs (priced total + unpriced flag)
     const poRows = await jobPoRows(env, jobId);
     let materials = 0, unpriced = 0;
@@ -438,7 +459,7 @@ export async function handle(request, env, ctx, url, sess) {
       labour: { onSiteMinutes: Math.round(onSiteMins), onSiteCost: r2(onSiteCost), travelMinutes: Math.round(travelMins), travelCost: r2(travelCost), cost: r2(labourCost), engineers, missingRate: anyNoRate },
       fuel: { miles: r1(totalMiles), perMile: FUEL_PER_MILE, cost: r2(fuelCost) },
       materials: { cost: r2(materials), unpriced, count: poRows.length },
-      total: r2(total), unpricedPOs: unpriced, hasSegments: (segs || []).length > 0,
+      total: r2(total), unpricedPOs: unpriced, hasSegments: (segs || []).length > 0 || confirmed > 0, labourFrom: cut || null, confirmedDays: confirmed,
       plannedLabour: plannedEng.size > 0
     }, {}, env, request);
   }
@@ -520,7 +541,11 @@ export async function handle(request, env, ctx, url, sess) {
     // pro-rata by hours (8h scheduled = a full day, 4h = half a day). null when
     // there's no usable rate on file (labour shown as hours, flagged partial).
     const hrRate = r => (r && r.rate) ? (r.rateType === "day" ? r.rate / 8 : (r.rateType === "hour" ? r.rate : null)) : null;
-    const days = await reconcileRange(env, tid, from, to, reg);
+    // From the switch-over date, labour comes from Daily Labour's confirmed days; the
+    // older sources below only fill the part of the range before it.
+    const cut = await labourFrom(env, tid);
+    const oldTo = (cut && to >= cut) ? dayBefore(cut) : to, hasOld = from <= oldTo;
+    const days = hasOld ? await reconcileRange(env, tid, from, oldTo, reg) : [];
     // Engineer aliases: collapse different names for one person (e.g. the PO
     // system's "JT" → the portal's "John Thorn") so their labour + POs group.
     const eAlias = await cfgGet(env, tid, "eng_aliases", {});
@@ -586,7 +611,7 @@ export async function handle(request, env, ctx, url, sess) {
     // PORTAL rate on SiteLog's measured hours/miles; subcontractors keep
     // SiteLog's own computed cost (SiteLog holds their rate). Fails soft: when
     // SiteLog is unreachable, slSites is null and costing is SLA-only as before.
-    const slSites = await fetchSitelogCosting(env, from, to);
+    const slSites = hasOld ? await fetchSitelogCosting(env, from, oldTo) : [];
     const slCovered = new Set();   // `${siteKey}::${normName(person)}` handled by SiteLog
     if (slSites) {
       for (const slSite of slSites) {
@@ -691,7 +716,7 @@ export async function handle(request, env, ctx, url, sess) {
           const startISO = es.scheduledAt || j.scheduledAt;
           if (!startISO) continue;
           const day = String(startISO).slice(0, 10);
-          if (day < from || day > to) continue;   // outside the window (incl. future)
+          if (day < from || day > oldTo) continue;   // outside the window (incl. future, and days Daily Labour covers)
           let mins = 0;
           const endISO = es.scheduledEnd || j.scheduledEnd;
           if (endISO) { const dmin = (Date.parse(endISO) - Date.parse(startISO)) / 60000; if (dmin >= 15 && dmin <= 24 * 60) mins = Math.round(dmin); }
@@ -721,6 +746,27 @@ export async function handle(request, env, ctx, url, sess) {
       }
     } catch {}
 
+    // ── Confirmed labour (Daily Labour), from the switch-over date ───────────
+    // Pay AND fuel exactly as Job costs shows them. A project's days go to the
+    // project's own row, even when it sits on a site shared with other work.
+    if (cut && to >= cut) {
+      const { confirmedLabour } = await import("./labour.js");
+      const projKey = {}; for (const [k, m] of Object.entries(seededProjects)) projKey[String(m.id)] = k;
+      for (const l of await confirmedLabour(env, tid, from > cut ? from : cut, to)) {
+        const resolved = (l.code && resolveSiteCode(reg, l.code)) || resolveSite(reg, l.site);
+        const s = (l.projectId && projKey[l.projectId] && bySite[projKey[l.projectId]]) || siteFor(l.site || l.code, resolved);
+        const cost = l.wagesSite + l.wagesDrive + l.fuel;
+        s.onsiteMins += Math.round(l.siteMins); s.travelMins += Math.round(l.driveMins);
+        if (l.ref) s.jobs[l.ref] = (s.jobs[l.ref] || 0) + Math.round(l.siteMins);
+        const eng = engFor(s, canonEng(l.username.startsWith("x:") ? l.name : l.username));
+        eng.mins += Math.round(l.siteMins + l.driveMins); eng.days.add(l.day); addSrc(eng, "confirmed");
+        if (l.noRate) s.costPartial = true;
+        eng.cost = Math.round(((eng.cost || 0) + cost) * 100) / 100;
+        s.cost = Math.round((s.cost + cost) * 100) / 100;
+        addDay(s.labD, l.day, cost);
+      }
+    }
+
     // PO spend (ex VAT) from the PO system's D1 — folded in per site + per
     // engineer. Fails soft when PO_DB isn't bound. Unpriced POs (no cost yet)
     // are counted separately so pending spend is visible, not hidden.
@@ -746,7 +792,7 @@ export async function handle(request, env, ctx, url, sess) {
     // Spread each SiteLog person's cost across the dates they actually scanned
     // (from /admin) so the labour line is dated. Sums back to their site total.
     if (slSites && Object.keys(slRate).length) {
-      const visits = await fetchSitelogVisits(env, from, to);
+      const visits = await fetchSitelogVisits(env, from, oldTo);
       for (const v of (visits || [])) {
         if (!v.check_in_at || !v.check_out_at) continue;
         const who = canonEng(String(v.portal_username || "").trim() || jcNameLike(v));
@@ -829,7 +875,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (only) sites = sites.filter(s => normName(s.site) === only);
     // sitelog: true = SiteLog costing folded in; false = SiteLog unreachable or
     // SITELOG_ADMIN_SECRET unset, so labour is SLA-only (front-end shows a note).
-    return json({ ok: true, from, to, sites, sitelog: slSites != null, sitelogReason: slSites != null ? "" : _slDiag }, {}, env, request);
+    return json({ ok: true, from, to, sites, labourFrom: cut || null, sitelog: slSites != null, sitelogReason: slSites != null ? "" : _slDiag }, {}, env, request);
   }
 
   if (path === "/exceptions" && method === "GET") {
@@ -1455,6 +1501,15 @@ export async function reconcileSitelogSessions(env, tid, opts) {
 // PO spend from the PO system's own D1 (PO_DB binding). Fails soft to [] when
 // the binding is absent or the schema differs. cost_ex_vat is the job-costing
 // figure (VAT is reclaimed); NULL = raised-but-not-priced-yet.
+// ── Labour from Daily Labour ─────────────────────────────────────────────────
+// From the week the OFFICE enters the hours (Daily Labour → officeEntryFrom) the
+// confirmed days there are the ONE source of labour cost on every page. Before
+// that date these pages work as they always did (job-app taps, SiteLog, planned
+// hours). Returns the switch-over date, or "" when there isn't one yet.
+async function labourFrom(env, tid) {
+  try { const { feedInfo } = await import("./labour.js"); return (await feedInfo(env, tid)).officeEntryFrom || ""; } catch { return ""; }
+}
+const dayBefore = d => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
 async function poRows(env, from, to) {
   if (!env.PO_DB) return [];
   // Only columns guaranteed to exist on po_log — the site rollup never needs

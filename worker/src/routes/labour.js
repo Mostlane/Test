@@ -85,8 +85,13 @@ const PAY_RULES = ["door", "capped", "onsite"];
 const FUELS = ["company", "allowance", "none"];
 const CAT_IDS = new Set(["project", "coopM", "elsM", "compliance", "reactive"]);
 const SHORT_STOP_MINS = 5;       // a tapped visit shorter than this isn't a real time on site
+const DAY_RATE_SHORT = 6 * 60;   // a day-rate day shorter than this needs a look: the full day is paid
 const THIN_DAY_MINS = 60;        // a whole day with less on-site time than this needs a look
 const LONG_STOP_MINS = 14 * 60;  // one stop longer than this = a forgotten finish
+// Directors and office staff who pop on to a site (a SiteLog scan) are not costed
+// or paid here, so they are never expected on the daily list — unless someone has
+// put them on it (People → Everyday).
+const notCosted = (P, pinned, k) => { const per = P.byLc.get(k); return !!per && per.staffType === "office" && !pinned.has(k); };
 const PAID = s => s === "ok" || s === "matched";
 
 async function ensureTables__raw(env) {
@@ -194,6 +199,8 @@ async function saveCfg(env, tid, cfg) {
 }
 
 // ── London time helpers ─────────────────────────────────────────────────────
+const strictEnv = env => { const e = Object.create(env); e.__labourStrict = true; return e; };
+const soft = (env, e) => { if (env && env.__labourStrict) throw e; };
 function londonDay(d = new Date()) {
   const p = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d);
   const get = t => p.find(x => x.type === t).value;
@@ -252,10 +259,10 @@ async function loadPeople(env, tid, cfg) {
   // People marked "not paid by us — on a subcontractor's PO": their hours still
   // count, but their labour is £0 here (the cost is the subcontractor's PO).
   let noCost = new Set();
-  try { const c = cfg || await getCfg(env, tid); noCost = new Set(Object.keys(c.noCost || {}).filter(k => c.noCost[k] === true).map(lc)); } catch {}
+  try { const c = cfg || await getCfg(env, tid); noCost = new Set(Object.keys(c.noCost || {}).filter(k => c.noCost[k] === true).map(lc)); } catch (e) { soft(env, e); }
   const rows = (await db.prepare("SELECT username, first_name, last_name, email, status, employment_type, profile, vehicle_assigned FROM users WHERE tenant_id=?").bind(tid).all()).results || [];
   let engCfg = { defaults: {}, byUser: {} };
-  try { engCfg = await getEngCfg(env, tid); } catch {}
+  try { engCfg = await getEngCfg(env, tid); } catch (e) { soft(env, e); }
   const all = [], byLc = new Map(), eff = new Map(), nameMap = {}, leftMap = {};
   for (const r of rows) {
     let prof = {}; try { prof = JSON.parse(r.profile || "{}") || {}; } catch {}
@@ -280,7 +287,7 @@ async function loadPeople(env, tid, cfg) {
   // tied to a SiteLog person so their scans fill their day.
   const extraBySitelog = new Map();
   let xrows = [];
-  try { xrows = (await db.prepare("SELECT * FROM labour_people WHERE tenant_id=?").bind(tid).all()).results || []; } catch {}
+  try { xrows = (await db.prepare("SELECT * FROM labour_people WHERE tenant_id=?").bind(tid).all()).results || []; } catch (e) { soft(env, e); }
   const pos = v => { const n = parseFloat(v); return isFinite(n) && n > 0 ? n : null; };
   for (const r of xrows) {
     const rules = safeParse(r.rules) || {};
@@ -440,7 +447,7 @@ async function pricedElsewhere(env, tid, cfg, username, dayStr) {
     for (const r of rows) for (const s of ((safeParse(r.data) || {}).stops || [])) {
       if (isPriceStop(s) && s.jobId && priceSet(s) && Number(s.priceAmt) > 0 && !out.has(String(s.jobId))) out.set(String(s.jobId), r.day);
     }
-  } catch {}
+  } catch (e) { soft(env, e); }                               // while SAVING, a failed look-up stops the save (else the same job could be priced twice)
   return out;
 }
 function computeDay(day, payRule, eff, cfg) {
@@ -624,6 +631,12 @@ function warnFor(day, c) {
   const worked = c.onSite + c.other;
   if (stops.length && worked > 0 && worked < THIN_DAY_MINS) w.push({ k: "thin", msg: `Only ${hmTxt(worked)} on site all day` });
   if (c.dd != null && c.dd > 16 * 60) w.push({ k: "long", msg: `${hmTxt(c.dd)} door to door` });
+  // A day rate pays the whole day however short it was, and never mixes with a price.
+  if (c.rateType === "day" && !c.noCost && !c.noRate && !c.allPrice) {
+    const len = c.dd != null ? c.dd : (worked > 0 ? worked : null);
+    if (len != null && len < DAY_RATE_SHORT) w.push({ k: "dayrate", msg: `On a day rate, but only ${hmTxt(len)} was worked — a full day will be paid` });
+    if (c.priceN) w.push({ k: "dayprice", msg: "This day has price work AND other work on a day rate — both would be paid. Tick the other job as price work too, or check it is right." });
+  }
   if (day.homeSrc === "timesheet") w.push({ k: "self", msg: "Left/got home times are the engineer's own timesheet figures" });
   // Miles that couldn't be worked out: a stop with no known postcode, or no start point.
   const nopc = stops.filter(s => s.noPc).map(s => s.name || s.code || (s.kind === "supplier" ? "A supplier stop" : "A stop"));
@@ -1463,7 +1476,7 @@ async function timesheetLeaveHours(env, tid, from, to) {
         out.get(k)[dt] = Number(h) || 0;
       }
     }
-  } catch {}
+  } catch (e) { soft(env, e); }
   return out;
 }
 // Start / End "my day" presses. Map(lc → {on, off}) as London HH:MM. An office
@@ -1601,7 +1614,7 @@ async function buildDaysFromSources(env, tid, dayStr, cfg, P, linker) {
   // 2) Worked today — anyone with job-app time or a SiteLog scan (on leave or not).
   const builtStops = [];
   for (const k of workedKeys) {
-    if (inDay.has(k)) continue;
+    if (inDay.has(k) || notCosted(P, pinned, k)) continue;
     const g = segs.get(k) || { username: (sl && sl.get(k) && sl.get(k).username) || k, stops: [], slStops: [], first: "", last: "" };
     const u = P.byLc.get(k) || { username: g.username };
     const stops = g.stops.slice();
@@ -1807,7 +1820,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   // Booked leave is read first: a "wasn't in" day entered AHEAD of time (a college
   // day, a week snooze) gives way to a holiday booked for that day since.
   let leave = {};
-  try { leave = await approvedLeaveInRange(env, tid, from, to); } catch {}
+  try { leave = await approvedLeaveInRange(env, tid, from, to); } catch (e) { soft(env, e); }
   const leaveBy = new Map();
   for (const un of Object.keys(leave || {})) leaveBy.set(lc(un), leave[un] || {});
   for (const r of rows) {
@@ -1851,7 +1864,7 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   }
   // Leave overlay.
   let bank = {};
-  try { bank = await bankHolidaysInRange(env, tid, from, to); } catch {}
+  try { bank = await bankHolidaysInRange(env, tid, from, to); } catch (e) { soft(env, e); }
   const tsLeave = await timesheetLeaveHours(env, tid, from, to);
   const dates = []; for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
   const candidates = new Map();
@@ -1864,7 +1877,16 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       if (!lv && !bh) continue;
       { const pp = people.get(k); if (pp && pp.perDay[date] && pp.perDay[date].absence) continue; }   // the office gave that day its own reason
       const has = stored[date] != null ? stored[date] : (ts[date] != null ? ts[date] : null);
-      if (workedOn.has(k + "|" + date) && has == null) continue;     // they worked it — paid as a worked day (a part-day's leave hours still count once entered)
+      if (workedOn.has(k + "|" + date) && has == null) {
+        // They worked it — paid as a worked day. But HALF a day booked off and half
+        // worked is owed its half day's leave too: until those hours are in, it counts
+        // as missing (it used to be dropped without a word).
+        if (lv && lv.half && !bh && !e.selfEmployed && !/unpaid/i.test(lv.type || "")) {
+          const p = rowFor(username); p.leaveDays += 0.5; p.leaveMissing++;
+          Object.assign(p.perDay[date], { halfLeave: lv.type || "Holiday", half: lv.half });
+        }
+        continue;
+      }
       if (isWeekend(date) && has == null) continue;                   // leave spans carry weekends; not paid days
       const type = bh ? bh.label : (lv.type || "Holiday");
       const half = (!bh && lv && lv.half) || "";
@@ -1874,7 +1896,9 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.leaveDays += half ? 0.5 : 1;
       if (hours == null) p.leaveMissing++;
       else { p.leaveHours += hours; if (e.rate && e.rateType !== "day") p.leavePay += hours * e.rate; }
-      p.perDay[date] = { status: "off", leave: type, half, hours, bank: !!bh };
+      // A half day off on a day they also worked: keep the worked day, with the leave beside it.
+      if (workedOn.has(k + "|" + date) && p.perDay[date]) Object.assign(p.perDay[date], { halfLeave: type, half, halfHours: hours, halfBank: !!bh });
+      else p.perDay[date] = { status: "off", leave: type, half, hours, bank: !!bh };
     }
   }
   // Receipts for these pay weeks: checked ones are paid back with the wages.
@@ -1908,7 +1932,10 @@ const fingerprint = sh => JSON.stringify([((sh && sh.sheet) || []).map(p => [lc(
 // Office staff for a week — straight from the office clock (seconds). `awaiting`
 // = auto-stopped days whose finish the person has not confirmed yet.
 async function officeRows(env, tid, weekStart) {
-  const { officeWeekSummary } = await import("./office.js");
+  const { officeWeekSummary, closeOverdue } = await import("./office.js");
+  // Someone who never clocked out is stopped first (as the office timesheet does):
+  // left running, that whole day would count as nothing.
+  await closeOverdue(env, tid);
   // `days` (clocked seconds per date) and `holidays` (approved leave per date)
   // are frozen with the sheet too — the Xero payroll feed sends a line per day.
   return ((await officeWeekSummary(env, tid, weekStart)).users || []).map(u => ({ username: u.username, name: u.name,
@@ -1916,6 +1943,20 @@ async function officeRows(env, tid, weekStart) {
     days: u.days || {}, holidays: u.holidays || {} }));
 }
 
+// What on a sheet would pay somebody the wrong amount. (Blank days, unanswered
+// queries and unpriced jobs are checked separately, before the sheet is built.)
+function payStops(sh) {
+  const out = [], who = (list, f) => list.map(f).join(", ");
+  const rows = (sh && sh.sheet) || [], off = (sh && sh.office) || [];
+  const lv = rows.filter(p => p.leaveMissing), nr = rows.filter(p => p.noRate && (p.worked || p.leaveHours)), pd = rows.filter(p => p.pending);
+  if (lv.length) out.push("paid hours missing for time off (" + who(lv, p => p.name + (p.leaveMissing > 1 ? " ×" + p.leaveMissing : "")) + ")");
+  if (pd.length) out.push("days not confirmed (" + who(pd, p => p.name + (p.pending > 1 ? " ×" + p.pending : "")) + ")");
+  if (nr.length) out.push("no pay rate (" + who(nr, p => p.name) + ")");
+  const op = off.filter(o => o.open), aw = off.filter(o => o.awaiting);
+  if (op.length) out.push("office clock still running (" + who(op, o => o.name) + ")");
+  if (aw.length) out.push("office finish times not confirmed (" + who(aw, o => o.name + (o.awaiting > 1 ? " ×" + o.awaiting : "")) + ")");
+  return out;
+}
 // What the Xero payroll feed (routes/xeropayroll.js) needs from this module's
 // settings: the reasons list (which ones are paid) and the switch-over week.
 export async function feedInfo(env, tid) {
@@ -2051,6 +2092,7 @@ export async function approvedWeekFor(env, tid, username, monday) {
   const stored = new Map(rows.map(r => [r.day, shapeDay(r)]));
   for (const date of days) {
     const pd = row.perDay && row.perDay[date]; if (!pd) continue;
+    if (Number(pd.halfHours) > 0) out.lines.push({ date, kind: "leave", desc: (pd.halfLeave || "Leave") + " (half day)", hours: Number(pd.halfHours) });
     if (PAID(pd.status)) {
       const d = stored.get(date);
       const names = d ? [...new Set((d.stops || []).filter(s => s.kind !== "supplier").map(s => s.name || s.code).filter(Boolean))] : [];
@@ -2109,6 +2151,25 @@ function allocateDay(d, c, eff, cfg) {
     if (a.price) { o.price = true; o.priceAmt = price; }
     return o;
   });
+}
+
+// Confirmed labour for a date range, one line per person per job — for the older
+// job-costing pages (costing.js), so every page shows the same labour once the
+// office enters the hours. A read that fails throws (the caller says so).
+export async function confirmedLabour(env, tid, from, to, jobId) {
+  await ensureTables(env);
+  const cfg = await getCfg(env, tid), P = await loadPeople(env, tid, cfg);
+  const rows = (await tenantDB(env, tid).prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? AND status IN ('ok','matched') ORDER BY day").bind(tid, from, to).all()).results || [];
+  const out = [];
+  for (const r of rows) {
+    const d = shapeDay(r), e = P.effOf(d.username), c = computeDay(d, ruleOfDay(d, cfg, P, d.username), e, cfg);
+    for (const a of allocateDay(d, c, e, cfg)) {
+      if (jobId && String(a.stop.jobId || "") !== String(jobId)) continue;
+      out.push({ day: d.day, username: d.username, name: (P.person(d.username) || {}).name || d.username, site: a.stop.name || "", code: a.stop.code || "", jobId: a.stop.jobId || "", ref: a.stop.ref || "", projectId: a.stop.projectId || "",
+        siteMins: a.siteMins, driveMins: a.driveMins, wagesSite: a.wagesSite, wagesDrive: a.wagesDrive, fuel: a.fuel, miles: a.miles, rate: e.rate || null, rateType: e.rateType === "day" ? "day" : "hour", noRate: !!c.noRate, noCost: !!c.noCost });
+    }
+  }
+  return out;
 }
 
 const isProjCode = c => /^p\d/i.test(String(c || "").trim());
@@ -2525,11 +2586,11 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   const { startIso } = dayWindowIso(first);
   const { endIso } = dayWindowIso(last);
   let srows = [], segRows = [], jobRows = [], slRows = [], leave = {}, bank = {};
-  try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch {}
+  try { srows = (await db.prepare("SELECT day, username, status, data FROM labour_days WHERE tenant_id=? AND day>=? AND day<=?").bind(tid, first, last).all()).results || []; } catch (e) { soft(env, e); }
   try { segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND COALESCE(job_id,'') NOT LIKE 'college:%'").bind(tid, startIso, endIso).all()).results || []; } catch {}
   try { jobRows = (await db.prepare("SELECT assigned_to, status, scheduled_at, data FROM sla_jobs WHERE tenant_id=? AND scheduled_at IS NOT NULL AND scheduled_at>=? AND scheduled_at<?").bind(tid, startIso, endIso).all()).results || []; } catch {}
-  try { leave = await approvedLeaveInRange(env, tid, first, last); } catch {}
-  try { bank = (await bankHolidaysInRange(env, tid, first, last)) || {}; } catch {}
+  try { leave = await approvedLeaveInRange(env, tid, first, last); } catch (e) { soft(env, e); }
+  try { bank = (await bankHolidaysInRange(env, tid, first, last)) || {}; } catch (e) { soft(env, e); }
   if (env.SITELOG_DB) { try { slRows = (await env.SITELOG_DB.prepare("SELECT v.check_in_at, v.person_id, (v.check_out_at IS NULL OR v.auto_checkout=1) AS nosign, p.portal_username, p.first_name, p.last_name FROM visits v JOIN people p ON p.id=v.person_id WHERE v.check_in_at>=? AND v.check_in_at<? AND COALESCE(p.is_transfer_pending,0)=0").bind(naive(startIso), naive(endIso)).all()).results || []; } catch {} }
   const today = londonDay((env && env.__labourNow) ? new Date(env.__labourNow) : new Date()), everyday = everydaySet(cfg, P);
   const map = {};
@@ -2547,15 +2608,15 @@ async function rangeTally(env, tid, first, last, cfg, P) {
     else if (stillNoSignOut(r.data)) g.held.add(k);      // a saved draft whose SiteLog sign-out is still missing
     else g.touched.add(k);
   }
-  for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k) { cell(d).expected.add(k); cell(d).work.add(k); } }
+  for (const r of segRows) { const d = londonDateOf(r.started_at); if (!d || d < first || d > last) continue; const k = lc(r.username); if (k && !notCosted(P, everyday, k)) { cell(d).expected.add(k); cell(d).work.add(k); } }
   for (const r of jobRows) {
     const d = londonDateOf(r.scheduled_at); if (!d || d < first || d > last || DEAD_JOB(r.status)) continue;
     let data = {}; try { data = JSON.parse(r.data || "{}") || {}; } catch {}
     if (data.fallbackTemplate || data.seriesSkipped || data.college) continue;
     const engs = (Array.isArray(data.assignedEngineers) && data.assignedEngineers.length) ? data.assignedEngineers : (r.assigned_to ? [r.assigned_to] : []);
-    for (const e of engs) { const u = P.nameMap[normId(e)]; if (u) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); } }
+    for (const e of engs) { const u = P.nameMap[normId(e)]; if (u && !notCosted(P, everyday, lc(u))) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); } }
   }
-  for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
+  for (const r of slRows) { const d = londonDateOf(r.check_in_at); const u = sitelogWho(P, r); if (d && u && d >= first && d <= last && !notCosted(P, everyday, lc(u))) { cell(d).expected.add(lc(u)); cell(d).work.add(lc(u)); if (Number(r.nosign)) cell(d).held.add(lc(u)); } }
   // The everyday people are expected on every working day the rule covers — days
   // already gone only (today's hours are entered tomorrow).
   for (let d = first; d <= last; d = addDays(d, 1)) {
@@ -2594,7 +2655,8 @@ async function weekAccount(env, tid, weekStart, cfg, P, tally) {
   const days = weekDays(weekStart);
   const t = tally || await rangeTally(env, tid, days[0], days[6], cfg, P);
   const missing = [];
-  for (const d of days) for (const w of (t.detail[d] || [])) if (w.must) missing.push({ day: d, username: w.username, name: w.name, why: w.why });
+  // …and anybody else with work recorded, booked or started that day: left out, they'd go unpaid.
+  for (const d of days) for (const w of (t.detail[d] || [])) missing.push({ day: d, username: w.username, name: w.name, why: w.why });
   return { on: true, missing };
 }
 
@@ -2640,6 +2702,16 @@ async function labourState(env, tid, cfg, P, now = nowOf(env)) {
       }
       // Last week falls due at Monday 07:00; anything older is already due.
       const due = weeks.filter(x => x.week < addDays(thisMon, -7) || today > thisMon || (toMin(hm) || 0) >= APPROVE_FROM_HOUR * 60);
+      // "Ready" means it really can be approved: time off with no hours, or an office
+      // finish nobody confirmed, still counts as something to finish.
+      if (due.length && due[0].ready) {
+        try {
+          const wd = weekDays(due[0].week), sh = await buildSheet(env, tid, wd[0], wd[6], cfg, P);
+          sh.office = await officeRows(env, tid, due[0].week);
+          const n = sh.sheet.reduce((t, p) => t + (p.leaveMissing || 0) + (p.pending || 0), 0) + sh.office.filter(o => o.open || o.awaiting).length;
+          if (n || payStops(sh).length) { due[0].pending = n || 1; due[0].ready = false; }
+        } catch {}
+      }
       if (due.length) out.approve = Object.assign({ older: due.length - 1 }, due[0]);
     }
   }
@@ -2655,6 +2727,10 @@ async function officeCapture(env, tid, P) {
   } catch {}
   return out;
 }
+// APPROVING PAY MUST NOT GUESS. Most reads here fail soft (a page still opens if one
+// table can't be read), but a sheet frozen while a read was failing would quietly
+// miss somebody's holiday, rate or office hours. Approval runs on `strictEnv(env)`,
+// where any such failure stops the approval instead.
 const lockKey = (week, row) => `${week}|${Math.round((row && row.paidMins) || 0)}|${Number((row && row.leaveHours) || 0)}|${Math.round((Number((row && row.total)) || 0) * 100)}` + ((row && row.expenses) ? "|" + Math.round(row.expenses * 100) : "");
 // One person's "your hours are locked in" notice: their newest approved week
 // (within a fortnight of the approval) that they haven't acknowledged yet.
@@ -3011,6 +3087,13 @@ export async function handle(request, env, ctx, url, sess) {
   const reply = (o, code = 200, note) => json(o, { status: code, headers: note ? { "X-Audit-Note": encodeURIComponent(note) } : undefined }, env, request);
   const db = tenantDB(env, tid);
   const readBody = () => request.json().catch(() => ({}));
+  // The lead's day is no longer signed off → nor is the day of anyone matched to it
+  // (they were being paid the lead's old times). They go back to a draft, still tied
+  // to the lead, and are signed off again when the lead is.
+  const holdMates = async (dayStr, lead) => {
+    await db.prepare("UPDATE labour_days SET status='open', confirmed_by=NULL, confirmed_at=NULL, updated_at=?, updated_by=? WHERE tenant_id=? AND day=? AND status='matched' AND lower(json_extract(data,'$.matchTo'))=?")
+      .bind(new Date().toISOString(), me, tid, dayStr, lc(lead)).run();
+  };
 
   // ── the person's OWN hours (anyone signed in — their own days only) ──
   // What the office entered for them, read-only. The office and a timesheet
@@ -3444,7 +3527,7 @@ export async function handle(request, env, ctx, url, sess) {
       }
       // Their own price-work settings: every job starts as price work and/or takes
       // their usual price — once per job (the same job on another day isn't priced twice).
-      if (mode !== "none") { payload.username = username; payload.day = dayStr; applyPriceDefaults(payload, cfg, await pricedElsewhere(env, tid, cfg, username, dayStr), frozen); }
+      if (mode !== "none") { payload.username = username; payload.day = dayStr; applyPriceDefaults(payload, cfg, await pricedElsewhere(strictEnv(env), tid, cfg, username, dayStr), frozen); }
     }
     const payRule = ruleOfDay(payload, cfg, P, username);   // the person's current rule (People tab) — or site time only, if the day is marked so
     payload.name = per.name; payload.role = per.role;
@@ -3490,16 +3573,18 @@ export async function handle(request, env, ctx, url, sess) {
     // A lead's day changed → anyone MATCHED to it follows (same sites + times).
     if (status === "ok") {
       try {
-        const mates = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day=? AND status='matched'").bind(tid, dayStr).all()).results || [];
+        const mates = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day=? AND status IN ('matched','open')").bind(tid, dayStr).all()).results || [];
         for (const m of mates) {
           const md = safeParse(m.data) || {};
           if (lc(md.matchTo) !== lc(username)) continue;
           const copy = Object.assign({}, md, { stops: payload.stops.map(mateStop), leftHome: payload.leftHome, gotHome: payload.gotHome, homeSrc: payload.homeSrc, homeLeg: Object.assign({}, payload.homeLeg) });
           if (payload.basis === "site") copy.basis = "site"; else delete copy.basis;
-          await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(storeJson(copy), now, me, tid, m.id).run();
+          copy.noLunch = !!payload.noLunch;
+          // A match put on hold because the lead's day was reopened is signed off again with it.
+          await db.prepare("UPDATE labour_days SET data=?, status='matched', confirmed_by=COALESCE(confirmed_by,?), confirmed_at=COALESCE(confirmed_at,?), updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(storeJson(copy), me, now, now, me, tid, m.id).run();
         }
       } catch {}
-    }
+    } else await holdMates(dayStr, username);
     // "…and the rest of this week": the same "wasn't in" for each working day left
     // to Friday, entered ahead (`pre`). Never over a day somebody has entered, a
     // bank holiday or a holiday booked in the holiday system. If time is recorded
@@ -3562,6 +3647,7 @@ export async function handle(request, env, ctx, url, sess) {
     if (!DATE_RE.test(b.date || "") || !b.username) return error("date and username required", 400, env, request);
     const lk = await lockedFor(b.date); if (lk) return error(lockMsg(lk), 409, env, request);
     await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(b.date, b.username)).run();
+    await holdMates(b.date, b.username);
     // "…and the rest of the week": the days that were entered ahead with it (a week snooze only — never a day somebody entered).
     let alsoGone = 0;
     if (b.throughWeek === true) {
@@ -3856,7 +3942,7 @@ export async function handle(request, env, ctx, url, sess) {
     const receipts = [];
     for (const r of await receiptsIn(env, tid, { week: weekStart })) receipts.push(await receiptOut(env, url.origin, r, P));
     return reply({ ok: true, weekStart, status, live: canMoney ? live : stripSheetMoney(live), frozen: status === "open" ? null : frozen, drift, office, queries, canMoney,
-      account, invoices, officeEntered, absenceTypes: cfg.absenceTypes, prices, receipts,
+      account, invoices, officeEntered, payStops: officeEntered ? payStops(Object.assign({}, live, { office })) : [], ended: days[6] < londonDay(nowOf(env)), absenceTypes: cfg.absenceTypes, prices, receipts,
       officeEntryFrom: cfg.officeEntryFrom || "",
       approvedBy: wk ? wk.approved_by : null, approvedAt: wk ? wk.approved_at : null, runBy: wk ? wk.run_by : null, runAt: wk ? wk.run_at : null });
   }
@@ -3864,8 +3950,12 @@ export async function handle(request, env, ctx, url, sess) {
     if (!isDirector) return error("Directors only", 403, env, request);
     const b = await readBody();
     const weekStart = mondayOf(DATE_RE.test(b.week || "") ? b.week : londonDay());
-    const cfg = await getCfg(env, tid); const P = await loadPeople(env, tid, cfg);
+    const senv = strictEnv(env);
+    const cfg = await getCfg(env, tid); const P = await loadPeople(senv, tid, cfg);
     const days = weekDays(weekStart);
+    // A week still running can't be approved: the days left in it would be locked out unpaid.
+    if (cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom && days[6] >= londonDay(nowOf(env)))
+      return reply({ ok: false, error: `This week isn't finished yet — it can be approved from ${niceDay(addDays(weekStart, 7))}.`, notEnded: true }, 409);
     // The sheet that gets frozen is rebuilt HERE from the confirmed days — never
     // whatever a (possibly stale) browser tab sends.
     // A person's unanswered query is put in front of the director first; approving
@@ -3877,7 +3967,7 @@ export async function handle(request, env, ctx, url, sess) {
     // Every working day accounted for: someone who works every day can't be left
     // with a blank day. This one is not overridable — each blank is cleared by
     // entering the day or picking the reason they weren't in.
-    const account = await weekAccount(env, tid, weekStart, cfg, P);
+    const account = await weekAccount(senv, tid, weekStart, cfg, P);
     if (account.missing.length)
       return reply({ ok: false, error: `${account.missing.length} working day${account.missing.length > 1 ? "s are" : " is"} not accounted for — enter the day, or pick the reason they weren't in.`,
         unaccounted: account.missing }, 409);
@@ -3886,11 +3976,24 @@ export async function handle(request, env, ctx, url, sess) {
     { const need = (await priceList(env, tid, days[0], days[6], P, false)).filter(x => x.confirmed && !x.set);
       if (need.length) return reply({ ok: false, error: `${need.length} price-work job${need.length > 1 ? "s have" : " has"} no price yet — add ${need.length > 1 ? "them" : "it"} before approving.`,
         needPrices: need.map(x => ({ day: x.day, username: x.username, name: x.name, site: x.site, i: x.i })) }, 409); }
-    const sheet = Object.assign({ days }, await buildSheet(env, tid, days[0], days[6], cfg, P));
+    const sheet = Object.assign({ days }, await buildSheet(senv, tid, days[0], days[6], cfg, P));
     // Office staff's hours (from the office clock) are approved and frozen with the sheet.
-    try { sheet.office = await officeRows(env, tid, weekStart); } catch { sheet.office = []; }
+    sheet.office = await officeRows(senv, tid, weekStart);
+    // Anything that would pay somebody the wrong amount stops the approval — a week
+    // the office enters is never approved "anyway" with one of these outstanding.
+    const officeWeek = !!cfg.officeEntryFrom && weekStart >= cfg.officeEntryFrom;
+    if (officeWeek) {
+      const stops = payStops(sheet);
+      if (stops.length) return reply({ ok: false, error: "Can't approve yet — somebody would be paid wrongly: " + stops.join("; ") + ".", payStops: stops }, 409);
+    }
     const now = new Date().toISOString();
-    const before = await db.prepare("SELECT status, data FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    const before = await db.prepare("SELECT status, data, run_by, run_at FROM labour_week WHERE tenant_id=? AND id=?").bind(tid, weekStart).first();
+    // Re-approving a week whose payroll has ALREADY been run: keep what each person was
+    // paid, so the sheet shows the difference owed — not the whole week over again.
+    { const old = (before && safeParse(before.data)) || null;
+      const ran = before && before.status === "run" && old ? { at: before.run_at || "", by: before.run_by || "", people: Object.fromEntries((old.sheet || []).map(p => [lc(p.username), { name: p.name, toPay: invoiceTotal(p) }])),
+        office: Object.fromEntries((old.office || []).map(o => [lc(o.username), { name: o.name, paid: o.paid || 0 }])) } : (old && old.ranBefore) || null;
+      if (ran) sheet.ranBefore = ran; }
     await db.prepare(`INSERT INTO labour_week (id,tenant_id,week_start,status,data,approved_by,approved_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET status='approved', data=excluded.data, approved_by=excluded.approved_by, approved_at=excluded.approved_at, run_by=NULL, run_at=NULL, updated_at=excluded.updated_at`)

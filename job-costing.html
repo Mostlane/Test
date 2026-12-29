@@ -290,7 +290,8 @@
   function srcBadge(src){
     if(src==='sitelog') return ' <span class="sbadge sl" title="From SiteLog scans">SiteLog</span>';
     if(src==='sla') return ' <span class="sbadge sla" title="From job-status taps">taps</span>';
-    if(src==='mixed') return ' <span class="sbadge mix" title="SiteLog scans + job-status taps">SiteLog + taps</span>';
+    if(src==='confirmed') return ' <span class="sbadge sla" title="Hours confirmed in Daily Labour">confirmed</span>';
+    if(src==='mixed') return ' <span class="sbadge mix" title="More than one source">mixed</span>';
     return '';
   }
 

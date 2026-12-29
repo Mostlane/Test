@@ -1420,7 +1420,7 @@ async function loadJobCost(){
       row('Labour — travel', money(lab.travelCost), lab.travelMinutes ? hm(lab.travelMinutes) + ' round trips' : '') +
       row('Fuel', money(fuel.cost), (fuel.miles ? fuel.miles + ' mi @ £' + (fuel.perMile||0.5).toFixed(2) + '/mi' + milesNote : milesNote.replace(/^ /,''))) +
       row('Materials (POs)', money(mat.cost), mat.count ? (mat.count + ' PO' + (mat.count===1?'':'s') + (d.unpricedPOs? ' · ' + d.unpricedPOs + ' unpriced':'')) : 'none') +
-      warn + noRateNote + plannedNote + noTimeNote;
+      warn + noRateNote + plannedNote + noTimeNote + (d.confirmedDays ? '<div class="sub" style="margin-top:4px;color:#166534;">✓ Labour from ' + esc(d.labourFrom.split('-').reverse().join('/')) + ' is the hours confirmed in Daily Labour.</div>' : '');
     card.style.display = "";
   }catch(e){ card.style.display = "none"; }
 }

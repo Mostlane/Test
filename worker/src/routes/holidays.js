@@ -44,7 +44,7 @@ export async function approvedLeaveInRange(env, tid, from, to, username) {
         d.setUTCDate(d.getUTCDate() + 1);
       }
     }
-  } catch { /* fail soft → no leave overlay */ }
+  } catch (e) { if (env.__labourStrict) throw e; /* fail soft → no leave overlay */ }
   return out;
 }
 
@@ -112,7 +112,7 @@ export async function bankHolidaysInRange(env, tid, from, to) {
         }
       }
     }
-  } catch { /* fail soft → no markers */ }
+  } catch (e) { if (env.__labourStrict) throw e; /* fail soft → no markers */ }
   return out;
 }
 

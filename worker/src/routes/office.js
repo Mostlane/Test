@@ -148,6 +148,8 @@ async function autoCloseOverdue(env, tenantId, username) {
     ).bind(finish, AUTO_BY, iso, note, iso, r.id, tenantId).run();
   }
 }
+// Everybody's overdue timers (Daily Labour runs this before it reads a week's hours).
+export const closeOverdue = (env, tenantId) => autoCloseOverdue(env, tenantId, null);
 // The most recent auto-stopped segment the user hasn't confirmed yet — with the
 // suggested finish (from their last activity, or the cutoff as a fallback) so the
 // clock can pre-fill it for a one-tap confirm.

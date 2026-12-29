@@ -3438,6 +3438,31 @@ Where an older bullet disagrees with this block, THIS BLOCK WINS. Tests: the "ON
 - **Overtime (checked the same day):** it is per person in the Engineer Timesheets record (`overtimeMult` + `overtimeThresholdH`;
   no multiplier = no overtime — there is no default). Live, only two people have it. There is NO one-off overtime for a single day.
 
+**NOBODY OVER- OR UNDER-PAID — the money audit (29 Dec 2026, fourteenth build — Jamie: "look for any parts that are not tieing
+together… 100% accurate… I can not afford any errors").** Where an older bullet disagrees with this block, THIS BLOCK WINS. Test:
+**`node --no-warnings worker/tools/test-labour-money.mjs`** (60 random weeks: sheet = its days = what the person sees = their invoice =
+job costs = Job Costing page = job card, plus the guards below). **Run it after touching anything that moves money.**
+- **Approval REFUSES (409, not overridable) in an office-entered week when somebody would be paid wrongly** — `payStops(sheet)`: time off
+  with no paid hours, days still drafts, no pay rate, an office clock still running, an office finish nobody confirmed. Also
+  `notEnded` (a week still running) and `unaccounted` now covers ANYONE with recorded/booked/started work, not just the everyday list.
+  These used to be an "Approve anyway?" prompt. GET /week returns `payStops` + `ended`; the "ready to approve" notice counts them.
+- **Approval reads are STRICT:** `strictEnv(env)` (`__labourStrict`) makes the soft-failing reads (holidays, bank holidays, rates, leave
+  hours, tally, office hours) throw, so a database hiccup stops the approval instead of freezing a sheet with a holiday missing. The
+  price-per-job look-up on a day save is strict too (else a job could be priced twice).
+- **Half a day worked + half a day booked off:** the leave half is now asked for (it was silently dropped) and kept beside the worked day
+  (`perDay[d].halfLeave/halfHours`) so the invoice and Xero carry both halves.
+- **Re-approving after payroll was RUN** keeps what was paid (`sheet.ranBefore`) and the page shows only the difference owed / overpaid.
+- **A matched mate follows the lead both ways** (`holdMates`): lead reopened / removed / marked not in → mate back to draft, still tied;
+  signed off again when the lead is.
+- **Day rate:** a day under 6h, or mixed with price work, is flagged (`dayrate` / `dayprice`) and kept out of "Confirm N ready days".
+- **Office staff / directors who scan on to a site** are no longer expected on the daily list (`notCosted`) unless on Everyday.
+- **An engineer can no longer set their own pay rate** (POST /ts/me ignores `rate`/`rateType` — it fed Daily Labour), nor delete an invoice
+  already emailed to accounts. Late invoices go within the hour (to Friday 18:00) instead of waiting for next week's slot.
+- **Every cost page uses confirmed labour from `officeEntryFrom`:** costing.js `/costing/summary` (Job Costing, project hub) and
+  `/costing/job-full-cost` (job card) take labour + fuel from `labour.confirmedLabour()` for days on/after that date; before it, unchanged.
+- **Known, not built:** a bank holiday someone WORKED isn't credited back in the holiday system by itself (mark it in Holiday Admin);
+  project hub's visits list still comes from job-app taps; no rate history (an unapproved old week prices at today's rate).
+
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."
 Approved hours from Daily Labour → **Xero Payroll (UK) timesheets**. **Nothing reaches Xero unless app_config
