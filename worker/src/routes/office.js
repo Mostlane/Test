@@ -18,7 +18,7 @@
 import { json, error } from "../lib/http.js";
 import { requireSession, permissionsFor } from "../lib/auth.js";
 import { tenantDB, resolveTenantId } from "../lib/tenantdb.js";
-import { approvedLeaveInRange } from "./holidays.js";
+import { approvedLeaveInRange, bankHolidaysInRange } from "./holidays.js";
 
 // Local calendar day in the UK, regardless of the server's UTC clock.
 function londonDate(d = new Date()) {
@@ -204,6 +204,48 @@ const leaveSeconds = (h) => {
   return (h.half === "AM" || h.half === "PM") ? LEAVE_HALF_SECONDS : LEAVE_DAY_SECONDS;
 };
 
+// The leave that counts on the office sheet, per person per day. Two rules on top
+// of the bookings themselves:
+//   · a booking that runs over a WEEKEND is worth nothing on the Saturday/Sunday
+//     (a Friday-to-Monday holiday is two days, not four);
+//   · a BANK HOLIDAY (or shutdown day) is a paid day taken from their holiday
+//     allowance — so it is paid here as a standard day, on a weekday they normally
+//     work. Somebody who came in is paid what they clocked, topped up to the
+//     standard day; if the holiday system has it marked as WORKED (the day given
+//     back to them) only the clocked time is paid.
+const isWeekendDate = d => { const w = new Date(d + "T12:00:00Z").getUTCDay(); return w === 0 || w === 6; };
+async function bankContext(env, tenantId, from, to) {
+  const all = await bankHolidaysInRange(env, tenantId, from, to), bank = {};
+  for (const d of Object.keys(all || {})) if (!isWeekendDate(d)) bank[d] = all[d];
+  const out = { bank, worked: new Set(), usual: () => true };
+  const dates = Object.keys(bank); if (!dates.length) return out;
+  const soft = e => { if (env.__labourStrict && !/no such table/i.test(String((e && e.message) || e))) throw e; };
+  try {
+    const { results } = await env.DB.prepare("SELECT username, date FROM holiday_system_days WHERE tenant_id=? AND date>=? AND date<=? AND (worked=1 OR status='Credited')").bind(tenantId, from, to).all();
+    for (const r of results || []) out.worked.add(r.username + "|" + r.date);
+  } catch (e) { soft(e); }
+  // Which weekdays each person works, from the 12 weeks before. (Too little to go
+  // on — a new starter — counts as a normal working day.)
+  const back = new Date(dates.sort()[0] + "T12:00:00Z"); back.setUTCDate(back.getUTCDate() - 84);
+  const seen = {};
+  try {
+    const { results } = await env.DB.prepare("SELECT DISTINCT username, date FROM office_shifts WHERE tenant_id=? AND date>=? AND date<? AND COALESCE(voided,0)=0").bind(tenantId, back.toISOString().slice(0, 10), dates[0]).all();
+    for (const r of results || []) { const s = seen[r.username] || (seen[r.username] = { n: 0, dow: {} }); s.n++; const w = new Date(r.date + "T12:00:00Z").getUTCDay(); s.dow[w] = (s.dow[w] || 0) + 1; }
+  } catch (e) { soft(e); }
+  out.usual = (u, d) => { const s = seen[u]; return !s || s.n < 6 || (s.dow[new Date(d + "T12:00:00Z").getUTCDay()] || 0) >= 2; };
+  return out;
+}
+function leaveMark(ctx, username, d, booked, clockedSecs) {
+  const b = ctx.bank[d];
+  if (b) {
+    if (ctx.worked.has(username + "|" + d)) return null;
+    const usual = ctx.usual(username, d);
+    return { type: b.label || "Bank holiday", half: "", bank: true, paid: usual, notUsual: !usual, seconds: usual ? Math.max(0, LEAVE_DAY_SECONDS - (clockedSecs || 0)) : 0 };
+  }
+  if (!booked || isWeekendDate(d)) return null;
+  return { type: booked.type || "Holiday", half: booked.half || "", seconds: leaveSeconds(booked), paid: isPaidLeave(booked.type) };
+}
+
 // Has a director approved that week? Office hours are approved with the weekly
 // labour sheet (Daily Labour → Weekly sheet) and are locked from then on.
 // Returns { status, by, at } or null. (labour_week is Daily Labour's table — read
@@ -242,12 +284,12 @@ async function weekDetail(env, tenantId, username, week) {
   // the week (clocked + leave) and is what "My Hours" shows.
   let holidayTotal = 0;
   const leave = (await approvedLeaveInRange(env, tenantId, monday, sunday, username))[username] || {};
+  const bctx = await bankContext(env, tenantId, monday, sunday);
   for (const d of days) {
-    const h = leave[d];
-    if (!h) continue;
-    const secs = leaveSeconds(h);
-    byDay[d].holiday = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
-    holidayTotal += secs;
+    const m = leaveMark(bctx, username, d, leave[d], byDay[d].seconds);
+    if (!m) continue;
+    byDay[d].holiday = m;
+    holidayTotal += m.seconds;
   }
   return { monday, sunday, days, byDay, weekTotal, holidayTotal, paidTotal: weekTotal + holidayTotal, approval: await weekApproval(env, tenantId, monday) };
 }
@@ -290,19 +332,20 @@ export async function officeWeekSummary(env, tenantId, monday) {
   // Only office-clock staff belong on this sheet — a field engineer's holiday
   // must not appear here just because it overlaps the week.
   const officeUsers = new Set((permUsers || []).map(u => u.username));
-  for (const [uname, byDate] of Object.entries(leaveAll || {})) {
+  const bctx = await bankContext(env, tenantId, monday, sunday);
+  for (const uname of new Set([...Object.keys(leaveAll || {}), ...officeUsers])) {
+    const byDate = (leaveAll || {})[uname] || {};
     if (excluded(uname)) continue;
     if (!officeUsers.has(uname) && !map[uname]) continue;
     // Someone signed off all week has no clock rows at all — make sure they
     // still get a line rather than vanishing from the sheet.
     const e = ensure(uname);
     for (const d of days) {
-      const h = byDate[d];
-      if (!h) continue;
-      const secs = leaveSeconds(h);
+      const m = leaveMark(bctx, uname, d, byDate[d], e.days[d]);
+      if (!m) continue;
       e.holidays = e.holidays || {};
-      e.holidays[d] = { type: h.type || "Holiday", half: h.half || "", seconds: secs, paid: isPaidLeave(h.type) };
-      e.holidayTotal = (e.holidayTotal || 0) + secs;
+      e.holidays[d] = m;
+      e.holidayTotal = (e.holidayTotal || 0) + m.seconds;
     }
   }
   for (const e of Object.values(map)) {

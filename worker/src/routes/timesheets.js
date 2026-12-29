@@ -1799,9 +1799,9 @@ function buildSheetInvoicePdf({ number, name, details, company, monday, row, lin
       doc.text(cDesc, y, fitDesc("Leave — " + ln.desc, cHours - cDesc - 40), { size: 10 });
       doc.text(cHours, y, ln.hours + " h", { size: 10, alignRight: true });
     } else {
-      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ""), cHours - cDesc - 40), { size: 10 });
+      doc.text(cDesc, y, fitDesc((ln.desc || "Site work") + (ln.priceN ? " (price work)" : ln.proRata ? " (part day)" : ""), cHours - cDesc - 40), { size: 10 });
       if (ln.paidMins || !ln.priceN) doc.text(cHours, y, fmtHm(ln.paidMins || 0), { size: 10, alignRight: true });
-      if ((hourly || ln.priceN) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
+      if ((hourly || ln.priceN || ln.proRata) && ln.pay != null) doc.text(cAmt, y, money(ln.pay), { size: 10, alignRight: true });
     }
     y += 15;
     if (ln.kind !== "leave" && ln.fuel > 0) {

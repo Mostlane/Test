@@ -200,7 +200,9 @@ function dayItems(src, date, bank, absTypes) {
     const h = (o.holidays || {})[date];
     if (h) {
       const label = h.type || "Holiday";
-      if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label} — not paid, nothing sent.`);
+      if (h.bank && !h.notUsual && Number(h.seconds) > 0) items.push({ kind: "bank", label: "Bank holiday (" + label + ")", hours: Number(h.seconds) / 3600 });
+      else if (h.bank) { if (h.notUsual && !secs) notes.push(`${niceDay(date)}: ${label} — not one of their normal working days, nothing sent.`); }
+      else if (!h.paid || !(Number(h.seconds) > 0)) notes.push(`${niceDay(date)}: ${label} — not paid, nothing sent.`);
       else items.push({ kind: /holiday/i.test(label) ? "holiday" : "leave", label: label + (h.half ? " (half day)" : ""), hours: Number(h.seconds) / 3600 });
     } else if (bank[date] && !secs && !isWeekend(date) && !pd)
       notes.push(`${niceDay(date)}: ${bank[date].label} — a bank holiday isn't in the office hours that were approved. Add it in Xero if it is paid.`);
@@ -544,7 +546,7 @@ export async function handle(request, env, ctx, url, sess) {
       { key: "ordinary", label: "Normal hours", hint: "Every hour worked that isn't overtime. Needed.", required: true },
       { key: "overtime", label: "Overtime hours", hint: "Hours over the person's daily limit, at their overtime rate." },
       { key: "holiday", label: "Holiday", hint: "Booked in the holiday system." },
-      { key: "bank", label: "Bank holidays and shutdown days", hint: "Engineers only — office bank holidays aren't in the approved hours." },
+      { key: "bank", label: "Bank holidays and shutdown days", hint: "Engineers and office staff — a standard day, taken from their holiday allowance." },
       { key: "leave", label: "Other paid leave from the holiday system", hint: "Anything booked there that isn't Holiday or Unpaid." },
     ].concat((info.absenceTypes || []).filter(a => a.paid).map(a => ({ key: "abs:" + a.id, label: a.label, hint: "A paid reason picked in Daily Labour." })));
     return reply({ ok: true, config: publicCfg(cfg), configured: conn.configured, connected: conn.ok && lists.ok, org: conn.org, connectionError: conn.error || (conn.ok && !lists.ok ? lists.error : ""),

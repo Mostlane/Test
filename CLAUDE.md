@@ -3465,6 +3465,21 @@ job costs = Job Costing page = job card, plus the guards below). **Run it after 
 - **Known, not built:** a bank holiday someone WORKED isn't credited back in the holiday system by itself (mark it in Holiday Admin);
   project hub's visits list still comes from job-app taps; no rate history (an unapproved old week prices at today's rate).
 
+**DAY-RATE VALUE · "INVOICES PER JOB" · OFFICE BANK HOLIDAYS (29 Dec 2026, fifteenth build).** Where an older bullet disagrees with this
+block, THIS BLOCK WINS. Tests: `test-labour-money.mjs`.
+- **A day rate buys 8 hours.** `DAY_RATE_SHORT` = 8h: a shorter day (or one with no times) raises warning `dayrate` and is not "ready".
+  `computeDay` returns `dayVal {rate, mins, hourly, pro, short, travel, paidPro}` for a day-rate day with no price work — hours = the paid
+  hours by their own rule, else time on site; `pro` = rate × hours ÷ 8, never over the day rate. **Full Access only** (`stripMoney` /
+  `stripSheetMoney` drop it). `day.proRata` = a DIRECTOR ticked "Pay pro rata for this day" → that day pays `pro` (sheet, jobs, invoice);
+  an office save can't set or clear it. Page: a box on the day card, and "Day rates — value for money" on Weekly payroll and Reports.
+- **`labour:cfg.noHours[username]`** (People → "Invoices per job — never needs hours", director): a contractor with a portal login who is
+  booked on jobs but never entered here — off the daily list, suggestions, sheet, reminders and the "every day accounted for" check
+  (`notCosted`). Their cost reaches a job or project ONLY through a subcontractor PO; never add a second cost entry for them (double count).
+- **Office bank holidays are PAID (office.js `leaveMark`)**: 8h, taken from their allowance by the holiday system. Only on a weekday they
+  normally work (clocked on it 2+ times in the 12 weeks before; under 6 days' history = assume yes); clocked time that day is topped UP to 8h,
+  not added; marked "worked" in the holiday system → clocked time only. Goes to Xero as kind `bank`.
+- **Fixed:** an office booking spanning a weekend used to pay 8h for the Saturday AND Sunday. Weekend days now count for nothing.
+
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."
 Approved hours from Daily Labour → **Xero Payroll (UK) timesheets**. **Nothing reaches Xero unless app_config
