@@ -907,7 +907,7 @@
     if(pw.length){
       html+='<div class="costh">Price work this week</div><table class="wktab"><thead><tr><th>Name</th><th>Day</th><th>Job</th><th class="num">Agreed price</th></tr></thead><tbody>';
       pw.forEach(function(x,k){
-        html+='<tr'+((x.confirmed&&!x.set)?' class="pend"':'')+'><td>'+esc(x.name)+'</td><td><a href="#" data-qday="'+esc(x.day)+'">'+esc(fmtShort(x.day))+'</a>'+(x.confirmed?'':' <span class="mini">not confirmed yet</span>')+'</td><td>'+esc((x.ref&&x.ref!==x.site?x.ref+" — ":"")+x.site)+(x.again?' <span class="mini" style="color:var(--warn)">⚠ also priced on '+esc(fmtShort(x.again))+' — one price or two?</span>':'')+'</td>'+
+        html+='<tr'+((x.confirmed&&!x.set)?' class="pend"':'')+'><td>'+esc(x.name)+'</td><td><a href="#" data-qday="'+esc(x.day)+'">'+esc(fmtShort(x.day))+'</a>'+(x.confirmed?'':' <span class="mini">not confirmed yet</span>')+'</td><td>'+esc((x.ref&&x.ref!==x.site?x.ref+" — ":"")+x.site)+(x.shared?(x.orphan?' <span class="mini" style="color:var(--warn)">⚠ was sharing the price on '+esc(fmtShort(x.shared))+', but that price has gone — add it here or there</span>':' <span class="mini">same job as '+(x.shared===x.day?'earlier that day':esc(fmtShort(x.shared)))+' — one price, it is on that visit</span>'):(x.again?' <span class="mini" style="color:var(--warn)">⚠ price work there on '+esc(fmtShort(x.again))+' too — one price or two?</span>':''))+'</td>'+
           '<td class="num">'+(CANMONEY?'£ <input type="number" class="wkprice" min="0" step="0.01" inputmode="decimal" value="'+(x.amount!=null?x.amount:"")+'" placeholder="to add" data-pk="'+k+'" aria-label="Agreed price">'+(x.usual?' <span class="mini">usual</span>':''):(x.set?'<span class="rcpill ok">added</span>':'<span class="rcpill pending">a director adds it</span>'))+'</td></tr>';
       });
       html+='</tbody></table><div class="hint" style="text-align:left">An agreed price is all in — no hours, travel or mileage are paid for that job. '+(CANMONEY?'Type the price and it saves.':'The office marks the job; a director adds the price.')+'</div>';
@@ -1579,8 +1579,9 @@
     var h="", nopc=(s.noPc&&d&&d.milesInfo&&d.fuel!=="none")?'<div class="nopcbar">📮 No postcode for '+esc(s.name||"this stop")+' — the miles to and from it can\'t be worked out.'+(LOCKED?'':' <button type="button" class="pcbtn" data-findpc="'+i+'">🔎 Find the postcode</button>')+'</div>':"";
     if(s.kind==="supplier") return nopc;
     if(s.price) h+='<div class="pricebar"><span>💷 <b>Price work</b> — an agreed price for this job, all in: no hours, travel or mileage are paid for it.</span>'+
-      (CANMONEY?'<span style="margin-left:auto;white-space:nowrap;font-weight:700">Agreed price £ <input type="number" min="0" step="0.01" inputmode="decimal" data-price="'+i+'" value="'+(s.priceAmt!=null&&s.priceAmt!==""?esc(s.priceAmt):"")+'" placeholder="to add" aria-label="Agreed price">'+((d&&d.priceUsual&&Number(s.priceAmt)===Number(d.priceUsual))?' <span class="mini" style="font-weight:400">their usual price</span>':'')+'</span>'
-        :(s.priceIn?'<span class="rcpill ok" style="margin-left:auto">price added</span>':'<span class="rcpill pending" style="margin-left:auto">a director adds the price</span>'))+'</div>';
+      (CANMONEY?'<span style="margin-left:auto;white-space:nowrap;font-weight:700">Agreed price £ <input type="number" min="0" step="0.01" inputmode="decimal" data-price="'+i+'" value="'+(s.priceAmt!=null&&s.priceAmt!==""?esc(s.priceAmt):"")+'" placeholder="to add" aria-label="Agreed price">'+(s.priceWith?'':((d&&d.priceUsual&&Number(s.priceAmt)===Number(d.priceUsual))?' <span class="mini" style="font-weight:400">their usual price</span>':''))+'</span>'
+        :(s.priceWith?'':(s.priceIn?'<span class="rcpill ok" style="margin-left:auto">price added</span>':'<span class="rcpill pending" style="margin-left:auto">a director adds the price</span>')))+
+      (s.priceWith?'<span class="mini" style="flex-basis:100%;font-weight:600">One price for this job — it is on '+(s.priceWith===(d&&d.day||iso(selDate))?'the earlier visit today':esc(fmtShort(s.priceWith)))+', so nothing more is added here.'+(CANMONEY?' Type a price to change that.':'')+'</span>':'')+'</div>';
     if(s.jobId&&s.jobDesc) h+='<div class="jdesc" title="'+esc(s.jobDesc)+'">'+esc(s.jobDesc)+'</div>';
     if(!s.jobId&&s.sugg&&s.sugg.length&&!LOCKED){
       h+='<div class="jsugg"><span class="jl">'+(s.sugg.length===1?"A job was on here that day:":"Jobs on here that day:")+'</span>'+
@@ -1599,6 +1600,7 @@
     card.querySelectorAll("[data-price]").forEach(function(inp){ inp.oninput=function(){
       var s=d.stops[+inp.dataset.price]; if(!s) return;
       var v=parseFloat(inp.value); if(inp.value===""||!isFinite(v)||v<0) delete s.priceAmt; else s.priceAmt=Math.round(v*100)/100;
+      delete s.priceAuto; delete s.priceWith;                                    // typed — no longer the figure the system gave it
       markDirty(d);
     }; });
     card.querySelectorAll("[data-findpc]").forEach(function(b){ b.onclick=function(){ openFindPc(d,+b.dataset.findpc); }; });
@@ -1692,8 +1694,8 @@
       askText((k==="start"?"Start":"Finish")+" postcode for this day","The "+(k==="start"?"first journey starts":"last journey ends")+" here instead of the usual place — for this day only.",function(v){ d.miles=Object.assign({},d.miles||{}); d.miles[k]=v.toUpperCase(); renderDay(); markDirty(d); },
         {placeholder:"e.g. PO15 5RQ",ok:"Use it",max:9,check:function(v){ return PCRE.test(v)?"":"Enter a full postcode, like PO15 5RQ."; }}); }; });
     card.querySelectorAll("[data-mclr]").forEach(function(b){ b.onclick=function(){ d.miles=Object.assign({},d.miles||{}); delete d.miles[b.dataset.mclr]; renderDay(); markDirty(d); }; });
-    card.querySelectorAll("[data-ptog]").forEach(function(cb){ cb.onchange=function(){ var s=d.stops[+cb.dataset.ptog]; if(!s) return; if(cb.checked){ s.price=true; if(CANMONEY&&d.priceUsual&&(s.priceAmt==null||s.priceAmt==="")) s.priceAmt=d.priceUsual; }
-      else { if(d.priceAlways) s.price=false; else delete s.price; delete s.priceAmt; delete s.priceIn; }   // someone whose jobs start as price work: remember it was unticked
+    card.querySelectorAll("[data-ptog]").forEach(function(cb){ cb.onchange=function(){ var s=d.stops[+cb.dataset.ptog]; if(!s) return; if(cb.checked){ s.price=true; if(CANMONEY&&d.priceUsual&&(s.priceAmt==null||s.priceAmt==="")){ s.priceAmt=d.priceUsual; s.priceAuto=true; } }
+      else { if(d.priceAlways) s.price=false; else delete s.price; delete s.priceAmt; delete s.priceIn; delete s.priceAuto; delete s.priceWith; }   // someone whose jobs start as price work: remember it was unticked
       renderDay(); markDirty(d); }; });
     wireRecs(card,d);
     card.querySelectorAll(".cbody select.stopcat").forEach(function(sel){ sel.onchange=function(){ var si=sel.dataset.si; if(si!=null&&d.stops[+si]){ d.stops[+si].cat=sel.value||null; markDirty(d); } }; });
@@ -1701,7 +1703,7 @@
     card.querySelectorAll("[data-act]").forEach(function(b){ if(b.dataset.act==="pin") return; b.onclick=function(){
       var act=b.dataset.act;
       if(act==="addstop"){ d.stops=d.stops||[]; var ns={kind:"site",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0};
-        if(d.priceAlways){ ns.price=true; if(CANMONEY&&d.priceUsual) ns.priceAmt=d.priceUsual; }
+        if(d.priceAlways){ ns.price=true; if(CANMONEY&&d.priceUsual){ ns.priceAmt=d.priceUsual; ns.priceAuto=true; } }
         d.stops.push(ns); renderDay(); markDirty(d); }
       else if(act==="addsupp"){ d.stops=d.stops||[]; d.stops.push({kind:"supplier",name:"",code:"",cat:null,arrive:"",leave:"",legMi:0,legMin:0}); renderDay(); markDirty(d); }
       else if(act==="matchbtn"){ d._matchOpen=!d._matchOpen; renderDay(); }
@@ -1892,7 +1894,8 @@
       takeLeg(s,x); if(x.noPc) s.noPc=true; else delete s.noPc;
       if(x.priceIn!==undefined) s.priceIn=x.priceIn; else delete s.priceIn;
       if(x.price===true&&s.price==null) s.price=true;                            // their jobs start as price work (set up in People)
-      if(CANMONEY&&s.price&&x.price&&(s.priceAmt==null||s.priceAmt==="")&&x.priceAmt!=null) s.priceAmt=x.priceAmt;   // their usual price, filled in by the server
+      if(CANMONEY&&s.price&&x.price&&(s.priceAuto||s.priceAmt==null||s.priceAmt==="")&&x.priceAmt!=null){ s.priceAmt=x.priceAmt; if(x.priceAuto) s.priceAuto=true; else delete s.priceAuto; }   // a price nobody typed: the server's figure (their usual price — or £0 when the job is priced on another visit)
+      if(s.price&&x.price&&x.priceWith&&(s.priceAuto||!CANMONEY)) s.priceWith=x.priceWith; else delete s.priceWith;
       if(!x.price&&s.price&&!CANMONEY&&!d.priceOk){ delete s.price; }           // the server didn't allow the tick (not set up for price work)
       // card-only hints (what the job is · wrong-week flag · jobs on here that day) — only while the stop still points at the same job
       if(String(x.jobId||"")===String(s.jobId||"")) ["jobDesc","jobFar","sugg"].forEach(function(k){ if(x[k]!==undefined) s[k]=x[k]; else delete s[k]; }); });

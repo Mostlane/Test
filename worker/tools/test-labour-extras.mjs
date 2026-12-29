@@ -493,34 +493,88 @@ ok("a job unticked by hand stays paid by the hour", r.j.ok && stored(W2TUE, REMY
 d = await cardOf(OFF, W2TUE, REMY);
 ok("…also when the day is opened again", d && d.stops[0].price === false && (d.missing || []).some(m => /pay rate/.test(m)), d && { st: d.stops[0], missing: d.missing });
 
-// the same job again the next day, added by hand with nothing ticked → price work, usual price
-r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001" }], fuel: "allowance" } });
-ok("a job the office adds by hand starts as price work too", r.j.ok && r.j.status === "ok" && stored(W2TUE, REMY).stops[0].price === true && stored(W2TUE, REMY).stops[0].priceAmt === 350, stored(W2TUE, REMY));
+// ONE PRICE PER JOB. The same job again the next day, added by hand with nothing
+// ticked → price work — but the price isn't added a second time.
+const J9STOP = { kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001" };
+r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [J9STOP], fuel: "allowance" } });
+let s2 = stored(W2TUE, REMY).stops[0];
+ok("the same job on a second day is price work too — but isn't priced twice", r.j.ok && r.j.status === "ok" && s2.price === true && s2.priceAmt === 0 && s2.priceAuto === true && s2.priceWith === W2, s2);
+ok("…the office is told which day carries the price, with no figure", r.j.day.stops[0].priceWith === W2 && r.j.day.stops[0].priceIn === true && !("priceAmt" in r.j.day.stops[0]), r.j.day.stops[0]);
+ok("…and no director is asked for a price", !pushes.some(p => /Price needed/.test(p.title)), pushes.map(p => p.title));
 r = await L(DIR, "GET", "/week?week=" + W2);
 let pl = (r.j.prices || []).filter(x => x.username === REMY);
-ok("the week lists both days at the usual price", pl.length === 2 && pl.every(x => x.amount === 350 && x.usual === true && x.set && x.confirmed), pl);
-ok("…and flags that the same job is priced on two days", !pl[0].again && pl[1].again === W2 && pl[1].day === W2TUE, pl);
+ok("the week lists the price once — on the first day, the second day sharing it", pl.length === 2 && pl[0].amount === 350 && pl[0].usual === true && pl[1].amount === 0 && pl[1].shared === W2 && !pl[1].again && !pl[1].orphan && pl.every(x => x.set && x.confirmed), pl);
 r = await L(OFF, "GET", "/week?week=" + W2);
-ok("…the office sees the flag but no figures", (r.j.prices || []).filter(x => x.username === REMY).every(x => !("amount" in x) && !("usual" in x)) && (r.j.prices || []).some(x => x.again === W2), r.j.prices);
+ok("…the office sees which day shares it but no figures", (r.j.prices || []).filter(x => x.username === REMY).every(x => !("amount" in x) && !("usual" in x)) && (r.j.prices || []).some(x => x.shared === W2), r.j.prices);
+r = await L(DIR, "GET", "/jobcosts?job=J9");
+ok("the job has cost ONE price, with no 'no pay rate' flag", r.j.row && Math.abs(r.j.row.wagesSite - 350) < 0.01 && !r.j.row.noRate && (r.j.row.people || []).every(x => !x.noRate) && (r.j.row.byDay || []).every(x => !x.noRate), r.j.row && { w: r.j.row.wagesSite, nr: r.j.row.noRate, people: r.j.row.people, byDay: r.j.row.byDay });
 
-// a director can still price one job differently — and clearing it goes back to the usual
-r = await L(DIR, "POST", "/price", { date: W2TUE, username: REMY, i: 0, amount: 0 });
-ok("a director can make the second day £0 (one price for the job)", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 0 && r.j.day.computed.pricePay === 0 && r.j.day.computed.priceMissing === 0, r.j.day && r.j.day.computed);
-r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J9", ref: "32001", price: true }], fuel: "allowance" } });
-ok("…a later save by the office keeps the director's figure, not the usual one", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 0, stored(W2TUE, REMY).stops[0]);
+// a director can still put a price on the second day — it is then their figure
+r = await L(DIR, "POST", "/price", { date: W2TUE, username: REMY, i: 0, amount: 120 });
+s2 = stored(W2TUE, REMY).stops[0];
+ok("a director can still price the second day", r.j.ok && s2.priceAmt === 120 && !("priceAuto" in s2) && !("priceWith" in s2) && r.j.day.computed.pricePay === 120 && r.j.day.computed.priceMissing === 0, s2);
+r = await L(OFF, "POST", "/day", { date: W2TUE, username: REMY, mode: "confirm", day: { stops: [{ ...J9STOP, price: true }], fuel: "allowance" } });
+ok("…a later save by the office keeps the director's figure", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 120 && !stored(W2TUE, REMY).stops[0].priceAuto, stored(W2TUE, REMY).stops[0]);
+r = await L(DIR, "GET", "/week?week=" + W2);
+pl = (r.j.prices || []).filter(x => x.username === REMY);
+ok("…and the week then asks whether it is one price or two", pl[1].again === W2 && !pl[1].shared && pl[1].amount === 120, pl);
 r = await L(DIR, "POST", "/price", { date: W2TUE, username: REMY, i: 0, amount: null });
-ok("clearing a price puts their usual price back", r.j.ok && stored(W2TUE, REMY).stops[0].priceAmt === 350, stored(W2TUE, REMY).stops[0]);
+s2 = stored(W2TUE, REMY).stops[0];
+ok("clearing it goes back to sharing the first day's price", r.j.ok && s2.priceAmt === 0 && s2.priceAuto === true && s2.priceWith === W2, s2);
 
 // changing the usual price later never re-prices a day already signed off
 r = await L(DIR, "POST", "/person", { username: REMY, priceUsual: 370 });
 d = await cardOf(DIR, W2, REMY);
 ok("a new usual price leaves a confirmed day as it was signed off", r.j.ok && stored(W2, REMY).stops[0].priceAmt === 350 && d.stops[0].priceAmt === 350 && d.computed.pricePay === 350, d && d.stops[0]);
+r = await L(OFF, "POST", "/day", { date: W2, username: REMY, mode: "confirm", day: { stops: [{ ...J9STOP, price: true }], fuel: "allowance" } });
+ok("…also when the office saves that confirmed day again", r.j.ok && stored(W2, REMY).stops[0].priceAmt === 350 && stored(W2, REMY).stops[0].priceAuto === true, stored(W2, REMY).stops[0]);
 r = await L(OFF, "POST", "/day", { date: W2WED, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Hilltop Store", code: "0300" }], fuel: "allowance" } });
 ok("…and the next day entered takes the new one", r.j.ok && stored(W2WED, REMY).stops[0].priceAmt === 370, stored(W2WED, REMY));
 
-// job costs: the price IS the labour cost — no "no pay rate" flag for someone with no hourly rate
-r = await L(DIR, "GET", "/jobcosts?job=J9");
-ok("the job's cost is the prices on it, with no 'no pay rate' flag", r.j.row && Math.abs(r.j.row.wagesSite - 700) < 0.01 && !r.j.row.noRate && (r.j.row.people || []).every(x => !x.noRate) && (r.j.row.byDay || []).every(x => !x.noRate), r.j.row && { w: r.j.row.wagesSite, nr: r.j.row.noRate, people: r.j.row.people, byDay: r.j.row.byDay });
+// a DIFFERENT job at the same site is its own price — flagged for a director to check
+const mkJob = (id, ref, code, name, when) => db.prepare("INSERT INTO sla_jobs (id,tenant_id,helpdesk_ref,description,status,assigned_to,site_code,scheduled_at,created_at,data) VALUES (?,1,?,'Fixed wire test','Scheduled','Remy Rates',?,?,?,?)")
+  .run(id, ref, code, when + "T09:00:00.000Z", when + "T08:00:00.000Z", JSON.stringify({ siteName: name, siteCode: code, postcode: "BH1 1AA", assignedEngineers: ["Remy Rates"] }));
+const W2FRI = add(W2, 4), W3 = add(W2, -7), W3TUE = add(W3, 1), W3WED = add(W3, 2), W3THU = add(W3, 3), W3FRI = add(W3, 4);
+mkJob("J10", "32002", "0217", "Bearwood Store", W2FRI);
+r = await L(OFF, "POST", "/day", { date: W2FRI, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Bearwood Store", code: "0217", jobId: "J10", ref: "32002" }], fuel: "allowance" } });
+ok("a different job at the same site takes its own price", r.j.ok && stored(W2FRI, REMY).stops[0].priceAmt === 370 && !stored(W2FRI, REMY).stops[0].priceWith, stored(W2FRI, REMY).stops[0]);
+r = await L(DIR, "GET", "/week?week=" + W2);
+pl = (r.j.prices || []).filter(x => x.username === REMY);
+ok("…and the week flags it: price work at that site earlier in the week too", pl.some(x => x.day === W2FRI && x.again === W2 && !x.shared && x.amount === 370), pl);
+
+// the same job twice in ONE day (left and came back): one price
+mkJob("J11", "32003", "0300", "Hilltop Store", W3);
+r = await L(OFF, "POST", "/day", { date: W3, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Hilltop Store", code: "0300", jobId: "J11", ref: "32003" }, { kind: "site", name: "Harbour Fit-out", code: "P0900" }, { kind: "site", name: "Hilltop Store", code: "0300", jobId: "J11", ref: "32003" }], fuel: "allowance" } });
+let st3 = stored(W3, REMY).stops;
+ok("the same job twice in one day is priced once", r.j.ok && st3[0].priceAmt === 370 && st3[1].priceAmt === 370 && st3[2].priceAmt === 0 && st3[2].priceWith === W3, st3);
+
+// it doesn't matter which day is entered first
+mkJob("J12", "32004", "0217", "Bearwood Store", W3TUE);
+const J12STOP = { kind: "site", name: "Bearwood Store", code: "0217", jobId: "J12", ref: "32004" };
+r = await L(OFF, "POST", "/day", { date: W3WED, username: REMY, mode: "confirm", day: { stops: [J12STOP], fuel: "allowance" } });
+r = await L(OFF, "POST", "/day", { date: W3TUE, username: REMY, mode: "confirm", day: { stops: [J12STOP], fuel: "allowance" } });
+ok("entering the EARLIER day second still gives one price", r.j.ok && stored(W3WED, REMY).stops[0].priceAmt === 370 && stored(W3TUE, REMY).stops[0].priceAmt === 0 && stored(W3TUE, REMY).stops[0].priceWith === W3WED, [stored(W3TUE, REMY).stops[0], stored(W3WED, REMY).stops[0]]);
+
+// a day still being entered follows what the other day says; a confirmed one is flagged instead
+r = await L(OFF, "POST", "/day", { date: W3THU, username: REMY, mode: "save", day: { stops: [J12STOP], fuel: "allowance" } });
+ok("a third day on the job, still a draft, shares the price as well", r.j.ok && stored(W3THU, REMY).stops[0].priceAmt === 0 && stored(W3THU, REMY).stops[0].priceWith === W3WED, stored(W3THU, REMY).stops[0]);
+r = await L(OFF, "POST", "/day", { date: W3WED, username: REMY, mode: "confirm", day: { stops: [{ kind: "site", name: "Hilltop Store", code: "0300" }], fuel: "allowance" } });   // the Wednesday turns out to be another site
+d = await cardOf(DIR, W3THU, REMY);
+ok("if the day carrying the price changes, a draft sharing it takes the price itself", d && d.stops[0].priceAmt === 370 && !d.stops[0].priceWith && d.stops[0].priceAuto === true, d && d.stops[0]);
+r = await L(DIR, "GET", "/week?week=" + W3);
+pl = (r.j.prices || []).filter(x => x.username === REMY);
+ok("…and a CONFIRMED day that was sharing it is flagged, never re-priced behind anyone's back", stored(W3TUE, REMY).stops[0].priceAmt === 0 && pl.some(x => x.day === W3TUE && x.shared === W3WED && x.orphan === true), pl.filter(x => x.day === W3TUE));
+
+// a director's own saves: a figure the system filled in is worked out again; one they typed is theirs
+r = await L(DIR, "POST", "/day", { date: W3FRI, username: REMY, mode: "save", day: { stops: [{ ...J9STOP, price: true, priceAmt: 370, priceAuto: true }], fuel: "allowance" } });
+ok("a director adding a job that is already priced on another day gets £0 there, not the pre-filled usual price", r.j.ok && stored(W3FRI, REMY).stops[0].priceAmt === 0 && stored(W3FRI, REMY).stops[0].priceWith === W2 && r.j.day.stops[0].priceAmt === 0, stored(W3FRI, REMY).stops[0]);
+r = await L(DIR, "POST", "/day", { date: W3FRI, username: REMY, mode: "save", day: { stops: [{ ...J9STOP, price: true, priceAmt: 200 }], fuel: "allowance" } });
+ok("…a price the director types stays", r.j.ok && stored(W3FRI, REMY).stops[0].priceAmt === 200 && !stored(W3FRI, REMY).stops[0].priceAuto && !stored(W3FRI, REMY).stops[0].priceWith, stored(W3FRI, REMY).stops[0]);
+r = await L(DIR, "POST", "/day", { date: W3FRI, username: REMY, mode: "save", day: { stops: [{ ...J9STOP, price: true, priceAmt: 250, priceAuto: true }], fuel: "allowance" } });
+ok("…even from a page that still marks it as filled in by the system", r.j.ok && stored(W3FRI, REMY).stops[0].priceAmt === 250 && !stored(W3FRI, REMY).stops[0].priceAuto, stored(W3FRI, REMY).stops[0]);
+r = await L(OFF, "POST", "/day", { date: W3FRI, username: REMY, mode: "save", day: { stops: [{ ...J9STOP, price: true, priceAmt: 999, priceAuto: true, priceWith: W2 }], fuel: "allowance" } });
+ok("…and the office can never change it, whatever it sends", r.j.ok && stored(W3FRI, REMY).stops[0].priceAmt === 250, stored(W3FRI, REMY).stops[0]);
+
 
 // a usual price WITHOUT "nearly all": only a job ticked as price work takes it
 await L(DIR, "POST", "/person", { username: NIA, priceUsual: 150 });

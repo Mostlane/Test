@@ -390,7 +390,7 @@ function dayLegs(d) {
 }
 // A mate copies the lead's sites and times — never the lead's agreed price:
 // the price is the lead's own deal, the mate is paid their own hours.
-const mateStop = s => { const o = Object.assign({}, s); delete o.price; delete o.priceAmt; delete o.priceIn; return o; };
+const mateStop = s => { const o = Object.assign({}, s); delete o.price; delete o.priceAmt; delete o.priceIn; delete o.priceAuto; delete o.priceWith; return o; };
 const isPriceStop = s => !!s && s.kind !== "supplier" && s.price === true;
 const priceSet = s => s.priceAmt != null && s.priceAmt !== "" && Number.isFinite(Number(s.priceAmt));
 // A person's own price-work settings (People), put onto a day that is still being
@@ -400,16 +400,48 @@ const priceSet = s => s.priceAmt != null && s.priceAmt !== "" && Number.isFinite
 // touched, and a confirmed day is never reworked (callers only pass open days).
 const usualPrice = (cfg, u) => { const n = Number(cfg && cfg.priceUsual && cfg.priceUsual[u]); return (cfg && cfg.priceWork && cfg.priceWork[u] === true && n > 0) ? r2(n) : 0; };
 const alwaysPrice = (cfg, u) => !!(cfg && cfg.priceWork && cfg.priceWork[u] === true && cfg.priceAlways && cfg.priceAlways[u] === true);
-function applyPriceDefaults(d, cfg) {
+//
+// ONE PRICE PER JOB. A price the system filled in is marked `priceAuto` (a typed
+// one never is) and is worked out afresh every time the day is saved, until the
+// day is confirmed. The SAME job again for the same person — later that day, or
+// on another day (`prior`: job id → the day that carries its price) — does not
+// take the usual price a second time: that visit is £0 and `priceWith` says which
+// day the price sits on. Only for the same job record; two different jobs at one
+// site are two prices (the weekly table flags those for a director to check).
+const PRICE_SPAN = 31;                                       // days either side that the same job is looked for
+function autoPrice(s, usual, at) {
+  delete s.priceAmt; delete s.priceAuto; delete s.priceWith;
+  if (!usual) return;
+  s.priceAuto = true;
+  if (at) { s.priceAmt = 0; s.priceWith = at; } else s.priceAmt = usual;
+}
+function applyPriceDefaults(d, cfg, prior, keep) {
   const u = d && d.username; if (!u || !cfg || cfg.priceWork[u] !== true) return d;
   const always = alwaysPrice(cfg, u), usual = usualPrice(cfg, u);
   if (!always && !usual) return d;
+  const today = new Map();                                   // jobs that already carry a price earlier in this day
   for (const s of (Array.isArray(d.stops) ? d.stops : [])) {
     if (!s || s.kind === "supplier") continue;
     if (always && s.price == null) s.price = true;
-    if (s.price === true && !priceSet(s) && usual) s.priceAmt = usual;
+    if (s.price !== true) { delete s.priceAuto; delete s.priceWith; continue; }
+    const job = s.jobId ? String(s.jobId) : "";
+    if ((s.priceAuto && !keep) || !priceSet(s)) autoPrice(s, usual, job ? (today.get(job) || (prior && prior.get(job)) || "") : "");   // `keep`: a day already confirmed keeps the figures it was signed off with
+    if (job && !today.has(job) && priceSet(s) && Number(s.priceAmt) > 0) today.set(job, d.day || "");
   }
   return d;
+}
+// The jobs this person already has a price on, on OTHER stored days nearby.
+async function pricedElsewhere(env, tid, cfg, username, dayStr) {
+  if (!username || !DATE_RE.test(dayStr || "") || !usualPrice(cfg, username)) return null;
+  const out = new Map();
+  try {
+    const rows = (await tenantDB(env, tid).prepare("SELECT day, data FROM labour_days WHERE tenant_id=? AND lower(username)=? AND day>=? AND day<=? AND day<>? AND status NOT IN ('none','off') ORDER BY day")
+      .bind(tid, lc(username), addDays(dayStr, -PRICE_SPAN), addDays(dayStr, PRICE_SPAN), dayStr).all()).results || [];
+    for (const r of rows) for (const s of ((safeParse(r.data) || {}).stops || [])) {
+      if (isPriceStop(s) && s.jobId && priceSet(s) && Number(s.priceAmt) > 0 && !out.has(String(s.jobId))) out.set(String(s.jobId), r.day);
+    }
+  } catch {}
+  return out;
 }
 function computeDay(day, payRule, eff, cfg) {
   eff = eff || NO_EFF;
@@ -665,6 +697,7 @@ function cleanStop(s) {
   if (o.kind === "site" && s.price === true) {                // price work — an agreed all-in price for this job
     o.price = true;
     if (priceSet(s)) o.priceAmt = r2(numIn(s.priceAmt, 0, 1000000));
+    if (s.priceAuto === true) { o.priceAuto = true; if (DATE_RE.test(s.priceWith || "") && o.priceAmt === 0) o.priceWith = s.priceWith; }   // filled in by the system, not typed
   } else if (o.kind === "site" && s.price === false) o.price = false;   // unticked by hand (someone whose jobs start as price work)
   return o;
 }
@@ -1696,7 +1729,7 @@ async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   await linker.link(days.filter(d => d.stored).map(d => d.stops));
   await annotateDays(env, tid, dayStr, P, linker, days);
   // Price work for the people set up for it (every job, and/or their usual price) — only on days still being entered.
-  for (const d of days) if (!PAID(d.status) && d.status !== "none" && d.status !== "off") applyPriceDefaults(d, cfg);
+  for (const d of days) if (!PAID(d.status) && d.status !== "none" && d.status !== "off") { if (!d.day) d.day = dayStr; applyPriceDefaults(d, cfg, await pricedElsewhere(env, tid, cfg, d.username, dayStr)); }
   // Miles for every journey not typed by hand — on days still being entered (a
   // confirmed day keeps the miles it was signed off with).
   try { await fillMiles(env, tid, cfg, P, linker, days, !!opts.money, d => !PAID(d.status) && d.status !== "none" && d.status !== "off"); } catch {}
@@ -2848,21 +2881,29 @@ const invoiceTotal = p => r2((Number(p && (p.total != null ? p.total : p.pay)) |
 // prices to add). `money` → the figures themselves.
 async function priceList(env, tid, from, to, P, money, cfg) {
   const db = tenantDB(env, tid), out = [];
-  // Looks a week further back too, only to spot the SAME job priced on an earlier
-  // day (a job that ran over two days may be one price, not two) — `again`.
-  const back = addDays(from, -7), seen = new Map();
-  const rows = (await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day").bind(tid, back, to).all()).results || [];
-  for (const r of rows) {
-    if (r.status === "none" || r.status === "off") continue;
-    const d = shapeDay(r), per = P.person(d.username);
+  // Looks a week further back too, only to spot price work at the SAME job or
+  // site on an earlier day (work that ran over two days may be one price, not
+  // two) — `again`. The same JOB is shared by itself (`shared`: this visit is £0,
+  // the price sits on that day); a different job at the same site is only flagged.
+  const back = addDays(from, -7), seen = new Map(), carry = new Set();
+  const rows = ((await db.prepare("SELECT * FROM labour_days WHERE tenant_id=? AND day>=? AND day<=? ORDER BY day").bind(tid, back, to).all()).results || [])
+    .filter(r => r.status !== "none" && r.status !== "off").map(shapeDay);
+  for (const d of rows) for (const st of (d.stops || [])) if (isPriceStop(st) && st.jobId && priceSet(st) && Number(st.priceAmt) > 0) carry.add(lc(d.username) + "|" + st.jobId + "|" + d.day);
+  for (const d of rows) {
+    const per = P.person(d.username), who = lc(d.username);
     (d.stops || []).forEach((st, i) => {
       if (!isPriceStop(st)) return;
-      const k = lc(d.username) + "|" + (st.jobId ? "j:" + st.jobId : st.code ? "c:" + lc(st.code) : "n:" + lc(st.name || ""));
-      const first = seen.get(k); if (!first) seen.set(k, d.day);
+      const kJob = st.jobId ? who + "|j:" + st.jobId : "", kSite = who + "|" + (st.code ? "c:" + lc(st.code) : "n:" + lc(st.name || ""));
+      const first = (kJob && seen.get(kJob)) || seen.get(kSite);
+      if (kJob && !seen.has(kJob)) seen.set(kJob, d.day);
+      if (!seen.has(kSite)) seen.set(kSite, d.day);
       if (d.day < from) return;
       const o = { day: d.day, username: d.username, name: (per && per.name) || d.username, i, site: st.name || st.code || "Site", ref: st.ref || "", jobId: st.jobId || "",
         confirmed: PAID(d.status), set: priceSet(st) };
-      if (first && first !== d.day) o.again = first;         // the same job already has a price on that earlier day
+      if (st.priceWith) {                                    // one price for the job — it sits on that day, not this one
+        o.shared = st.priceWith;
+        if (st.priceWith >= back && st.priceWith <= to && st.priceWith !== d.day && !carry.has(who + "|" + st.jobId + "|" + st.priceWith)) o.orphan = true;   // …but that day's price has gone
+      } else if (first && first !== d.day && !(priceSet(st) && Number(st.priceAmt) === 0)) o.again = first;   // price work there on an earlier day too — one price or two?
       if (money) {
         o.amount = priceSet(st) ? Number(st.priceAmt) : null;
         const up = usualPrice(cfg, d.username); if (up && o.amount === up) o.usual = true;   // their usual price, not one typed for this job
@@ -3380,17 +3421,30 @@ export async function handle(request, env, ctx, url, sess) {
     // work for someone set up for it (People) — or leave a mark that is already there.
     {
       const before = ((existing && safeParse(existing.data)) || {}).stops || [];
+      const frozen = !!existing && PAID(existing.status);   // an edit to a day already confirmed never re-prices what it was signed off with
       const keyOf = s => s.jobId ? "j:" + s.jobId : s.code ? "c:" + lc(s.code) : "n:" + lc(s.name);
       const pool = before.filter(isPriceStop).map(s => ({ k: keyOf(s), s }));
       for (const s of payload.stops) {
         if (!s.price) continue;
         const i = pool.findIndex(x => x.k === keyOf(s)), was = i >= 0 ? pool.splice(i, 1)[0].s : null;
-        if (isDirector) continue;
-        if (!was && cfg.priceWork[username] !== true) { delete s.price; delete s.priceAmt; continue; }
-        if (was && priceSet(was)) s.priceAmt = Number(was.priceAmt); else delete s.priceAmt;
+        if (isDirector) {
+          // A figure the system filled in comes back marked `priceAuto`. If it isn't
+          // the figure we gave, a director typed over it — it is theirs now.
+          if (s.priceAuto && priceSet(s)) {
+            const gave = [0, usualPrice(cfg, username)]; if (was && was.priceAuto && priceSet(was)) gave.push(Number(was.priceAmt));
+            if (!gave.includes(Number(s.priceAmt))) { delete s.priceAuto; delete s.priceWith; }
+          }
+          continue;
+        }
+        if (!was && cfg.priceWork[username] !== true) { delete s.price; delete s.priceAmt; delete s.priceAuto; delete s.priceWith; continue; }
+        delete s.priceAuto; delete s.priceWith;
+        // A typed price stays. One we filled in is worked out again below — unless the day is already confirmed.
+        if (was && priceSet(was) && (!was.priceAuto || frozen)) { s.priceAmt = Number(was.priceAmt); if (was.priceAuto) { s.priceAuto = true; if (was.priceWith) s.priceWith = was.priceWith; } }
+        else delete s.priceAmt;
       }
-      // Their own price-work settings: every job starts as price work and/or takes their usual price.
-      if (mode !== "none") { payload.username = username; applyPriceDefaults(payload, cfg); }
+      // Their own price-work settings: every job starts as price work and/or takes
+      // their usual price — once per job (the same job on another day isn't priced twice).
+      if (mode !== "none") { payload.username = username; payload.day = dayStr; applyPriceDefaults(payload, cfg, await pricedElsewhere(env, tid, cfg, username, dayStr), frozen); }
     }
     const payRule = ruleOfDay(payload, cfg, P, username);   // the person's current rule (People tab) — or site time only, if the day is marked so
     payload.name = per.name; payload.role = per.role;
@@ -3690,7 +3744,15 @@ export async function handle(request, env, ctx, url, sess) {
     const amt = clear ? null : r2(parseFloat(b.amount));
     if (!clear && !(amt >= 0 && amt <= 1000000)) return error("Enter the agreed price", 400, env, request);
     const usual = usualPrice(cfg, per.username);
-    if (!clear) st.priceAmt = amt; else if (usual) st.priceAmt = usual; else delete st.priceAmt;   // cleared → back to their usual price, if they have one
+    if (!clear) { st.priceAmt = amt; delete st.priceAuto; delete st.priceWith; }   // typed: it is the director's figure from here on
+    else {
+      // Cleared → back to what the system would give it: their usual price — or
+      // nothing more, if the same job already carries its price on another visit.
+      const job = st.jobId ? String(st.jobId) : "";
+      const earlier = job ? stops.slice(0, i).find(x => isPriceStop(x) && String(x.jobId || "") === job && priceSet(x) && Number(x.priceAmt) > 0) : null;
+      const prior = job && !earlier ? await pricedElsewhere(env, tid, cfg, per.username, dayStr) : null;
+      autoPrice(st, usual, earlier ? dayStr : ((prior && prior.get(job)) || ""));
+    }
     const data = safeParse(row.data) || {}; data.stops = stops;
     const now = new Date().toISOString();
     await db.prepare("UPDATE labour_days SET data=?, updated_at=?, updated_by=? WHERE tenant_id=? AND id=?").bind(storeJson(data), now, me, tid, id).run();
