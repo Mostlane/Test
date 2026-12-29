@@ -265,6 +265,18 @@
   .abs-lock{border:1px dashed var(--line2);border-radius:10px;padding:10px 12px;margin-top:7px;color:var(--muted);font-size:12.5px;background:var(--bg)}
   .abs-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
   .abs-row[hidden]{display:none}
+  .abs-week{display:flex;align-items:flex-start;gap:9px;margin-top:10px;padding:10px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--bg);font-size:13px;line-height:1.4;cursor:pointer}
+  .abs-week input{margin-top:2px;width:17px;height:17px;flex:0 0 auto}
+  .colbox{grid-column:1/-1;border:1px solid var(--line2);border-radius:12px;padding:12px;background:var(--card)}
+  .colbox .colhead{display:flex;align-items:center;gap:8px;font-weight:700}
+  .colbox .colgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+  .colbox .colgrid[hidden]{display:none}
+  .colbox .colgrid label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:3px}
+  .colbox .colgrid input,.colbox .colgrid textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;font:inherit;background:var(--card);color:var(--fg)}
+  .colbox .colgrid .cw{grid-column:1/-1}
+  .colbox textarea{min-height:150px;font-variant-numeric:tabular-nums}
+  .colbox .colstat{margin-top:8px;font-size:12.5px;color:var(--muted)}
+  .colbox .colstat.bad{color:var(--bad);font-weight:700}
   .wkscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
   @media(max-width:520px){
     .sppl .pr{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -665,10 +677,13 @@
     if(none.length){
       nl.className="offline";
       nl.innerHTML='🚫 <b>Not in:</b> '+none.slice().sort(byName).map(function(d){
-        var ab=d.absence&&d.absence.label;
-        return esc(d.name||d.username)+(ab?' <span style="color:var(--soft)">('+esc(ab)+(d.absence.paid&&d.leaveHours!=null?" · "+d.leaveHours+"h paid":"")+')</span>':(d.needReason?' <span style="color:var(--bad);font-weight:700">⚠ needs a reason</span>':''))+
-          (LOCKED?"":' <button class="linkbtn" data-why="'+esc(d.username)+'">'+(ab?"change":"give a reason")+'</button> <button class="linkbtn" data-undo="'+esc(d.username)+'">undo</button>'); }).join(" · ");
+        var ab=d.absence&&d.absence.label, pk=d.pre&&d.pre.kind;
+        var ahead=pk==="college"?" · 🎓 college day":(pk==="week"?" · for the week":"");
+        return esc(d.name||d.username)+((ab||ahead)?' <span style="color:var(--soft)">('+esc((ab||"not in")+(ab&&d.absence.paid&&d.leaveHours!=null?" · "+d.leaveHours+"h paid":"")+ahead)+')</span>':(d.needReason?' <span style="color:var(--bad);font-weight:700">⚠ needs a reason</span>':''))+
+          (LOCKED?"":' <button class="linkbtn" data-why="'+esc(d.username)+'">'+(ab?"change":"give a reason")+'</button> <button class="linkbtn" data-undo="'+esc(d.username)+'">undo</button>'+
+            (pk==="week"?' <button class="linkbtn" data-undowk="'+esc(d.username)+'">undo to Friday</button>':'')); }).join(" · ");
       nl.querySelectorAll("[data-undo]").forEach(function(b){ b.onclick=function(){ removeStored(b.dataset.undo); }; });
+      nl.querySelectorAll("[data-undowk]").forEach(function(b){ b.onclick=function(){ removeStored(b.dataset.undowk,true); }; });
       nl.querySelectorAll("[data-why]").forEach(function(b){ b.onclick=function(){ var d=DAYS.filter(function(x){return lcU(x)===String(b.dataset.why).toLowerCase();})[0]; if(d) openAbsence(d); }; });
     } else { nl.className=""; nl.innerHTML=""; }
 
@@ -1715,6 +1730,11 @@
     injectPickCss();
     var types=(CFG&&CFG.absenceTypes)||[], first=String(d.name||"").split(" ")[0]||"they", must=reasonRequired(d);
     var cur=(d.absence&&d.absence.type)||"", sel=cur, hours=(d.leaveHours!=null?d.leaveHours:8);
+    // The reason picked for this person last time is offered again (one tap to save) — nothing is saved until Save.
+    var last=""; try{ last=(JSON.parse(localStorage.getItem("mlAbsLast")||"{}")||{})[lcU(d)]||""; }catch(e){}
+    if(!cur && last && types.some(function(t){return t.id===last;})) sel=last;
+    // Mon–Thu: the same answer can be entered for every working day left to Friday.
+    var dstr=d.day||iso(selDate), dw=fromIso(dstr).getDay(), restN=(dw>=1&&dw<=4)?(5-dw):0;
     var back=document.createElement("div"); back.className="spk-back";
     var h='<div class="spk" role="dialog" aria-modal="true" aria-label="Why they were not in" style="max-width:440px;height:auto;max-height:92vh;overflow:auto">'+
       '<div class="spk-head"><b>'+esc(first)+' wasn\'t in — '+esc(fmtShort(d.day||iso(selDate)))+'</b><button type="button" class="spk-x" aria-label="Close">✕</button></div>'+
@@ -1725,13 +1745,14 @@
       (must?'':'<button type="button" class="abs-opt" data-t="">No reason — just wasn\'t in<span class="mini">not paid</span></button>')+
       '<div class="abs-row" id="abHoursRow" hidden><label for="abHours" style="font-weight:700">Paid hours</label><input type="number" id="abHours" min="0" max="24" step="0.5" value="'+esc(hours)+'" style="width:90px;padding:7px 9px;border:1px solid var(--line2);border-radius:8px;font:inherit"></div>'+
       '<div class="abs-row"><input type="text" id="abNote" maxlength="200" placeholder="Note (optional)" value="'+esc((d.absence&&d.absence.note)||"")+'"></div>'+
+      (restN?'<label class="abs-week"><input type="checkbox" id="abWeek"> <span><b>And the rest of this week</b> — not in until Friday ('+restN+' more day'+(restN>1?"s":"")+')<span class="mini" style="display:block;margin-top:2px">Days already entered, bank holidays and booked holiday are left alone. If '+esc(first)+' does work one of those days, that day comes back to be entered.</span></span></label>':'')+
       '<button class="btn" id="abSave" style="width:100%;margin-top:12px">Save</button>'+
       '<div class="mini" id="abErr" style="color:var(--bad);margin-top:8px;min-height:14px"></div></div></div>';
     back.innerHTML=h; document.body.appendChild(back);
     var close=function(){ if(back.parentNode) back.parentNode.removeChild(back); };
     back.addEventListener("click",function(e){ if(e.target===back) close(); });
     back.querySelector(".spk-x").onclick=close;
-    var picked=cur?true:false;
+    var picked=(cur||sel)?true:false;
     var paint=function(){
       back.querySelectorAll(".abs-opt").forEach(function(b){ b.classList.toggle("on",picked&&b.dataset.t===sel); });
       var t=types.filter(function(x){return x.id===sel;})[0];
@@ -1744,10 +1765,17 @@
       if(!picked){ err.textContent="Pick a reason."; return; }
       var t=types.filter(function(x){return x.id===sel;})[0];
       d._absence = t ? { type:t.id, note:back.querySelector("#abNote").value||"", hours:(t.paid?back.querySelector("#abHours").value:null) } : null;
+      var wk=back.querySelector("#abWeek"); d._week=!!(wk&&wk.checked);
       back.querySelector("#abSave").disabled=true;
       d._err="";
       flushAll().then(function(){ return saveDay(d,"none"); }).then(function(r){
-        if(r&&r.ok&&r.j&&r.j.ok){ close(); d._open=false; loadDay(); }
+        d._week=false;
+        if(r&&r.ok&&r.j&&r.j.ok){
+          try{ var m=JSON.parse(localStorage.getItem("mlAbsLast")||"{}")||{}; if(t) m[lcU(d)]=t.id; else delete m[lcU(d)]; localStorage.setItem("mlAbsLast",JSON.stringify(m)); }catch(e){}
+          var n=(r.j.also||[]).length;
+          if(wk&&wk.checked) toast(n?(first+" is marked as not in to Friday ("+n+" more day"+(n>1?"s":"")+")."):"Saved for this day — the other days this week were already entered, or are holidays.");
+          close(); d._open=false; loadDay();
+        }
         else { back.querySelector("#abSave").disabled=false; err.textContent=errText(r||{status:0},"Couldn't save."); }
       });
     };
@@ -1819,7 +1847,7 @@
   }
   function cssEsc(s){ return String(s).replace(/["\\]/g,"\\$&"); }
   function dayBody(d){ return { stops:d.stops||[], leftHome:d.leftHome||"", gotHome:d.gotHome||"", homeSrc:d.homeSrc||"", homeLeg:d.homeLeg||{}, fuel:d.fuel||"company", noLunch:!!d.noLunch, matchTo:d.matchTo||null, signal:d.signal||null, leaveHours:d.leaveHours, basis:d.basis||null, miles:d.miles||null }; }
-  function payloadFor(d,mode){ var o={ date:d.day||iso(selDate), username:d.username, mode:mode, payRule:d.payRule, day:dayBody(d) }; if(mode==="none"&&d._absence) o.absence=d._absence; return JSON.stringify(o); }
+  function payloadFor(d,mode){ var o={ date:d.day||iso(selDate), username:d.username, mode:mode, payRule:d.payRule, day:dayBody(d) }; if(mode==="none"&&d._absence) o.absence=d._absence; if(mode==="none"&&d._week) o.throughWeek=true; return JSON.stringify(o); }
   function markDirty(d){
     if(LOCKED) return;
     d._dirty=true; setCardState(d,"Editing…");
@@ -1905,12 +1933,12 @@
       if(r.ok&&r.j&&r.j.ok) loadDay(); else toast(errText(r,"Couldn't match."));
     });
   }
-  function removeStored(username){
+  function removeStored(username,week){
     var d=DAYS.filter(function(x){return lcU(x)===String(username).toLowerCase();})[0];
     var s=d&&SAVE[lcU(d)]; if(s){ clearTimeout(s.timer); s.timer=null; } if(d) d._dirty=false;
     if(d&&!d.stored){ DAYS=DAYS.filter(function(x){return x!==d;}); renderDay(); return; }
-    flushAll().then(function(){ return post("/labour/day/remove",{date:iso(selDate),username:username}); }).then(function(r){
-      if(r.ok&&r.j&&r.j.ok) loadDay(); else toast(errText(r,"Couldn't clear it."));
+    flushAll().then(function(){ return post("/labour/day/remove",week?{date:iso(selDate),username:username,throughWeek:true}:{date:iso(selDate),username:username}); }).then(function(r){
+      if(r.ok&&r.j&&r.j.ok){ if(week) toast("Back on the list for the rest of the week"+(r.j.also?" ("+r.j.also+" more day"+(r.j.also>1?"s":"")+")":"")+"."); loadDay(); } else toast(errText(r,"Couldn't clear it."));
     });
   }
   function togglePin(username,on){
@@ -1943,6 +1971,7 @@
     if(p.van) out.push("🚐 "+p.van+" — listed first each day");
     if(p.milesFrom==="home") out.push(p.homeSet?"miles from home":"⚠ miles from home — no home postcode");
     if(p.priceWork) out.push("💷 "+(p.priceAlways?"nearly all price work":"does price work")+(p.priceUsual?" · "+money(p.priceUsual)+" a job":""));
+    if(p.college&&p.college.on&&p.college.total) out.push("🎓 college · "+p.college.ahead+" day"+(p.college.ahead===1?"":"s")+" to come"+(p.college.next?" (next "+fmtShort(p.college.next)+")":"")+" · "+p.college.hours+"h paid");
     return out.map(function(x){ return '<span class="mini" style="border:1px solid var(--line2);border-radius:999px;padding:2px 8px;background:var(--bg)'+(x.charAt(0)==="⚠"?";color:var(--warn);border-color:var(--warnln)":"")+'">'+esc(x)+'</span>'; }).join("");
   }
   function pEditor(p){
@@ -1962,9 +1991,60 @@
     h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="priceWork"'+(p.priceWork?" checked":"")+'> Does price work <span class="mini" style="font-weight:400">(the office can mark one of their jobs as an agreed, all-in price — you add the figure)</span></label></div>';
     h+='<div class="fld wide"><label>Usual price for a job</label><div class="inl">£ <input type="number" min="0" step="0.01" inputmode="decimal" data-f="priceUsual" style="max-width:120px" value="'+(p.priceUsual!=null?p.priceUsual:"")+'" placeholder="typed per job"> <span class="mini">goes on each price job by itself — change it on a job if that one differs</span></div></div>';
     h+='<div class="fld wide"><label class="inl" style="font-weight:600"><input type="checkbox" data-f="priceAlways"'+(p.priceAlways?" checked":"")+'> Nearly all their work is price work <span class="mini" style="font-weight:400">(every job of theirs starts as price work — untick the odd job that is paid by the hour)</span></label></div>';
+    if(!p.extra) h+=collegeBox(p);
     if(p.extra) h+='<div class="fld wide"><div class="inl"><button class="linkbtn" data-arch>Remove from Daily Labour</button><span class="mini">'+(p.sitelog?"Linked to their SiteLog record — their scans fill their day.":"Not linked to SiteLog — their days are typed in.")+' Days already confirmed are kept.</span></div></div>';
     h+='<div class="fld wide"><span class="mini">'+(p.extra?"These rules are this person's own.":"Rate, overtime, the travel rule and lunch are the same record Engineer Timesheets uses — change them here or there.")+' Changes re-price any day not yet approved.</span></div>';
     return h+'</div>';
+  }
+  // ── College days: the dates a person is at college, the hours they are paid
+  //    for it, and where. Each date is entered for them as "College / training"
+  //    and put on the scheduler (hidden from them until 5pm the Sunday before). ──
+  function collegeDatesText(c){
+    return ((c&&c.dates)||[]).map(function(x){ var a=String(x.d).split("-"); return a[2]+"/"+a[1]+"/"+a[0]+(x.note?" — "+x.note:""); }).join("\n");
+  }
+  function collegeStat(c){
+    if(!c||!c.total) return "No dates yet — put one on each line, like 05/01/2027. Add a note after a date if you like (05/01/2027 — review day).";
+    if(!c.on) return c.total+" date"+(c.total===1?"":"s")+" kept, switched off — nothing is entered or shown on the scheduler.";
+    var t=c.total+" college day"+(c.total===1?"":"s")+" · "+c.ahead+" still to come";
+    return t+(c.waiting?" · ⏳ "+c.waiting+" being set up — done within a few minutes":" · all set up ✓");
+  }
+  function collegeBox(p){
+    var c=p.college||{}, on=!!(p.college&&p.college.on), v=function(x){ return esc(x==null?"":x); };
+    return '<div class="colbox" data-college>'+
+      '<label class="colhead"><input type="checkbox" data-cf="on"'+(on?" checked":"")+'> 🎓 Goes to college on set days</label>'+
+      '<div class="mini" style="margin-top:4px">Each date is entered for them as College / training with these hours, and put on the scheduler. They see each one from 5pm on the Sunday before; the office always sees them.</div>'+
+      '<div class="colgrid"'+(on?"":" hidden")+'>'+
+      '<div><label>Paid hours a day</label><input type="number" min="0" max="24" step="0.25" data-cf="hours" value="'+v(c.hours!=null?c.hours:8)+'"></div>'+
+      '<div><label>Starts</label><input type="time" step="300" data-cf="start" value="'+v(c.start||"09:00")+'"></div>'+
+      '<div><label>Finishes</label><input type="time" step="300" data-cf="finish" value="'+v(c.finish||"")+'"></div>'+
+      '<div><label>College</label><input type="text" maxlength="80" data-cf="place" value="'+v(c.place)+'" placeholder="Name of the college"></div>'+
+      '<div><label>Postcode</label><input type="text" maxlength="9" data-cf="postcode" value="'+v(c.postcode)+'" style="text-transform:uppercase"></div>'+
+      '<div><label>Course <span style="font-weight:400">(optional)</span></label><input type="text" maxlength="100" data-cf="course" value="'+v(c.course)+'"></div>'+
+      '<div class="cw"><label>Address <span style="font-weight:400">(optional)</span></label><input type="text" maxlength="160" data-cf="address" value="'+v(c.address)+'"></div>'+
+      '<div class="cw"><label>College dates — one on each line</label><textarea data-cf="datesText" spellcheck="false" placeholder="05/01/2027&#10;12/01/2027&#10;02/02/2027 — review day">'+v(collegeDatesText(c))+'</textarea></div>'+
+      '</div><div class="colstat" data-cstat>'+esc(on?collegeStat(p.college):"")+'</div></div>';
+  }
+  function wireCollege(card,u){
+    var box=card.querySelector("[data-college]"); if(!box) return;
+    var get=function(f){ var el=box.querySelector('[data-cf="'+f+'"]'); return el?(el.type==="checkbox"?el.checked:el.value):""; };
+    var stat=box.querySelector("[data-cstat]"), grid=box.querySelector(".colgrid");
+    var save=function(){
+      var on=get("on"); grid.hidden=!on;
+      var p=PEOPLE.filter(function(x){return x.username===u;})[0]||{};
+      if(!on && !p.college){ stat.textContent=""; return; }                 // never set up, and not ticked: nothing to save
+      stat.className="colstat"; stat.textContent="Saving…";
+      $("#cfgState").textContent="Saving…"; $("#cfgState").className="savestate";
+      post("/labour/person",{username:u,college:{on:on,hours:get("hours"),start:get("start"),finish:get("finish"),place:get("place"),postcode:get("postcode"),course:get("course"),address:get("address"),datesText:get("datesText")}}).then(function(r){
+        if(!(r.ok&&r.j&&r.j.ok)){ var m=errText(r,"Not saved."); stat.className="colstat bad"; stat.textContent=m; $("#cfgState").textContent=m; $("#cfgState").className="savestate bad"; return; }
+        var np=r.j.person, i=-1; PEOPLE.forEach(function(x,k){ if(x.username===np.username) i=k; }); if(i>=0) PEOPLE[i]=np;
+        $("#cfgState").textContent="Saved ✓"; $("#cfgState").className="savestate ok"; DAYSTALE=true;
+        if(!document.body.contains(box)) return;
+        stat.className="colstat"; stat.textContent=np.college&&np.college.on?collegeStat(np.college):(np.college?collegeStat(np.college):"");
+        var ta=box.querySelector('[data-cf="datesText"]'); if(ta && document.activeElement!==ta && np.college) ta.value=collegeDatesText(np.college);   // tidied + in date order
+        var ch=card.querySelector(".pchips"); if(ch) ch.innerHTML=pChips(np);
+      });
+    };
+    box.querySelectorAll("[data-cf]").forEach(function(el){ el.onchange=save; });
   }
   function renderPeople(){
     var w=$("#peopleList"); if(!w||!PEOPLE) return;
@@ -2000,6 +2080,7 @@
         if((f==="priceAlways"&&el.checked)||(f==="priceUsual"&&parseFloat(el.value)>0)){ var pwc=card.querySelector('[data-f="priceWork"]'); if(pwc) pwc.checked=true; }
         savePerson(body,null,false,card);          // keep the editor on screen — only this person's summary line changes
       }; });
+      wireCollege(card,u);
       var ar=card.querySelector("[data-arch]"); if(ar) ar.onclick=function(){
         confirmBox("Remove "+p.name+" from Daily Labour? Days already confirmed are kept.",{title:"Remove person",okLabel:"Remove",danger:true}).then(function(ok){ if(ok) savePerson({username:u,active:false},null,true); });
       };

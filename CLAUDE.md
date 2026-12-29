@@ -2728,7 +2728,7 @@ payroll sheet the DIRECTORS approve, then hand (locked) to the office to run.
 **27 Dec 2026: Jamie asked for a full review, then "fix them all" (18 findings).**
 Everything below is the post-fix design — read it before touching the module.
 (28 Dec 2026: Daily Labour now REPLACES the engineers' timesheet from the switch-over week, with reminders, the every-day rule and auto-invoice — see the last two blocks of this section.)
-Tests: `test-labour-extras.mjs` (miles / price work / receipts / job value — the ninth-build block below) and **`node --no-warnings worker/tools/test-labour.mjs`** (222 cases, real SQLite +
+Tests: `test-labour-college.mjs` (days entered ahead + college days — the twelfth-build block below), `test-labour-extras.mjs` (miles / price work / receipts / job value — the ninth-build block below) and **`node --no-warnings worker/tools/test-labour.mjs`** (222 cases, real SQLite +
 second/third DBs standing in for SiteLog and the PO system; made-up names only —
 the repo is public).
 
@@ -3353,6 +3353,59 @@ Where an older bullet disagrees with this block, THIS BLOCK WINS. Test: **`node 
 - **Not built / to know:** a day-rate person on a mixed day gets the day
   rate plus the price; the 5 Chapplins sites with no postcode or pin will ask for one the first time they are used; the tracker's
   journey file is still not imported (times are typed; miles no longer are).
+
+**DAYS ENTERED AHEAD — "not in for the rest of the week" + COLLEGE DAYS (29 Dec 2026, twelfth build — Jamie: suggest
+someone each day "but let us snooze him (didn't work), an option to put him snoozed for the week would be nice"; an
+apprentice "goes to College on Tuesdays… set him up for this automatically and enter his standard college hours… allocate
+him a job every Tuesday for college… hidden by default until the Sunday evening at 5pm before the week starts… For me,
+they should always show on the scheduler". His card answers: 8 paid hours and 08:00–16:00 for now (he'll confirm);
+in-centre review days are college days, said in the description; the college job closes itself.)** Where an older bullet
+disagrees with this block, THIS BLOCK WINS. Test: **`node --no-warnings worker/tools/test-labour-college.mjs`** (70 cases —
+the real labour + sla handlers on in-memory SQLite, the clock set by the test; made-up people).
+- **A day entered ahead = a `none` row carrying `data.pre = {kind:"week"|"college", at, by, from?}`.** Only server code
+  sets it (`cleanDay` drops a posted `pre`; `preAbsent` is in `CARD_ONLY`). **What happened beats what was expected:** if
+  job-app time, a SiteLog scan or a booked job (not the college job) exists for that day, `assembleDay` shows the built
+  card instead, flagged `preAbsent` → warning **`pre`** ("Marked as not in for the week… / Set up as a college day…, but
+  time was recorded or a job was booked that day"), and `rangeTally` counts the day as STILL TO DO (so the reminders chase
+  it and the week can't be approved) until someone confirms it or marks it not in again. Booked holiday wins over a pre row
+  (card shows `off`; `buildSheet` and `myWeek` skip the pre row; `myWeek` also hides pre rows for future dates).
+- **Rest of the week** — POST /labour/day `mode:"none"` + **`throughWeek:true`** writes the same reason (kind `week`) on
+  every later day to Friday that has no stored row, isn't a bank holiday and has no booked leave; reply `also:[dates]`.
+  POST /labour/day/remove + `throughWeek:true` also removes the later `pre.kind='week'` rows of that week (`also:n`).
+  labour-log.html: a tick on the Wasn't-in box (Mon–Thu only), the last reason per person remembered in localStorage
+  `mlAbsLast` and pre-picked, "· for the week" on the Not in line with **undo to Friday**. No per-person setting — it is
+  for someone kept on the Everyday list who only works now and then.
+- **College days** — `labour:cfg.college[username] = {on, hours, start, finish, place, address, postcode, course,
+  dates:[{d, note}]}` (director only, People editor "🎓 Goes to college on set days"; POST /labour/person `{username,
+  college:{…, datesText}}` — `parseCollegeDates` takes `DD/MM/YYYY` or `YYYY-MM-DD` + an optional note after a dash; an
+  unreadable date is refused BY NAME; not for Additional people). Sync state lives apart in app_config
+  **`labour:college:<tid>`** `{<lc user>: {username, sig, made[], todo[], fail{}}}`. `syncCollege` (≤10 dates on save,
+  ≤8 a cron tick via **`sweepLabourCollege`**) does two things per date: (1) writes the pre row — reason id `training`
+  (else the first reason matching /college|training/), `leaveHours` = the paid hours, note "College — place · note" — ONLY
+  in office-entered, unapproved weeks, never over a row somebody entered, never on a weekend / bank holiday / booked
+  leave; (2) creates the scheduler job (dates ≥ today). A date in `made` is never re-made (a day the office undid or a job
+  it deleted stays gone); changing hours/times/place re-queues every date and re-works unapproved days; a removed date
+  loses its row and job; switching off clears the future ones. `/labour/people` rows carry `college {on, hours, total,
+  ahead, next, setUp, waiting}` (office too — no money in it).
+- **The college job (sla.js)** — id **`college:<normId(user)>:<YYYY-MM-DD>`**, ref "🎓 College", `college:true`,
+  `collegeFor`, `storeType:"college"`, no priority, no SLA target, all four requires* false, Scheduled at the London
+  start/finish, **`release:{mode:"at", at: collegeReleaseAt(day)}`** = 17:00 London on the Sunday before that Mon–Sun week
+  (the normal release sweep sends the push then). Exports `collegeJobId`, `collegeReleaseAt`, `upsertCollegeJob`,
+  `removeCollegeJob`, **`sweepCollegeJobs`** (cron: sets a college job Complete once its finish time has passed — "closed
+  by itself"). **Kept out of everything that treats a job as work:** `GET /sla/jobs` returns them only with **`?college=1`**
+  (sla-scheduler.html asks for that; the board, hub, stats don't), and they are excluded from not-attended, nearby,
+  Co-op stats, drainage, the fallback list, subcontracted rows; `trackJobTime` ignores status taps on one; Daily Labour
+  ignores them as a booking, as work, and in the job picker (`COLLEGE_ID`). They DO count as "has a job that day" for the
+  fallback / series-clash checks (he isn't free) and show on Where's everyone.
+- **Pages:** sla-scheduler.html — indigo `.day-job.college` / `.week-job-chip.college`, not draggable, never in the tray
+  or any suggestion/optimiser list, 🙈 while hidden from the engineer. engineer-job.html — `lockIfCollege()` (banner,
+  status / photos / note / signature / PO all hidden). labour-log.html — People chip "🎓 college · N days to come (next …)
+  · Nh paid", the editor box (saves on change, status line "N college days · N still to come · all set up ✓ / N being set
+  up"), Not in line "· 🎓 college day".
+- **To know:** a paid college day is paid hours × the person's hourly rate — no rate = £0 (and it is paid whether the
+  person is employed or self-employed, because the reason is ticked paid); college rows only exist from the switch-over
+  week; nothing is written into a week once it is approved; the dates are whatever was typed — there is no "every
+  Tuesday" rule, so term breaks are simply not listed.
 
 ## Xero payroll feed — BUILT, SWITCHED OFF (routes/xeropayroll.js + lib/xero.js + xero-payroll.html — 28 Dec 2026)
 Jamie: "Paid weekly. I don't want to turn this feature on yet, but I want it understood and built ready to turn on."

@@ -10648,6 +10648,7 @@ __export(labour_exports, {
   feedInfo: () => feedInfo,
   handle: () => handle9,
   sweepLabourAlerts: () => sweepLabourAlerts,
+  sweepLabourCollege: () => sweepLabourCollege,
   sweepLabourReminders: () => sweepLabourReminders
 });
 async function ensureTables__raw(env) {
@@ -10736,6 +10737,15 @@ async function getCfg3(env, tid) {
   cfg.officeEntryFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.officeEntryFrom || "")) ? mondayOf5(cfg.officeEntryFrom) : "";
   cfg.mustAccount = cfg.mustAccount !== false;
   cfg.absenceTypes = cleanAbsences(cfg.absenceTypes) || DEFAULT_ABSENCES.map((a) => Object.assign({}, a));
+  {
+    const out = {};
+    const src = cfg.college && typeof cfg.college === "object" ? cfg.college : {};
+    for (const u of Object.keys(src)) {
+      const c = cleanCollege(src[u]);
+      if (c) out[u] = c;
+    }
+    cfg.college = out;
+  }
   return cfg;
 }
 function cleanAbsences(list) {
@@ -10977,7 +10987,7 @@ function everydaySet(cfg, P) {
   if (cfg.pinsSet) return new Set((cfg.pins || []).map(lc2));
   return new Set(P.all.filter((u) => u.staffType === "field").map((u) => lc2(u.username)));
 }
-function personOut(u, cfg, P, money3, ev) {
+function personOut(u, cfg, P, money3, ev, cst, today) {
   const e = P.effOf(u.username);
   const o = {
     username: u.username,
@@ -11010,6 +11020,10 @@ function personOut(u, cfg, P, money3, ev) {
     }
   };
   o.pinned = o.everyday;
+  {
+    const ck = Object.keys(cfg.college || {}).find((x) => lc2(x) === lc2(u.username));
+    o.college = ck ? collegeOut(cfg.college[ck], cst ? cst[lc2(u.username)] : null, today || londonDay2()) : null;
+  }
   if (money3) {
     o.rate = e.rate || null;
     o.fuelRate = cfg.fuelRate[u.username] != null ? Number(cfg.fuelRate[u.username]) : null;
@@ -11283,6 +11297,7 @@ function warnFor(day, c) {
   if (day.milesNote && day.milesNote.k === "nohome") w.push({ k: "nohome", msg: "Miles are set to start from home, but no home postcode is set for them \u2014 a director adds it in People (or switch the day to the office)." });
   else if (day.milesNote) w.push({ k: "nobase", msg: `The postcode ${day.milesNote.pc || "the miles start from"} couldn't be found, so the first and last journeys can't be worked out \u2014 check it.` });
   if (day.leave && !day.leave.half && stops.length) w.push({ k: "leave", msg: `Booked off that day (${String(day.leave.type || day.leave || "leave").toLowerCase()}) but time was recorded \u2014 check they worked, and cancel the leave if they did` });
+  if (day.preAbsent) w.push({ k: "pre", msg: (day.preAbsent.kind === "college" ? "Set up as a college day" : "Marked as not in for the week" + (day.preAbsent.label ? ` (${String(day.preAbsent.label).toLowerCase()})` : "")) + ", but time was recorded or a job was booked that day \u2014 check where they were. Confirm the day if they worked, or mark them as not in again." });
   if (day.query && day.query.status === "open") w.push({ k: "query", msg: `They have queried this day: "${String(day.query.text || "").slice(0, 160)}" \u2014 answer it before confirming` });
   return w;
 }
@@ -11862,7 +11877,7 @@ async function dayJobsFor(env, tid, dayStr, P) {
       data = JSON.parse(r.data || "{}") || {};
     } catch {
     }
-    if (data.fallbackTemplate || data.seriesSkipped || DEAD_JOB(r.status)) return null;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college || DEAD_JOB(r.status)) return null;
     const j = jobInfo(r, data, P);
     jobs.set(k, j);
     return j;
@@ -11881,7 +11896,7 @@ async function dayJobsFor(env, tid, dayStr, P) {
     const rows = (await db.prepare("SELECT job_id, username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
     for (const r of rows) {
       const id = String(r.job_id || "");
-      if (!id || /^sl:/.test(id) || londonDateOf(r.started_at) !== dayStr) continue;
+      if (!id || /^sl:/.test(id) || COLLEGE_ID(id) || londonDateOf(r.started_at) !== dayStr) continue;
       if (!tapped.has(id)) tapped.set(id, /* @__PURE__ */ new Set());
       tapped.get(id).add(lc2(r.username));
     }
@@ -12052,7 +12067,7 @@ async function pickerSearch(env, tid, { term, dayStr, forUser, focus, older }) {
       data = JSON.parse(r.data || "{}") || {};
     } catch {
     }
-    if (data.fallbackTemplate) continue;
+    if (data.fallbackTemplate || data.college) continue;
     const j = jobInfo(r, data, P), pr = projOfJob(j);
     if (pr) {
       if (!usedProj.has(pr.id)) {
@@ -12125,7 +12140,7 @@ async function segmentsByDay(env, tid, dayStr) {
   }
   const by = /* @__PURE__ */ new Map();
   for (const s of rows) {
-    if (londonDateOf(s.started_at) !== dayStr) continue;
+    if (londonDateOf(s.started_at) !== dayStr || COLLEGE_ID(s.job_id)) continue;
     const k = lc2(s.username);
     if (!k) continue;
     if (!by.has(k)) by.set(k, { username: s.username, stops: [], slStops: [], first: "", last: "" });
@@ -12377,13 +12392,13 @@ async function bookedByDay(env, tid, dayStr, nameMap3) {
   }
   const by = /* @__PURE__ */ new Map();
   for (const r of rows) {
-    if (londonDateOf(r.scheduled_at) !== dayStr || DEAD_JOB(r.status)) continue;
+    if (londonDateOf(r.scheduled_at) !== dayStr || DEAD_JOB(r.status) || COLLEGE_ID(r.id)) continue;
     let data = {};
     try {
       data = JSON.parse(r.data || "{}") || {};
     } catch {
     }
-    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college) continue;
     const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
     for (const e of engs) {
       const u = nameMap3[normId(e)];
@@ -12407,7 +12422,7 @@ async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap3) {
   const { endIso } = dayWindowIso(toStr);
   const out = /* @__PURE__ */ new Map();
   try {
-    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    const r = (await db.prepare("SELECT DISTINCT username FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND COALESCE(job_id,'') NOT LIKE 'college:%'").bind(tid, startIso, endIso).all()).results || [];
     for (const x of r) {
       const k = lc2(x.username);
       if (k) out.set(k, "worked");
@@ -12423,6 +12438,7 @@ async function workedOrBookedRange(env, tid, fromStr, toStr, nameMap3) {
         data = JSON.parse(x.data || "{}") || {};
       } catch {
       }
+      if (data.college) continue;
       const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : x.assigned_to ? [x.assigned_to] : [];
       for (const e of engs) {
         const u = nameMap3[normId(e)];
@@ -12614,7 +12630,12 @@ async function assembleDay(env, tid, dayStr, cfg, P, opts = {}) {
   const days = [], seen = /* @__PURE__ */ new Set();
   for (const b of built.days) {
     const k = lc2(b.username);
-    const s = storedBy.get(k);
+    let s = storedBy.get(k);
+    const pre = s ? preOf(s) : null;
+    if (pre && (b.status === "off" || b.status === "est" || b.status === "held" || (b.stops || []).length)) {
+      if (b.status !== "off") b.preAbsent = { kind: pre.kind, label: (absenceOf(s) || {}).label || "", by: pre.by || "", at: pre.at || "" };
+      s = null;
+    }
     if (s) {
       s.pinned = b.pinned;
       s.ev = b.ev;
@@ -12762,10 +12783,18 @@ async function buildSheet(env, tid, from, to, cfg, P) {
     }
     return p;
   };
+  let leave = {};
+  try {
+    leave = await approvedLeaveInRange(env, tid, from, to);
+  } catch {
+  }
+  const leaveBy = /* @__PURE__ */ new Map();
+  for (const un of Object.keys(leave || {})) leaveBy.set(lc2(un), leave[un] || {});
   for (const r of rows) {
     const d = shapeDay(r);
     const k = lc2(d.username);
     if (!k) continue;
+    if (preOf(d) && (leaveBy.get(k) || {})[d.day]) continue;
     const ab = d.status === "none" ? absenceOf(d) : null;
     if (d.leaveHours != null && !ab) {
       if (!storedLeave.has(k)) storedLeave.set(k, {});
@@ -12823,18 +12852,12 @@ async function buildSheet(env, tid, from, to, cfg, P) {
       p.perDay[d.day] = { status: d.status || "open" };
     }
   }
-  let leave = {}, bank = {};
-  try {
-    leave = await approvedLeaveInRange(env, tid, from, to);
-  } catch {
-  }
+  let bank = {};
   try {
     bank = await bankHolidaysInRange(env, tid, from, to);
   } catch {
   }
   const tsLeave = await timesheetLeaveHours(env, tid, from, to);
-  const leaveBy = /* @__PURE__ */ new Map();
-  for (const un of Object.keys(leave || {})) leaveBy.set(lc2(un), leave[un] || {});
   const dates = [];
   for (let d = from; d <= to; d = addDays3(d, 1)) dates.push(d);
   const candidates = /* @__PURE__ */ new Map();
@@ -12988,8 +13011,10 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
   const officeEntered = !!cfg.officeEntryFrom && monday >= cfg.officeEntryFrom;
   const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0, priceN: 0 };
   for (const date of days) {
-    const d = stored.get(date), fd = frow && frow.perDay ? frow.perDay[date] : null;
+    let d = stored.get(date);
+    const fd = frow && frow.perDay ? frow.perDay[date] : null;
     const lv = leave[date] || null, bh = !e.selfEmployed && bank[date] ? bank[date] : null;
+    if (d && preOf(d) && (date > today || lv)) d = null;
     const o = { date, state: date > today ? "future" : "notyet", query: qs.get(date) || null };
     if (bh) o.bank = bh.label || "Bank holiday";
     if (d && PAID(d.status)) {
@@ -13537,6 +13562,208 @@ async function jobCostsReport(env, tid, from, to, cfg, P, opts) {
   out.sort((a, b) => b.total - a.total || b.siteMins - a.siteMins);
   return { from, to, rows: out, totals, pending, poLinked: pos != null };
 }
+function parseCollegeDates(text) {
+  const dates = [], bad = [];
+  for (const raw of String(text || "").split(/\r?\n/)) {
+    const line2 = raw.trim();
+    if (!line2) continue;
+    const m = line2.match(/^(\d{4}-\d{2}-\d{2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})\s*[-–—:,;]?\s*(.*)$/);
+    let d = "";
+    if (m) {
+      if (/^\d{4}-/.test(m[1])) d = m[1];
+      else {
+        const [a, b, c] = m[1].split(/[\/.\-]/);
+        const y = c.length === 2 ? "20" + c : c;
+        d = `${y}-${b.padStart(2, "0")}-${a.padStart(2, "0")}`;
+      }
+    }
+    if (!m || !realDay(d)) {
+      bad.push(line2.slice(0, 40));
+      continue;
+    }
+    dates.push({ d, note: (m[2] || "").trim() });
+  }
+  return { dates, bad };
+}
+function cleanCollege(c) {
+  if (!c || typeof c !== "object") return null;
+  const src = Array.isArray(c.dates) ? c.dates : typeof c.datesText === "string" ? parseCollegeDates(c.datesText).dates : [];
+  const seen = /* @__PURE__ */ new Set(), dates = [];
+  for (const x of src.slice(0, 250)) {
+    const d = typeof x === "string" ? x : x && x.d;
+    if (!realDay(d) || seen.has(d)) continue;
+    seen.add(d);
+    const note = String(x && x.note || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    dates.push(note ? { d, note } : { d });
+  }
+  dates.sort((a, b) => a.d.localeCompare(b.d));
+  const hours = Number(c.hours);
+  return {
+    on: c.on !== false,
+    hours: Number.isFinite(hours) ? Math.min(24, Math.max(0, Math.round(hours * 4) / 4)) : 8,
+    start: hmOr(c.start) || "09:00",
+    finish: hmOr(c.finish),
+    place: str(c.place, 80).trim(),
+    address: str(c.address, 160).trim(),
+    postcode: pcOr(c.postcode),
+    course: str(c.course, 100).trim(),
+    dates
+  };
+}
+async function getCollegeState(env, tid) {
+  try {
+    const r = await tenantDB(env, tid).prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(tid, COLLEGE_KEY(tid)).first();
+    const o = r && r.value ? safeParse2(r.value) : null;
+    return o && typeof o === "object" ? o : {};
+  } catch {
+    return {};
+  }
+}
+async function saveCollegeState(env, tid, st) {
+  await tenantDB(env, tid).prepare("INSERT INTO app_config (tenant_id,key,value) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tid, COLLEGE_KEY(tid), JSON.stringify(st)).run();
+}
+function collegeOut(c, s, today) {
+  if (!c) return null;
+  const made = new Set(s && s.made || []), todo = s && s.todo || [];
+  const ahead = c.dates.filter((x) => x.d >= today);
+  return Object.assign({}, c, {
+    total: c.dates.length,
+    ahead: ahead.length,
+    next: ahead.length ? ahead[0].d : "",
+    setUp: c.dates.filter((x) => made.has(x.d)).length,
+    waiting: s && s.sig === collegeSig(c) ? todo.length : c.on ? c.dates.length : 0
+  });
+}
+async function writePreRow(env, tid, cfg, P, username, day, absence, hours, pre, by) {
+  const now2 = (/* @__PURE__ */ new Date()).toISOString(), per = P.person(username);
+  const payload = {
+    stops: [],
+    leftHome: "",
+    gotHome: "",
+    homeSrc: "",
+    homeLeg: { legMi: 0, legMin: 0 },
+    fuel: fuelDefaultFor(cfg, username, P.effOf(username), per && per.extra),
+    noLunch: false,
+    matchTo: null,
+    signal: null,
+    name: per && per.name || username,
+    role: per && per.role || "Field",
+    pre: Object.assign({ at: now2, by }, pre)
+  };
+  if (absence) {
+    payload.absence = absence;
+    if (absence.paid && hours != null) payload.leaveHours = hours;
+  }
+  await tenantDB(env, tid).prepare(`INSERT INTO labour_days (id,tenant_id,day,username,status,pay_rule,data,confirmed_by,confirmed_at,updated_at,updated_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status, pay_rule=excluded.pay_rule, data=excluded.data,
+        confirmed_by=excluded.confirmed_by, confirmed_at=excluded.confirmed_at, updated_at=excluded.updated_at, updated_by=excluded.updated_by`).bind(dayId(day, username), tid, day, username, "none", defRule(cfg, P, username), storeJson(payload), by, now2, now2, by).run();
+}
+async function collegeRow(env, tid, cfg, P, username, d, c, w, x) {
+  if (!cfg.officeEntryFrom || mondayOf5(d) < cfg.officeEntryFrom) return "old";
+  if (x.locked.has(mondayOf5(d))) return "locked";
+  const row = await tenantDB(env, tid).prepare("SELECT status, data FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(d, username)).first();
+  const own = !!(row && row.status === "none" && ((safeParse2(row.data) || {}).pre || {}).kind === "college");
+  if (row && !own) return "kept";
+  if (!row && (x.isMade || isWeekend2(d) || x.bank[d] || x.leave[d])) return "skip";
+  const t = cfg.absenceTypes.find((a) => a.id === "training") || cfg.absenceTypes.find((a) => /college|training/i.test(a.label)) || { id: "training", label: "College / training", paid: true };
+  const note = [c.place ? "College \u2014 " + c.place : "College day", w.note].filter(Boolean).join(" \xB7 ").slice(0, 200);
+  await writePreRow(env, tid, cfg, P, username, d, { type: t.id, label: t.label, paid: !!t.paid, note }, t.paid ? c.hours : null, { kind: "college" }, "college days");
+  return own ? "updated" : "made";
+}
+async function syncCollege(env, tid, cfg, P, opts = {}) {
+  const db = tenantDB(env, tid);
+  const st = opts.state || await getCollegeState(env, tid);
+  const cfgKeys = Object.keys(cfg.college || {});
+  const keys = /* @__PURE__ */ new Set([...cfgKeys.map(lc2), ...Object.keys(st)]);
+  const today = londonDay2(nowOf(env));
+  let budget = opts.max == null ? 8 : opts.max, did = 0, dirty = false, sla = null;
+  for (const k of keys) {
+    const ck = cfgKeys.find((u) => lc2(u) === k);
+    const c = ck ? cfg.college[ck] : null, sig = collegeSig(c);
+    let s = st[k];
+    if (!s) {
+      if (sig === "off") continue;
+      s = st[k] = { username: ck, sig: "", made: [], todo: [] };
+    }
+    s.made = Array.isArray(s.made) ? s.made : [];
+    s.todo = Array.isArray(s.todo) ? s.todo : [];
+    if (s.sig !== sig) {
+      s.todo = [.../* @__PURE__ */ new Set([...sig === "off" ? [] : c.dates.map((x) => x.d), ...s.made])].sort();
+      s.sig = sig;
+      s.fail = {};
+      dirty = true;
+    }
+    if (!s.todo.length) {
+      if (sig === "off" && !s.made.length) {
+        delete st[k];
+        dirty = true;
+      }
+      continue;
+    }
+    if (budget <= 0) continue;
+    const per = P.person(s.username || ck || k);
+    const live = !!(per && per.active !== false && !per.extra);
+    const username = per && per.username || s.username || ck;
+    const want = new Map(sig !== "off" && live ? c.dates.map((x) => [x.d, x]) : []);
+    const batch = s.todo.slice(0, budget), lo = batch[0], hi = batch[batch.length - 1];
+    const locked = /* @__PURE__ */ new Set();
+    let bank = {}, leave = {};
+    try {
+      for (const r of (await db.prepare("SELECT id, status FROM labour_week WHERE tenant_id=? AND id>=? AND id<=?").bind(tid, mondayOf5(lo), mondayOf5(hi)).all()).results || []) if (r.status && r.status !== "open") locked.add(r.id);
+    } catch {
+    }
+    try {
+      bank = await bankHolidaysInRange(env, tid, lo, hi) || {};
+    } catch {
+    }
+    try {
+      const all = await approvedLeaveInRange(env, tid, lo, hi);
+      for (const un of Object.keys(all || {})) if (lc2(un) === lc2(username)) leave = all[un] || {};
+    } catch {
+    }
+    for (const d of batch) {
+      const w = want.get(d), isMade = s.made.includes(d);
+      budget--;
+      try {
+        if (!sla && d >= today) sla = await Promise.resolve().then(() => (init_sla(), sla_exports));
+        if (w) {
+          if (d >= today) await sla.upsertCollegeJob(env, tid, { username, day: d, start: c.start, finish: c.finish, place: c.place, address: c.address, postcode: c.postcode, note: w.note, course: c.course }, { onlyIfExists: isMade });
+          await collegeRow(env, tid, cfg, P, username, d, c, w, { isMade, locked, bank, leave });
+          if (!isMade) s.made.push(d);
+        } else {
+          if (d >= today) await sla.removeCollegeJob(env, tid, username, d);
+          if (!locked.has(mondayOf5(d))) await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=? AND status='none' AND json_extract(data,'$.pre.kind')='college'").bind(tid, dayId(d, username)).run();
+          s.made = s.made.filter((v) => v !== d);
+        }
+        s.todo = s.todo.filter((v) => v !== d);
+        did++;
+      } catch (e) {
+        s.fail = s.fail || {};
+        s.fail[d] = (s.fail[d] || 0) + 1;
+        s.todo = s.todo.filter((v) => v !== d);
+        if (s.fail[d] < 5) s.todo.push(d);
+      }
+      dirty = true;
+    }
+    s.made.sort();
+  }
+  if (dirty) await saveCollegeState(env, tid, st);
+  return { did, waiting: Object.values(st).reduce((t, s) => t + (s && s.todo || []).length, 0), state: st };
+}
+async function sweepLabourCollege(env, tid = 1) {
+  await ensureTables(env);
+  const cfg = await getCfg3(env, tid), st = await getCollegeState(env, tid);
+  const cfgKeys = Object.keys(cfg.college || {});
+  const waiting = cfgKeys.some((u) => {
+    const s = st[lc2(u)];
+    return collegeSig(cfg.college[u]) !== (s && s.sig || "off") || (s && s.todo || []).length;
+  }) || Object.keys(st).some((k) => (st[k] && st[k].todo || []).length || !cfgKeys.some((u) => lc2(u) === k));
+  if (!waiting) return { idle: true };
+  const P = await loadPeople(env, tid, cfg);
+  const r = await syncCollege(env, tid, cfg, P, { state: st, max: 8 });
+  return { did: r.did, waiting: r.waiting };
+}
 async function rangeTally(env, tid, first, last, cfg, P) {
   const db = tenantDB(env, tid);
   const { startIso } = dayWindowIso(first);
@@ -13547,7 +13774,7 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   } catch {
   }
   try {
-    segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<?").bind(tid, startIso, endIso).all()).results || [];
+    segRows = (await db.prepare("SELECT username, started_at FROM job_time_segments WHERE tenant_id=? AND started_at>=? AND started_at<? AND COALESCE(job_id,'') NOT LIKE 'college:%'").bind(tid, startIso, endIso).all()).results || [];
   } catch {
   }
   try {
@@ -13570,7 +13797,7 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   }
   const today = londonDay2(env && env.__labourNow ? new Date(env.__labourNow) : /* @__PURE__ */ new Date()), everyday = everydaySet(cfg, P);
   const map = {};
-  const cell = (d) => map[d] || (map[d] = { expected: /* @__PURE__ */ new Set(), confirmed: /* @__PURE__ */ new Set(), off: /* @__PURE__ */ new Set(), none: /* @__PURE__ */ new Set(), bare: /* @__PURE__ */ new Set(), touched: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Set(), must: /* @__PURE__ */ new Set() });
+  const cell = (d) => map[d] || (map[d] = { expected: /* @__PURE__ */ new Set(), confirmed: /* @__PURE__ */ new Set(), off: /* @__PURE__ */ new Set(), none: /* @__PURE__ */ new Set(), bare: /* @__PURE__ */ new Set(), touched: /* @__PURE__ */ new Set(), held: /* @__PURE__ */ new Set(), must: /* @__PURE__ */ new Set(), pre: /* @__PURE__ */ new Set(), work: /* @__PURE__ */ new Set() });
   for (const r of srows) {
     const d = r.day;
     if (!d) continue;
@@ -13583,8 +13810,10 @@ async function rangeTally(env, tid, first, last, cfg, P) {
     g.expected.add(k);
     if (PAID(r.status)) g.confirmed.add(k);
     else if (r.status === "none") {
-      if (absenceOf(safeParse2(r.data))) g.none.add(k);
+      const dd = safeParse2(r.data);
+      if (absenceOf(dd)) g.none.add(k);
       else g.bare.add(k);
+      if (dd && dd.pre && dd.pre.kind) g.pre.add(k);
     } else if (stillNoSignOut(r.data)) g.held.add(k);
     else g.touched.add(k);
   }
@@ -13592,7 +13821,10 @@ async function rangeTally(env, tid, first, last, cfg, P) {
     const d = londonDateOf(r.started_at);
     if (!d || d < first || d > last) continue;
     const k = lc2(r.username);
-    if (k) cell(d).expected.add(k);
+    if (k) {
+      cell(d).expected.add(k);
+      cell(d).work.add(k);
+    }
   }
   for (const r of jobRows) {
     const d = londonDateOf(r.scheduled_at);
@@ -13602,11 +13834,14 @@ async function rangeTally(env, tid, first, last, cfg, P) {
       data = JSON.parse(r.data || "{}") || {};
     } catch {
     }
-    if (data.fallbackTemplate || data.seriesSkipped) continue;
+    if (data.fallbackTemplate || data.seriesSkipped || data.college) continue;
     const engs = Array.isArray(data.assignedEngineers) && data.assignedEngineers.length ? data.assignedEngineers : r.assigned_to ? [r.assigned_to] : [];
     for (const e of engs) {
       const u = P.nameMap[normId(e)];
-      if (u) cell(d).expected.add(lc2(u));
+      if (u) {
+        cell(d).expected.add(lc2(u));
+        cell(d).work.add(lc2(u));
+      }
     }
   }
   for (const r of slRows) {
@@ -13614,6 +13849,7 @@ async function rangeTally(env, tid, first, last, cfg, P) {
     const u = sitelogWho(P, r);
     if (d && u && d >= first && d <= last) {
       cell(d).expected.add(lc2(u));
+      cell(d).work.add(lc2(u));
       if (Number(r.nosign)) cell(d).held.add(lc2(u));
     }
   }
@@ -13637,7 +13873,8 @@ async function rangeTally(env, tid, first, last, cfg, P) {
   const nameOf = (k) => (P.byLc.get(k) || {}).name || k;
   for (const d of Object.keys(map)) {
     const g = map[d];
-    const resolved = (k) => g.confirmed.has(k) || g.none.has(k) || g.off.has(k) || g.bare.has(k) && !g.must.has(k);
+    const stale = (k) => g.pre.has(k) && g.work.has(k);
+    const resolved = (k) => g.confirmed.has(k) || g.off.has(k) || !stale(k) && (g.none.has(k) || g.bare.has(k) && !g.must.has(k));
     const who = [];
     let outstanding = 0, held = 0;
     for (const k of g.expected) {
@@ -13649,17 +13886,17 @@ async function rangeTally(env, tid, first, last, cfg, P) {
         username: (P.byLc.get(k) || {}).username || k,
         name: nameOf(k),
         must: g.must.has(k),
-        why: g.bare.has(k) ? "marked as not in \u2014 needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered"
+        why: stale(k) ? "marked as not in ahead of time, but time was recorded" : g.bare.has(k) ? "marked as not in \u2014 needs a reason" : isHeld ? "no SiteLog sign-out" : g.touched.has(k) ? "started, not confirmed" : "not entered"
       });
     }
-    let expected = [...g.expected].filter((k) => !g.none.has(k) && !g.bare.has(k) && !g.off.has(k)).length;
+    let expected = [...g.expected].filter((k) => (stale(k) || !g.none.has(k) && !g.bare.has(k)) && !g.off.has(k)).length;
     if (cfg.startDate && d < cfg.startDate) {
       outstanding = 0;
       held = 0;
       expected = g.confirmed.size;
       who.length = 0;
     }
-    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size, held, outstanding };
+    days[d] = { expected, confirmed: g.confirmed.size, off: g.off.size, none: g.none.size + g.bare.size - [...g.pre].filter(stale).length, held, outstanding };
     detail[d] = who.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
   return { days, detail, bank };
@@ -14375,7 +14612,9 @@ async function handle9(request, env, ctx, url, sess) {
     const cfg = await getCfg3(env, tid);
     const P = await loadPeople(env, tid, cfg);
     const ev = everydaySet(cfg, P);
-    return reply({ ok: true, people: P.all.map((u) => personOut(u, cfg, P, canMoney2, ev)), canMoney: canMoney2 });
+    const cst = Object.keys(cfg.college || {}).length ? await getCollegeState(env, tid) : null;
+    const today = londonDay2(nowOf(env));
+    return reply({ ok: true, people: P.all.map((u) => personOut(u, cfg, P, canMoney2, ev, cst, today)), canMoney: canMoney2 });
   }
   if (sub === "/person" && method === "POST") {
     const b = await readBody();
@@ -14426,6 +14665,31 @@ async function handle9(request, env, ctx, url, sess) {
       else delete cfg.noCost[username];
       cfgDirty = true;
       note = note || (b.noCost === true ? `Marked ${per.name} as not paid by us (on a subcontractor's PO) in Daily Labour` : `Took the "not paid by us" mark off ${per.name} in Daily Labour`);
+    }
+    let collegeTouched = false;
+    if (has("college")) {
+      if (!isDirector) return error("Only a director can set up college days", 403, env, request);
+      if (per.extra) return error("College days are for people with a portal login (the day goes on their job list)", 400, env, request);
+      const inC = b.college && typeof b.college === "object" ? b.college : null;
+      const old = Object.keys(cfg.college).find((x) => lc2(x) === lc2(username));
+      if (!inC) {
+        if (old) delete cfg.college[old];
+        note = note || `Took ${per.name}'s college days off in Daily Labour`;
+      } else {
+        if (typeof inC.datesText === "string") {
+          const bad = parseCollegeDates(inC.datesText).bad;
+          if (bad.length) return error(`Couldn't read ${bad.length > 1 ? "these dates" : "this date"}: ${bad.slice(0, 3).join(", ")}${bad.length > 3 ? "\u2026" : ""}. Put one date on each line, like 05/01/2027.`, 400, env, request);
+        }
+        if (String(inC.postcode || "").trim() && !pcOr(inC.postcode)) return error("Enter the college's full postcode (or leave it blank)", 400, env, request);
+        for (const k of ["start", "finish"]) if (String(inC[k] || "").trim() && !hmOr(inC[k])) return error("Enter the college times like 08:00", 400, env, request);
+        const c = cleanCollege(inC);
+        if (c.finish && toMin(c.finish) <= toMin(c.start)) return error("The college finish time is before its start", 400, env, request);
+        if (old && old !== username) delete cfg.college[old];
+        cfg.college[username] = c;
+        note = note || `Set ${per.name}'s college days in Daily Labour (${c.on ? c.dates.length + " date" + (c.dates.length === 1 ? "" : "s") + ", " + c.hours + "h paid" : "switched off"})`;
+      }
+      cfgDirty = true;
+      collegeTouched = true;
     }
     const guarded = ["payRule", "vehicle", "fuelRate", "rate", "rateType", "otMult", "otAfterH", "travel", "travelMins", "lunch", "lunchMins", "name", "company", "active", "homePostcode", "milesFrom", "priceWork", "priceUsual", "priceAlways"].filter((k) => has(k) && !(creating && (k === "name" || k === "company")));
     if (guarded.length) {
@@ -14523,7 +14787,14 @@ async function handle9(request, env, ctx, url, sess) {
     }
     if (cfgDirty) await saveCfg2(env, tid, cfg);
     P = await loadPeople(env, tid, cfg);
-    return reply({ ok: true, person: personOut(P.person(username) || per, cfg, P, canMoney2) }, 200, note || `Changed ${per.name} on the everyday labour list`);
+    let cst = null;
+    if (collegeTouched) {
+      try {
+        cst = (await syncCollege(env, tid, cfg, P, { max: 10 })).state;
+      } catch {
+      }
+    } else if (Object.keys(cfg.college).length) cst = await getCollegeState(env, tid);
+    return reply({ ok: true, person: personOut(P.person(username) || per, cfg, P, canMoney2, null, cst, londonDay2(nowOf(env))) }, 200, note || `Changed ${per.name} on the everyday labour list`);
   }
   if (sub === "/sites" && method === "GET") {
     const term = (q.get("q") || "").trim().slice(0, 80);
@@ -14709,6 +14980,34 @@ async function handle9(request, env, ctx, url, sess) {
       } catch {
       }
     }
+    const also = [];
+    if (mode === "none" && b.throughWeek === true) {
+      const fri = addDays3(mondayOf5(dayStr), 4);
+      const rest = [];
+      for (let d = addDays3(dayStr, 1); d <= fri; d = addDays3(d, 1)) rest.push(d);
+      if (rest.length) {
+        let bank = {}, lv = {};
+        const have = /* @__PURE__ */ new Set();
+        try {
+          bank = await bankHolidaysInRange(env, tid, rest[0], fri) || {};
+        } catch {
+        }
+        try {
+          const all = await approvedLeaveInRange(env, tid, rest[0], fri);
+          for (const un of Object.keys(all || {})) if (lc2(un) === lc2(username)) lv = all[un] || {};
+        } catch {
+        }
+        try {
+          for (const r of (await db.prepare(`SELECT day FROM labour_days WHERE tenant_id=? AND id IN (${rest.map(() => "?").join(",")})`).bind(tid, ...rest.map((d) => dayId(d, username))).all()).results || []) have.add(r.day);
+        } catch {
+        }
+        for (const d of rest) {
+          if (bank[d] || lv[d] || have.has(d)) continue;
+          await writePreRow(env, tid, cfg, P, username, d, payload.absence ? Object.assign({}, payload.absence) : null, payload.leaveHours != null ? payload.leaveHours : null, { kind: "week", from: dayStr }, me);
+          also.push(d);
+        }
+      }
+    }
     const outDay = Object.assign({ id, day: dayStr, username, status, payRule, confirmedBy: cBy, confirmedAt: cAt, stored: true, pinned: everydaySet(cfg, P).has(lc2(username)) }, payload);
     try {
       const lv = await approvedLeaveInRange(env, tid, dayStr, dayStr);
@@ -14739,7 +15038,7 @@ async function handle9(request, env, ctx, url, sess) {
       else await tell;
     }
     const verb = mode === "confirm" ? "Confirmed" : mode === "none" ? `Marked as not in${payload.absence ? " (" + payload.absence.label + ")" : ""}:` : mode === "reopen" ? "Reopened" : demoted ? "Edited (no longer complete \u2014 back to draft):" : "Saved a draft for";
-    return reply({ ok: true, id, status, demoted, day: canMoney2 ? out : stripMoney(out) }, 200, `${verb} ${per.name} \u2014 ${niceDay2(dayStr)}`);
+    return reply({ ok: true, id, status, demoted, also, day: canMoney2 ? out : stripMoney(out) }, 200, `${verb} ${per.name} \u2014 ${niceDay2(dayStr)}${also.length ? ` and the rest of the week (${also.length} more day${also.length > 1 ? "s" : ""})` : ""}`);
   }
   if (sub === "/query/resolve" && method === "POST") {
     const b = await readBody();
@@ -14773,7 +15072,16 @@ async function handle9(request, env, ctx, url, sess) {
     const lk = await lockedFor(b.date);
     if (lk) return error(lockMsg(lk), 409, env, request);
     await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND id=?").bind(tid, dayId(b.date, b.username)).run();
-    return reply({ ok: true }, 200, `Cleared the stored day for ${b.username} \u2014 ${niceDay2(b.date)}`);
+    let alsoGone = 0;
+    if (b.throughWeek === true) {
+      const fri = addDays3(mondayOf5(b.date), 4);
+      try {
+        const r = await db.prepare("DELETE FROM labour_days WHERE tenant_id=? AND lower(username)=? AND day>? AND day<=? AND status='none' AND json_extract(data,'$.pre.kind')='week'").bind(tid, lc2(b.username), b.date, fri).run();
+        alsoGone = r && r.meta && r.meta.changes || 0;
+      } catch {
+      }
+    }
+    return reply({ ok: true, also: alsoGone }, 200, `Cleared the stored day for ${b.username} \u2014 ${niceDay2(b.date)}${alsoGone ? ` and ${alsoGone} more to Friday` : ""}`);
   }
   if (sub === "/day/match" && method === "POST") {
     const b = await readBody();
@@ -15371,7 +15679,7 @@ async function handle9(request, env, ctx, url, sess) {
   }
   return error("Not found: " + sub, 404, env, request);
 }
-var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
+var CFG_KEY3, ALERT_KEY, DEFAULT_ALERTS, DEFAULT_ABSENCES, DEFAULT_CFG2, PAY_RULES, FUELS, CAT_IDS, SHORT_STOP_MINS, THIN_DAY_MINS, LONG_STOP_MINS, PAID, ensureTables, lc2, r2, r1, normPc, PC_RE, prettyPc, pcOr, normId, naive, DATE_RE2, HM_RE, NO_EFF, defRule, ruleOfDay, accountScope, isBankDay, absenceOf, rulesOf, fuelDefaultFor, mateStop, isPriceStop, priceSet, usualPrice, alwaysPrice, NEED_RATE, PRICE_TIMES, hmOr, str, numIn, LEG_SRC, COOP_CLIENTS, ELS_CLIENTS, llOf, ptKey, placeKey, milesOn, ROUTE_LOOKUPS, legTyped, milesBaseOf, CARD_ONLY, storeJson, NEAR_JOB_DAYS, FAR_JOB_DAYS, whoTxt, sameCode, dayGap, PICK_MEMO, memoGet, memoSet, stillNoSignOut, DEAD_JOB, COLLEGE_ID, RECEIPT_KINDS, RECEIPT_MAX, RECEIPT_TYPES, receiptTag, shapeReceipt, EMP_ORDER, fingerprint, queryId, queryTag, shapeQuery, isProjCode, blankRow, projKey, costKeyOf, preOf, realDay, COLLEGE_KEY, collegeSig, STATE_MEMO, ENTER_FROM_HOUR, APPROVE_FROM_HOUR, REMIND_TO_HOUR, nowOf, lockKey, REMIND_KEY, escH, niceDay2, invoiceTotal, priceTag, PC_IN, __test2;
 var init_labour = __esm({
   "src/routes/labour.js"() {
     init_http();
@@ -15445,6 +15753,8 @@ var init_labour = __esm({
       // { username: 350 } — their usual agreed price for a job (a director's figure): fills a price job nobody has priced
       priceAlways: {},
       // { username: true } — nearly all their work is price work: every job starts as one (untick the odd one)
+      college: {},
+      // { username: { on, hours, start, finish, place, address, postcode, course, dates:[{d,note}] } } — college days (see syncCollege)
       mustAccount: true,
       // everyday people: every working day needs a confirmed day, booked holiday, or a reason (office-entered weeks)
       absenceTypes: null
@@ -15543,7 +15853,7 @@ var init_labour = __esm({
       const m = d && d.miles && typeof d.miles === "object" ? d.miles : {};
       return { from: m.from === "home" || m.from === "office" ? m.from : cfg.milesFrom[d.username] === "home" ? "home" : "office", start: pcOr(m.start), finish: pcOr(m.finish) };
     };
-    CARD_ONLY = /* @__PURE__ */ new Set(["milesInfo", "milesNote", "noPc", "priceIn"]);
+    CARD_ONLY = /* @__PURE__ */ new Set(["milesInfo", "milesNote", "noPc", "priceIn", "preAbsent"]);
     storeJson = (o) => JSON.stringify(o, (k, v) => CARD_ONLY.has(k) ? void 0 : v);
     NEAR_JOB_DAYS = 14;
     FAR_JOB_DAYS = 7;
@@ -15571,6 +15881,7 @@ var init_labour = __esm({
     };
     stillNoSignOut = (data) => ((safeParse2(data) || {}).stops || []).some((x) => x && x.noSignOut && !x.leave);
     DEAD_JOB = (s) => /cancel/i.test(String(s || ""));
+    COLLEGE_ID = (id) => String(id || "").startsWith("college:");
     RECEIPT_KINDS = ["materials", "parking", "fuel", "other"];
     RECEIPT_MAX = 15 * 1024 * 1024;
     RECEIPT_TYPES = /^(image\/(jpeg|png|webp|heic|heif|gif)|application\/pdf)$/i;
@@ -15658,6 +15969,14 @@ var init_labour = __esm({
       if (code) return { type: "site", key: "c:" + code };
       return { type: "site", key: "n:" + String(s.name || "").trim().toLowerCase() };
     };
+    preOf = (d) => d && d.status === "none" && d.pre && d.pre.kind ? d.pre : null;
+    realDay = (d) => {
+      if (!DATE_RE2.test(d || "")) return false;
+      const t = /* @__PURE__ */ new Date(d + "T12:00:00Z");
+      return !isNaN(t) && t.toISOString().slice(0, 10) === d;
+    };
+    COLLEGE_KEY = (tid) => `labour:college:${tid}`;
+    collegeSig = (c) => c && c.on && c.dates.length ? JSON.stringify([c.hours, c.start, c.finish, c.place, c.address, c.postcode, c.course, c.dates.map((x) => [x.d, x.note || ""])]) : "off";
     STATE_MEMO = /* @__PURE__ */ new Map();
     ENTER_FROM_HOUR = 8;
     APPROVE_FROM_HOUR = 7;
@@ -15775,6 +16094,7 @@ async function ensureTables2(env) {
 async function trackJobTime(env, tid, actor, before, after) {
   try {
     if (!actor || !after) return;
+    if (after.college) return;
     const bs = String(before && before.status || "").toLowerCase().trim();
     const as = String(after && after.status || "").toLowerCase().trim();
     if (bs === as) return;
@@ -31667,6 +31987,8 @@ __export(sla_exports, {
   buildMetroRodEmail: () => buildMetroRodEmail,
   bumpAiUsage: () => bumpAiUsage,
   cloneJobAsVisit: () => cloneJobAsVisit,
+  collegeJobId: () => collegeJobId,
+  collegeReleaseAt: () => collegeReleaseAt,
   createOrUpdateJobFromPayload: () => createOrUpdateJobFromPayload,
   createWorksJobFromRemedials: () => createWorksJobFromRemedials,
   estimateNewJobDuration: () => estimateNewJobDuration,
@@ -31694,6 +32016,7 @@ __export(sla_exports, {
   reconcileRelease: () => reconcileRelease,
   releaseVisibleNow: () => releaseVisibleNow,
   remindPendingHolds: () => remindPendingHolds,
+  removeCollegeJob: () => removeCollegeJob,
   sameSiteJob: () => sameSiteJob,
   sendSubconMail: () => sendSubconMail,
   siteWordFreq: () => siteWordFreq,
@@ -31705,11 +32028,13 @@ __export(sla_exports, {
   subconReplyUrl: () => subconReplyUrl,
   subcontractedRows: () => subcontractedRows,
   suggestJobsForPo: () => suggestJobsForPo,
+  sweepCollegeJobs: () => sweepCollegeJobs,
   sweepFallbacks: () => sweepFallbacks,
   sweepJobReleases: () => sweepJobReleases,
   sweepOffloadRaSigs: () => sweepOffloadRaSigs,
   sweepStatusNudges: () => sweepStatusNudges,
-  unlinkOrderFromJob: () => unlinkOrderFromJob
+  unlinkOrderFromJob: () => unlinkOrderFromJob,
+  upsertCollegeJob: () => upsertCollegeJob
 });
 function badScheduleDate(iso, label2 = "Scheduled date") {
   if (iso === void 0 || iso === null || iso === "") return null;
@@ -31812,7 +32137,7 @@ async function handle16(request, env, ctx, url, sess) {
         workArea: j.workArea || null
       })).sort((a, b) => String(a.ref).localeCompare(String(b.ref)));
       const finishedRe = (s) => /complete|closed|invoiced|cancel/i.test(String(s || ""));
-      const allJobs = (await listJobs(env, tenantId)).filter((j) => !finishedRe(j.status) && !j.fallback).map((j) => {
+      const allJobs = (await listJobs(env, tenantId)).filter((j) => !finishedRe(j.status) && !j.fallback && !j.college).map((j) => {
         const engs = Array.isArray(j.assignedEngineers) ? j.assignedEngineers : j.assignedTo ? [j.assignedTo] : [];
         return {
           id: j.id,
@@ -32498,7 +32823,8 @@ async function handle16(request, env, ctx, url, sess) {
     return jsonResponse(decorateJobWithLiveSla(job), headers, 201);
   }
   if (subpath === "/jobs" && method === "GET") {
-    const allList = await listJobs(env, tenantId);
+    const wantCollege = searchParams.get("college") === "1";
+    const allList = (await listJobs(env, tenantId)).filter((j) => wantCollege || !j.college);
     let jobs = allList.map((j) => {
       const d = decorateJobWithLiveSla(j);
       if (d.releaseView) d.releaseView.hidden = !releaseVisibleNow(j, allList);
@@ -32974,7 +33300,7 @@ async function handle16(request, env, ctx, url, sess) {
       const v = String(s || "").toLowerCase();
       return v === "on hold" || v === "quote" || v === "order" || v === SUBCON_STATUS.toLowerCase();
     };
-    const isSlaReactive = (j) => !jobIsProject(j) && !j.projectId && !j.fleetRenewal && !j.renewalType && String(j.storeType || "").toLowerCase() !== "fleet" && !j.fallback;
+    const isSlaReactive = (j) => !jobIsProject(j) && !j.projectId && !j.fleetRenewal && !j.renewalType && String(j.storeType || "").toLowerCase() !== "fleet" && !j.fallback && !j.college;
     const all = await listJobs(env, tenantId);
     let nameByNorm = {};
     try {
@@ -36951,7 +37277,8 @@ async function createOrUpdateJobFromPayload(env, tenantId, body) {
   const raisedAt = body.raisedAt || existing?.raisedAt || now2;
   const isProjJob = /^p\d/i.test(String(body.siteCode || existing?.siteCode || "")) || /project/i.test(String(body.storeType || existing?.storeType || body.client || ""));
   const isFleetRenewal = body.fleetRenewal === true || existing?.fleetRenewal === true;
-  const noSla = isProjJob || isFleetRenewal;
+  const isCollege = body.college === true || existing?.college === true;
+  const noSla = isProjJob || isFleetRenewal || isCollege;
   const priority = noSla ? "" : body.priority || existing?.priority || "Priority 4";
   const targetAt = noSla ? null : computeSlaTarget(raisedAt, priority, cfg);
   let siteNameResolved = String(body.siteName ?? existing?.siteName ?? "").trim();
@@ -37160,6 +37487,10 @@ async function createOrUpdateJobFromPayload(env, tenantId, body) {
     fleetRenewal: body.fleetRenewal !== void 0 ? !!body.fleetRenewal : existing?.fleetRenewal || false,
     vehicleReg: body.vehicleReg !== void 0 ? String(body.vehicleReg || "") || null : existing?.vehicleReg ?? null,
     renewalType: body.renewalType !== void 0 ? String(body.renewalType || "") || null : existing?.renewalType ?? null,
+    // College day (Daily Labour → People): a place-holder so the scheduler shows
+    // where the person is. Never a client job — see isCollegeJob(). Preserved.
+    college: body.college !== void 0 ? !!body.college : existing?.college || false,
+    collegeFor: body.collegeFor !== void 0 ? String(body.collegeFor || "") || null : existing?.collegeFor ?? null,
     // Set when a historical archive job is pulled back onto the live board.
     reopenedFromArchive: body.reopenedFromArchive !== void 0 ? String(body.reopenedFromArchive || "") || null : existing?.reopenedFromArchive ?? null,
     createdAt: existing?.createdAt || now2,
@@ -37352,7 +37683,7 @@ async function patchJob(env, tenantId, id, patch, ctx) {
     const cfg = await getConfig5(env, tenantId);
     job.targetAt = computeSlaTarget(job.raisedAt || now2, job.priority, cfg);
   }
-  if (jobIsProject(job)) {
+  if (jobIsProject(job) || job.college) {
     job.priority = "";
     job.targetAt = null;
   }
@@ -37560,7 +37891,7 @@ async function nearbyForJob(env, tenantId, jobId, engineer, radius) {
   if (!target) return { ok: false, error: "job not found" };
   const eng = normId2(engineer || "");
   const tKey = siteKeyOf(target.siteCode);
-  const all = (await listJobs(env, tenantId)).filter((j) => j.id !== jobId && isOpenJobStatus(j.status));
+  const all = (await listJobs(env, tenantId)).filter((j) => j.id !== jobId && isOpenJobStatus(j.status) && !j.college);
   const notTheirs = (j) => !eng || !assignedList(j).some((a) => normId2(a) === eng);
   const sameSite = all.filter((j) => tKey && siteKeyOf(j.siteCode) === tKey && notTheirs(j)).map(nearbyLite);
   const sameIds = new Set(sameSite.map((s) => s.id));
@@ -38841,7 +39172,7 @@ function isDrainageJob(j) {
   if (!j) return false;
   if (j.drainage === true) return true;
   if (j.drainage === false) return false;
-  if (j.emTest || j.pat || j.pumpMaintenance || j.elecTest || j.firestopping || j.fleetRenewal) return false;
+  if (j.emTest || j.pat || j.pumpMaintenance || j.elecTest || j.firestopping || j.fleetRenewal || j.college) return false;
   if (jobIsProject(j)) return false;
   const r = classifyWork(String(j.description || ""));
   return !!r && r.id === "drainage";
@@ -39168,7 +39499,7 @@ function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
   return { subject, html, ref, details, target };
 }
 async function subcontractedRows(env, tid, money3) {
-  const jobs = await listJobs(env, tid);
+  const jobs = (await listJobs(env, tid)).filter((j) => !j.college);
   const finished = await jobFinishedFor(env, tid);
   const byId = new Map(jobs.map((j) => [j.id, j]));
   const byInc = /* @__PURE__ */ new Map();
@@ -39733,6 +40064,99 @@ function nextWorkingDay(dateStr, holidays) {
   } while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || holidays && holidays.has(d.toISOString().slice(0, 10)));
   return d.toISOString().slice(0, 10);
 }
+function collegeJobId(username, day) {
+  return `college:${normId2(username)}:${day}`;
+}
+function collegeReleaseAt(day) {
+  const d = /* @__PURE__ */ new Date(day + "T12:00:00Z");
+  const back = (d.getUTCDay() + 6) % 7 + 1;
+  d.setUTCDate(d.getUTCDate() - back);
+  return new Date(londonInstant(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 17, 0)).toISOString();
+}
+async function upsertCollegeJob(env, tid, spec, opts = {}) {
+  const day = String(spec.day || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !spec.username) return null;
+  const id = collegeJobId(spec.username, day);
+  const existing = await getJob(env, tid, id);
+  if (!existing && opts.onlyIfExists) return null;
+  if (existing && DONE_STATES.has(String(existing.status || "").toLowerCase())) return existing;
+  const start = HM_OK.test(spec.start || "") ? spec.start : "09:00";
+  const finish = HM_OK.test(spec.finish || "") ? spec.finish : "";
+  const [y, mo, d] = day.split("-").map(Number);
+  const at = (hm2) => {
+    const [h, mi] = hm2.split(":").map(Number);
+    return londonInstant(y, mo, d, h, mi);
+  };
+  const sMs = at(start);
+  let eMs = finish ? at(finish) : sMs + 8 * 36e5;
+  if (eMs <= sMs) eMs = sMs + 8 * 36e5;
+  const place = String(spec.place || "").trim() || "College";
+  const lines = [`College day \u2014 ${place}.`, `${start}${finish ? " to " + finish : ""}.`];
+  if (spec.note) lines.push(String(spec.note).trim() + ".");
+  if (spec.course) lines.push(String(spec.course).trim());
+  lines.push("Nothing to fill in on this job \u2014 it closes by itself at the end of the day.");
+  return createOrUpdateJobFromPayload(env, tid, {
+    id,
+    reference: "\u{1F393} College",
+    description: lines.join("\n"),
+    siteName: place,
+    address: String(spec.address || "").trim(),
+    postcode: String(spec.postcode || "").trim(),
+    storeType: "college",
+    assignedEngineers: [spec.username],
+    status: "Scheduled",
+    scheduledAt: new Date(sMs).toISOString(),
+    scheduledEnd: new Date(eMs).toISOString(),
+    durationMinutes: Math.round((eMs - sMs) / 6e4),
+    requiresRA: false,
+    requiresSignature: false,
+    requiresPhoto: false,
+    requiresNote: false,
+    college: true,
+    collegeFor: spec.username,
+    release: { mode: "at", at: collegeReleaseAt(day) },
+    originator: "college",
+    changedBy: "college days"
+  });
+}
+async function removeCollegeJob(env, tid, username, day) {
+  const id = collegeJobId(username, day);
+  const j = await getJob(env, tid, id);
+  if (!j || DONE_STATES.has(String(j.status || "").toLowerCase())) return false;
+  await tenantDB(env, tid).prepare("DELETE FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, id).run();
+  return true;
+}
+async function sweepCollegeJobs(env, tid = 1, now2 = /* @__PURE__ */ new Date()) {
+  let rows = [];
+  try {
+    rows = (await tenantDB(env, tid).prepare(
+      "SELECT id FROM sla_jobs WHERE tenant_id=? AND id>='college:' AND id<'college;' AND scheduled_at IS NOT NULL AND scheduled_at<? AND lower(COALESCE(status,'')) NOT IN ('complete','closed jobs','closed','invoiced','cancelled') LIMIT 20"
+    ).bind(tid, now2.toISOString()).all()).results || [];
+  } catch {
+    return { closed: 0 };
+  }
+  let closed = 0;
+  for (const r of rows) {
+    try {
+      const j = await getJob(env, tid, r.id);
+      if (!j || !j.college || DONE_STATES.has(String(j.status || "").toLowerCase())) continue;
+      const end = Date.parse(j.scheduledEnd || "") || Date.parse(j.scheduledAt || "") + 8 * 36e5;
+      if (!(end <= now2.getTime())) continue;
+      const at = now2.toISOString();
+      j.status = "Complete";
+      j.updatedAt = at;
+      if (j.engStatus) for (const k of Object.keys(j.engStatus)) j.engStatus[k] = { status: "Complete", at, by: "college days" };
+      j.statusHistory = Array.isArray(j.statusHistory) ? j.statusHistory : [];
+      j.statusHistory.push({ status: "Complete", at, by: "college days" });
+      j.events = Array.isArray(j.events) ? j.events : [];
+      j.events.push({ at, by: "system", type: "note", note: "College day \u2014 closed by itself." });
+      await saveJob(env, tid, j);
+      closed++;
+    } catch {
+    }
+  }
+  return { closed };
+}
 function londonAtHour(dateStr, hour) {
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(londonInstant(y, m, d, hour, 0)).toISOString();
@@ -39957,6 +40381,7 @@ function isCoopJob(j) {
   const st = String(j && j.storeType || "").toLowerCase();
   const cl = String(j && j.client || "").toLowerCase();
   const code = String(j && j.siteCode || "");
+  if (j && j.college) return false;
   if (/^p\d/i.test(code)) return false;
   if (["chapplins", "fbc", "fareham", "projects"].includes(st)) return false;
   if (/chapplin|fareham|fbc|project/.test(cl)) return false;
@@ -40596,7 +41021,7 @@ async function saveFsMaterials(env, tenantId, mats) {
   await db.prepare("INSERT INTO app_config (tenant_id, key, value) VALUES (?, 'firestop_materials', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(tenantId, JSON.stringify(mats)).run();
   return mats;
 }
-var SCHED_YEARS_BACK, SCHED_YEARS_FWD, PHOTO_STAGES, MIN_COMPLETE_NOTE, CANONICAL_STATUSES, normId2, PRIORITY_SET, DONE_STATES, isCancelledStatus, RELEASE_DONE, orderRefIncident, shapeOrderRow, MONEY_KEY, NEARBY_FINISHED, isOpenJobStatus, nearbyLite, SLA_BLOCKS_KEY, _durCache, _durCacheAt, _archiveReady, _archiveFilesReady, _safeSeg, SUBCON_DEFAULTS, SUBCON_FIELD_KEYS, SUBCON_SENDER_DEFAULT, SUBCON_ATTACH_MAX_ONE, SUBCON_ATTACH_MAX_TOTAL, SUBCON_STATUS, SUBKEY_STOP, PO_SUG_STOP, DEFAULT_CONFIG3, SHEET_FIELDS, areaSlug, GROUP_COLOUR, DEFAULT_WORK_AREAS, FALLBACK_KEY, FALLBACK_NOTIFY, CONCERTO_TRADE_NAMES, _londonFmt, AI_CAP_DEFAULT, API_ORIGIN, FS_DEFAULT_DECL;
+var SCHED_YEARS_BACK, SCHED_YEARS_FWD, PHOTO_STAGES, MIN_COMPLETE_NOTE, CANONICAL_STATUSES, normId2, PRIORITY_SET, DONE_STATES, isCancelledStatus, RELEASE_DONE, orderRefIncident, shapeOrderRow, MONEY_KEY, NEARBY_FINISHED, isOpenJobStatus, nearbyLite, SLA_BLOCKS_KEY, _durCache, _durCacheAt, _archiveReady, _archiveFilesReady, _safeSeg, SUBCON_DEFAULTS, SUBCON_FIELD_KEYS, SUBCON_SENDER_DEFAULT, SUBCON_ATTACH_MAX_ONE, SUBCON_ATTACH_MAX_TOTAL, SUBCON_STATUS, SUBKEY_STOP, PO_SUG_STOP, DEFAULT_CONFIG3, SHEET_FIELDS, areaSlug, GROUP_COLOUR, DEFAULT_WORK_AREAS, FALLBACK_KEY, HM_OK, FALLBACK_NOTIFY, CONCERTO_TRADE_NAMES, _londonFmt, AI_CAP_DEFAULT, API_ORIGIN, FS_DEFAULT_DECL;
 var init_sla = __esm({
   "src/routes/sla.js"() {
     init_http();
@@ -40705,6 +41130,7 @@ var init_sla = __esm({
     };
     DEFAULT_WORK_AREAS = WORK_TYPES.map((t) => ({ id: t.id, name: t.name, group: t.group, description: t.description, colour: GROUP_COLOUR[t.group] || "#64748b" }));
     FALLBACK_KEY = (tid) => "sla:fallbacks:" + tid;
+    HM_OK = /^([01]\d|2[0-3]):[0-5]\d$/;
     FALLBACK_NOTIFY = ["Jamie Line", "Joe Line", "Greg Line"];
     CONCERTO_TRADE_NAMES = WORK_TYPES.map((t) => t.name).concat("General / other");
     _londonFmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hour12: false });
@@ -64758,6 +65184,8 @@ var worker = {
     ctx.waitUntil(sweepFallbacks(env, 1).catch((e) => console.error("scheduled fallback sweep:", e)));
     ctx.waitUntil(sweepLabourAlerts(env, 1).catch((e) => console.error("scheduled labour alerts:", e)));
     ctx.waitUntil(sweepLabourReminders(env, 1).catch((e) => console.error("scheduled labour reminders:", e)));
+    ctx.waitUntil(sweepLabourCollege(env, 1).catch((e) => console.error("scheduled college days:", e)));
+    ctx.waitUntil(sweepCollegeJobs(env, 1).catch((e) => console.error("scheduled college job close:", e)));
     ctx.waitUntil(sweepOffloadRaSigs(env, 1).catch((e) => console.error("scheduled RA-signature offload:", e)));
     ctx.waitUntil(runHealthChecks(env, 1).catch((e) => console.error("scheduled health probe:", e)));
     ctx.waitUntil(sweepSitelogTimesheets(env, 1).catch((e) => console.error("scheduled sitelog timesheets:", e)));

@@ -170,7 +170,7 @@ export async function handle(request, env, ctx, url, sess) {
       // ADDED to the SAME job on activation (shared list); a loose one is moved.
       const finishedRe = s => /complete|closed|invoiced|cancel/i.test(String(s || ""));
       const allJobs = (await listJobs(env, tenantId))
-        .filter(j => !finishedRe(j.status) && !j.fallback)
+        .filter(j => !finishedRe(j.status) && !j.fallback && !j.college)
         .map(j => {
           const engs = Array.isArray(j.assignedEngineers) ? j.assignedEngineers : (j.assignedTo ? [j.assignedTo] : []);
           return { id: j.id, ref: j.helpdeskRef || j.id, siteName: j.siteName || "", description: j.description || "",
@@ -868,7 +868,11 @@ export async function handle(request, env, ctx, url, sess) {
 
   /* GET /sla/jobs (with filters) */
   if (subpath === "/jobs" && method === "GET") {
-    const allList = await listJobs(env, tenantId);
+    // College days are place-holders for the SCHEDULER (it asks with ?college=1).
+    // The job board, the home page counts and every other reader of this list
+    // never get them — they are not client jobs.
+    const wantCollege = searchParams.get("college") === "1";
+    const allList = (await listJobs(env, tenantId)).filter(j => wantCollege || !j.college);
     // releaseView.hidden = the engineer can't see it RIGHT NOW (gated time not
     // reached / queued behind an earlier job / skipped) — the office 🙈 marker.
     let jobs = allList.map(j => {
@@ -1383,7 +1387,7 @@ export async function handle(request, env, ctx, url, sess) {
     // standby/fallback. (Dormant templates are already dropped by listJobs.)
     const isSlaReactive = j => !jobIsProject(j) && !j.projectId
       && !j.fleetRenewal && !j.renewalType && String(j.storeType || "").toLowerCase() !== "fleet"
-      && !j.fallback;
+      && !j.fallback && !j.college;
     const all = await listJobs(env, tenantId);
     // Engineer display names for the list.
     let nameByNorm = {};
@@ -5528,7 +5532,10 @@ export async function createOrUpdateJobFromPayload(env, tenantId, body) {
   // NO SLA target — like projects — so a garage booking weeks out never shows an
   // SLA "breached" badge.
   const isFleetRenewal = body.fleetRenewal === true || existing?.fleetRenewal === true;
-  const noSla = isProjJob || isFleetRenewal;
+  // A COLLEGE day (an apprentice's day at college, set up in Daily Labour → People)
+  // is a place-holder on the scheduler, not a client job: no priority, no SLA.
+  const isCollege = body.college === true || existing?.college === true;
+  const noSla = isProjJob || isFleetRenewal || isCollege;
   const priority = noSla ? "" : (body.priority || existing?.priority || "Priority 4");
   const targetAt = noSla ? null : computeSlaTarget(raisedAt, priority, cfg);
 
@@ -5789,6 +5796,10 @@ export async function createOrUpdateJobFromPayload(env, tenantId, body) {
     fleetRenewal: body.fleetRenewal !== undefined ? !!body.fleetRenewal : (existing?.fleetRenewal || false),
     vehicleReg: body.vehicleReg !== undefined ? (String(body.vehicleReg || "") || null) : (existing?.vehicleReg ?? null),
     renewalType: body.renewalType !== undefined ? (String(body.renewalType || "") || null) : (existing?.renewalType ?? null),
+    // College day (Daily Labour → People): a place-holder so the scheduler shows
+    // where the person is. Never a client job — see isCollegeJob(). Preserved.
+    college: body.college !== undefined ? !!body.college : (existing?.college || false),
+    collegeFor: body.collegeFor !== undefined ? (String(body.collegeFor || "") || null) : (existing?.collegeFor ?? null),
     // Set when a historical archive job is pulled back onto the live board.
     reopenedFromArchive: body.reopenedFromArchive !== undefined ? (String(body.reopenedFromArchive || "") || null) : (existing?.reopenedFromArchive ?? null),
     createdAt: existing?.createdAt || now,
@@ -6024,7 +6035,7 @@ async function patchJob(env, tenantId, id, patch, ctx) {
     job.targetAt = computeSlaTarget(job.raisedAt || now, job.priority, cfg);
   }
   // Projects never carry a priority level or an SLA target, for any user.
-  if (jobIsProject(job)) { job.priority = ""; job.targetAt = null; }
+  if (jobIsProject(job) || job.college) { job.priority = ""; job.targetAt = null; }
   if (patch.quote !== undefined) job.quote = patch.quote;   // quote pack
   if (patch.riskAssessment !== undefined) {
     job.riskAssessment = patch.riskAssessment;  // pre-start RA
@@ -6335,7 +6346,7 @@ async function nearbyForJob(env, tenantId, jobId, engineer, radius) {
   if (!target) return { ok: false, error: "job not found" };
   const eng = normId(engineer || "");
   const tKey = siteKeyOf(target.siteCode);
-  const all = (await listJobs(env, tenantId)).filter(j => j.id !== jobId && isOpenJobStatus(j.status));
+  const all = (await listJobs(env, tenantId)).filter(j => j.id !== jobId && isOpenJobStatus(j.status) && !j.college);
   const notTheirs = j => !eng || !assignedList(j).some(a => normId(a) === eng);
   const sameSite = all.filter(j => tKey && siteKeyOf(j.siteCode) === tKey && notTheirs(j)).map(nearbyLite);
   const sameIds = new Set(sameSite.map(s => s.id));
@@ -7449,7 +7460,7 @@ export function isDrainageJob(j) {
   if (!j) return false;
   if (j.drainage === true) return true;
   if (j.drainage === false) return false;
-  if (j.emTest || j.pat || j.pumpMaintenance || j.elecTest || j.firestopping || j.fleetRenewal) return false;
+  if (j.emTest || j.pat || j.pumpMaintenance || j.elecTest || j.firestopping || j.fleetRenewal || j.college) return false;
   if (jobIsProject(j)) return false;
   const r = classifyWork(String(j.description || ""));
   return !!r && r.id === "drainage";
@@ -7787,7 +7798,7 @@ export function buildMetroRodEmail(job, hours, poRef, sc, opts = {}) {
    cost_category='subcontractor', last 180 days), matched to a job by job_id, else
    by the Concerto incident number. A PO that matches no job is still listed. */
 export async function subcontractedRows(env, tid, money) {
-  const jobs = await listJobs(env, tid);
+  const jobs = (await listJobs(env, tid)).filter(j => !j.college);
   const finished = await jobFinishedFor(env, tid);
   const byId = new Map(jobs.map(j => [j.id, j]));
   const byInc = new Map();
@@ -8352,6 +8363,96 @@ function nextWorkingDay(dateStr, holidays) {
   return d.toISOString().slice(0, 10);
 }
 // London-local ISO instant for a date + hour (minute 0).
+/* ───────────── College days (an apprentice's day at college) ─────────────
+   Set up per person in Daily Labour → People (dates, hours, place). Daily Labour
+   pre-enters the day as "College / training"; THIS side puts a place-holder job
+   on the scheduler for each date so the office always sees where the person is:
+     • id  college:<normId(username)>:<YYYY-MM-DD>  (stable — never a duplicate);
+     • hidden from the person until 17:00 on the SUNDAY before that week (a timed
+       release — the cron's release sweep sends the usual "job assigned" push);
+     • no priority, no SLA, nothing to fill in — it CLOSES ITSELF once the day's
+       finish time has passed (sweepCollegeJobs, every cron tick);
+     • kept off the job board, the home-page counts, "not attended", nearby-job
+       and fill-in suggestions — only GET /sla/jobs?college=1 (the scheduler) and
+       the per-engineer views include it. */
+export function collegeJobId(username, day) { return `college:${normId(username)}:${day}`; }
+// 17:00 London on the Sunday before the week (Mon–Sun) that holds `day`.
+export function collegeReleaseAt(day) {
+  const d = new Date(day + "T12:00:00Z");
+  const back = ((d.getUTCDay() + 6) % 7) + 1;      // Mon → 1 day back … Sun → 7
+  d.setUTCDate(d.getUTCDate() - back);
+  return new Date(londonInstant(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 17, 0)).toISOString();
+}
+const HM_OK = /^([01]\d|2[0-3]):[0-5]\d$/;
+// Create the day's job, or bring an existing one in line with the settings.
+// `onlyIfExists` = never (re)create one the office has deleted. A job that is
+// already finished or cancelled is left exactly as it is.
+export async function upsertCollegeJob(env, tid, spec, opts = {}) {
+  const day = String(spec.day || ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !spec.username) return null;
+  const id = collegeJobId(spec.username, day);
+  const existing = await getJob(env, tid, id);
+  if (!existing && opts.onlyIfExists) return null;
+  if (existing && DONE_STATES.has(String(existing.status || "").toLowerCase())) return existing;
+  const start = HM_OK.test(spec.start || "") ? spec.start : "09:00";
+  const finish = HM_OK.test(spec.finish || "") ? spec.finish : "";
+  const [y, mo, d] = day.split("-").map(Number);
+  const at = hm => { const [h, mi] = hm.split(":").map(Number); return londonInstant(y, mo, d, h, mi); };
+  const sMs = at(start); let eMs = finish ? at(finish) : sMs + 8 * 3600000;
+  if (eMs <= sMs) eMs = sMs + 8 * 3600000;
+  const place = String(spec.place || "").trim() || "College";
+  const lines = [`College day — ${place}.`, `${start}${finish ? " to " + finish : ""}.`];
+  if (spec.note) lines.push(String(spec.note).trim() + ".");
+  if (spec.course) lines.push(String(spec.course).trim());
+  lines.push("Nothing to fill in on this job — it closes by itself at the end of the day.");
+  return createOrUpdateJobFromPayload(env, tid, {
+    id, reference: "🎓 College", description: lines.join("\n"),
+    siteName: place, address: String(spec.address || "").trim(), postcode: String(spec.postcode || "").trim(), storeType: "college",
+    assignedEngineers: [spec.username], status: "Scheduled",
+    scheduledAt: new Date(sMs).toISOString(), scheduledEnd: new Date(eMs).toISOString(), durationMinutes: Math.round((eMs - sMs) / 60000),
+    requiresRA: false, requiresSignature: false, requiresPhoto: false, requiresNote: false,
+    college: true, collegeFor: spec.username, release: { mode: "at", at: collegeReleaseAt(day) },
+    originator: "college", changedBy: "college days",
+  });
+}
+// Take a college day off the scheduler (the date was removed from the person's
+// list). A day that has already happened is history and stays.
+export async function removeCollegeJob(env, tid, username, day) {
+  const id = collegeJobId(username, day);
+  const j = await getJob(env, tid, id);
+  if (!j || DONE_STATES.has(String(j.status || "").toLowerCase())) return false;
+  await tenantDB(env, tid).prepare("DELETE FROM sla_jobs WHERE tenant_id=? AND id=?").bind(tid, id).run();
+  return true;
+}
+// Cron (every tick): a college day whose finish time has passed closes itself —
+// nobody taps anything. One small indexed read; usually finds nothing.
+export async function sweepCollegeJobs(env, tid = 1, now = new Date()) {
+  let rows = [];
+  try {
+    rows = (await tenantDB(env, tid).prepare(
+      "SELECT id FROM sla_jobs WHERE tenant_id=? AND id>='college:' AND id<'college;' AND scheduled_at IS NOT NULL AND scheduled_at<? AND lower(COALESCE(status,'')) NOT IN ('complete','closed jobs','closed','invoiced','cancelled') LIMIT 20"
+    ).bind(tid, now.toISOString()).all()).results || [];
+  } catch { return { closed: 0 }; }
+  let closed = 0;
+  for (const r of rows) {
+    try {
+      const j = await getJob(env, tid, r.id);
+      if (!j || !j.college || DONE_STATES.has(String(j.status || "").toLowerCase())) continue;
+      const end = Date.parse(j.scheduledEnd || "") || (Date.parse(j.scheduledAt || "") + 8 * 3600000);
+      if (!(end <= now.getTime())) continue;
+      const at = now.toISOString();
+      j.status = "Complete"; j.updatedAt = at;
+      if (j.engStatus) for (const k of Object.keys(j.engStatus)) j.engStatus[k] = { status: "Complete", at, by: "college days" };
+      j.statusHistory = Array.isArray(j.statusHistory) ? j.statusHistory : [];
+      j.statusHistory.push({ status: "Complete", at, by: "college days" });
+      j.events = Array.isArray(j.events) ? j.events : [];
+      j.events.push({ at, by: "system", type: "note", note: "College day — closed by itself." });
+      await saveJob(env, tid, j);
+      closed++;
+    } catch {}
+  }
+  return { closed };
+}
+
 function londonAtHour(dateStr, hour) {
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(londonInstant(y, m, d, hour, 0)).toISOString();
@@ -8569,6 +8670,7 @@ function isCoopJob(j) {
   const st = String((j && j.storeType) || "").toLowerCase();
   const cl = String((j && j.client) || "").toLowerCase();
   const code = String((j && j.siteCode) || "");
+  if (j && j.college) return false;                             // a college day is not a client job
   if (/^p\d/i.test(code)) return false;                         // project (P-number)
   if (["chapplins", "fbc", "fareham", "projects"].includes(st)) return false;
   if (/chapplin|fareham|fbc|project/.test(cl)) return false;
