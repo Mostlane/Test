@@ -383,10 +383,10 @@ Where an older bullet disagrees, THIS BLOCK WINS. Tests: `test-holiday-selfemplo
   `eicr-tracker.html` (`?view=toquote|remq` → `?tab=awaiting`). Every link and push URL was repointed. **There is ONE job
   costs page (`job-costs.html`) and ONE 5-year page (`eicr-tracker.html`) — don't add another.** The **📋 Alex list** now
   lives on eicr-tracker.html (same `/concerto/alex-list` endpoints).
-- **Menu sections (main.html):** `MENU_SECTIONS` (Jobs · People and pay · Vehicles and equipment · Compliance · Admin · You),
-  `SEC_OF` (tile id → section), `SEC_KEYS` (default order); `layoutTiles()` shows the headings (`.sec-h`) only when more
-  than 12 tiles are visible and the user isn't a Story user; a saved drag order is kept within a section. **A new tile
-  needs a line in `SEC_OF`**, else it lands in "You".
+- **NO menu sections (reversed 30 Dec 2026 — Jamie: "I don't like the menu sorted into sections").** main.html is ONE
+  plain grid again: `layoutTiles()` applies the saved drag order and the odd-tile full-width rule, nothing else. The
+  section headings built the day before (`MENU_SECTIONS` / `SEC_OF` / `.sec-h`) were removed. **Don't group the menu
+  under headings again.** The only extra: the directors' `Today` tile sits first until the person drags it themselves.
 - **📅 Today (`today.html`, directors only):** first tile on the menu (`Today: ["__fullOnly"]`) and first sidebar entry.
   ONE `POST /batch` reads `/labour/attention`, `/holiday/all`, `/notify/feed`, `/sla/quotes?count=1`, `/certs/status?count=1`,
   `/sla/live`, `/sitelog-ts/now`, `/sla/stuck`, `/sla/not-attended`, `/po/api/dashboard`, `/email-intake/issues` — every one
