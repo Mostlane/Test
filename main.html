@@ -66,13 +66,6 @@ html, body {
     .full-width {
       grid-column: span 2 !important;
     }
-    /* Section headings on a long menu */
-    .menu-grid .sec-h {
-      grid-column: 1 / -1; justify-self: start; margin: 10px 0 -2px;
-      font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-      color: #003468; background: rgba(255,255,255,.86); border-radius: 999px; padding: 4px 12px;
-    }
-    .menu-grid .sec-h:first-child { margin-top: 0; }
     @media (min-width: 800px) {
       .full-width {
         grid-column: span 3 !important;
@@ -606,55 +599,24 @@ const MAP = window.ML_PERM_MAP || {
         try { const v = JSON.parse(localStorage.getItem(orderKey()) || "[]"); return Array.isArray(v) ? v : []; }
         catch (e) { return []; }
       }
-      // Menu sections (29 Dec 2026). Only shown when someone has more than 12 tiles —
-      // an engineer's short menu stays one plain grid. A tile keeps its saved place
-      // WITHIN its section; dragged into another section it goes back to its own.
-      const MENU_SECTIONS = [["jobs", "Jobs"], ["people", "People and pay"], ["vehicles", "Vehicles and equipment"],
-        ["compliance", "Compliance"], ["admin", "Admin"], ["me", "You"]];
-      const SEC_OF = {
-        Today: "jobs", SLA: "jobs", ClientOrders: "jobs", Projects: "jobs", PurchaseOrders2: "jobs", Sites: "jobs", Customers: "jobs",
-        SiteLog: "jobs", FBC: "jobs", Chapplins: "jobs", Programmes: "jobs", Valuations: "jobs",
-        Timesheets: "people", LabourLog: "people", StaffRecords: "people", Users: "people",
-        Vehicles: "vehicles", LiveMap: "vehicles", VanCheck: "vehicles", Assets: "vehicles",
-        Compliance: "compliance", FiveYear: "compliance", Remedials: "compliance", EicrCheck: "compliance",
-        CableCalc: "compliance", CPD: "compliance", HSPlan: "compliance", Forms: "compliance",
-        Stats: "admin", Health: "admin", Notifications: "admin", CCTV: "admin", YardGate: "admin",
-        Holiday: "me", MyHours: "me", MyTasks: "me", MyDocs: "me", Personalise: "me", Help: "me", Logout: "me"
-      };
-      const SEC_KEYS = Object.keys(SEC_OF);   // the order tiles sit in until someone drags them
-      const secIdx = el => { const s = SEC_OF[el.id] || "admin"; return MENU_SECTIONS.findIndex(x => x[0] === s); };
-      // Apply the saved order to the grid, add the section headings, then re-run the
-      // odd-tile full-width rule (per section when there are headings).
+      // Apply the saved order to the grid, then re-run the odd-tile full-width rule.
+      // One plain grid, no headings. The directors' Today tile sits first until the
+      // person drags it somewhere themselves (then their own order is kept).
       function layoutTiles() {
         const grid = document.getElementById("menuGrid");
         if (!grid) return;
-        grid.querySelectorAll(".sec-h").forEach(h => h.remove());
+        grid.querySelectorAll(".sec-h").forEach(h => h.remove());   // left by an older copy of this page
         const order = readMenuOrder();
-        const kids = [...grid.children].filter(c => c.classList && c.classList.contains("button"));
-        const grouped = kids.filter(k => k.classList.contains("visible")).length > 12 && !document.getElementById("backToMyDay");
-        if (order.length || grouped) {
-          const rank = el => el.id === "backToMyDay" ? -1
-            : (order.indexOf(el.id) === -1 ? 9999 : order.indexOf(el.id));
-          const defIdx = el => { const i = SEC_KEYS.indexOf(el.id); return i === -1 ? 999 : i; };
-          kids.sort((a, b) => (grouped ? secIdx(a) - secIdx(b) : 0) || (rank(a) - rank(b))
-            || (grouped ? defIdx(a) - defIdx(b) : 0));   // stable → unknown ids keep their order
+        if (order.length) {
+          const kids = [...grid.children].filter(c => c.classList && c.classList.contains("button"));
+          const rank = el => el.id === "backToMyDay" ? -2
+            : (order.indexOf(el.id) !== -1 ? order.indexOf(el.id) : (el.id === "Today" ? -1 : 9999));
+          kids.sort((a, b) => rank(a) - rank(b));   // stable → unknown ids keep their order at the end
           kids.forEach(c => grid.appendChild(c));
         }
+        const vis = [...grid.querySelectorAll(".button.visible")];
         grid.querySelectorAll(".button.full-width").forEach(b => b.classList.remove("full-width"));
-        const vis = kids.filter(k => k.classList.contains("visible"));
-        if (!grouped) { if (vis.length % 2 === 1) vis[vis.length - 1].classList.add("full-width"); return; }
-        let cur = -1, run = [];
-        const close = () => { if (run.length % 2 === 1) run[run.length - 1].classList.add("full-width"); run = []; };
-        vis.forEach(b => {
-          const si = secIdx(b);
-          if (si !== cur) {
-            close(); cur = si;
-            const h = document.createElement("div"); h.className = "sec-h"; h.textContent = MENU_SECTIONS[si][1];
-            grid.insertBefore(h, b);
-          }
-          run.push(b);
-        });
-        close();
+        if (vis.length % 2 === 1) vis[vis.length - 1].classList.add("full-width");
       }
       // Persist the current DOM order (skips the pinned Story tile).
       function saveMenuOrder() {
