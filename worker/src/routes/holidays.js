@@ -595,6 +595,44 @@ export async function handle(request, env, ctx, url, sess) {
     const from = iso(q.get("from")) || today;
     const to = iso(q.get("to")) || from;
     const days = await approvedLeaveInRange(env, tenantId, from, to);
+    // Overlay bank holidays + company shutdowns so EVERYONE who gets them shows as
+    // off on the scheduler — not just people who happen to have a booking. Paid vs
+    // unpaid is "by holiday allowance" (Jamie's rule): allowance > 0 → a paid
+    // "🌴 Bank holiday"; allowance 0 → "Bank Holiday – Unpaid" (the self-employed /
+    // subbies). A real booking always wins and is never overwritten.
+    try {
+      const marks = await bankHolidaysInRange(env, tenantId, from, to);   // { "YYYY-MM-DD": {label, kind} }
+      const markDates = Object.keys(marks);
+      if (markDates.length) {
+        const active = await getActiveUsers();
+        // Allowance per (year, user): explicit row else that year's default — the
+        // same fallback getUserAllowance uses. A window can straddle a year boundary.
+        const yrs = new Set(markDates.map(d => d.slice(0, 4)));
+        const allowByYear = {};
+        for (const y of yrs) {
+          const [rowsRes, defRow] = await Promise.all([
+            db.prepare("SELECT username, allowance FROM holiday_allowance WHERE tenant_id=? AND year=?").bind(db.tenantId, Number(y)).all(),
+            db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, `holiday:config:${y}`).first()
+          ]);
+          const m = {};
+          for (const r of (rowsRes.results || [])) if (Number.isFinite(Number(r.allowance))) m[r.username] = Number(r.allowance);
+          let def = 28; try { if (defRow && defRow.value) def = Number((JSON.parse(defRow.value) || {}).defaultAllowance ?? 28); } catch {}
+          allowByYear[y] = { m, def };
+        }
+        const allowanceFor = (u, date) => { const a = allowByYear[date.slice(0, 4)] || { m: {}, def: 28 }; const v = a.m[u]; return Number.isFinite(v) ? v : a.def; };
+        for (const u of active) {
+          const ud = days[u] || (days[u] = {});
+          for (const date of markDates) {
+            if (ud[date]) continue;                                  // a real booking wins
+            const mk = marks[date];
+            const paid = allowanceFor(u, date) > 0;                  // owners (999) + staff → paid; allowance 0 → unpaid
+            ud[date] = paid
+              ? { type: "Bank", half: "", bank: true, label: mk.kind === "shutdown" ? "Company shutdown" : "Bank holiday" }
+              : { type: "Unpaid", half: "", bank: true, label: (mk.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " – Unpaid" };
+          }
+        }
+      }
+    } catch { /* fail soft → no bank overlay */ }
     return json({ ok: true, from, to, days });
   }
 

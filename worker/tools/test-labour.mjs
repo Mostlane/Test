@@ -275,7 +275,11 @@ const P = name => sh.sheet.find(p => p.username === name);
 ok("the director's sheet has pay and the employed/self-employed split", P("Tom Taps").pay > 0 && P("Tom Taps").employment === "Employed" && P("Sam Sheet").employment === "Self-employed" && sh.sheet.findIndex(p => p.employment === "Self-employed") > sh.sheet.findIndex(p => p.employment === "Employed"));
 ok("drafts count as pending, never as worked", P("Dana Dayrate").pending === 1 && P("Dana Dayrate").worked === 0 && P("Dana Dayrate").pay === 0, P("Dana Dayrate"));
 ok("approved leave reaches the sheet and asks for paid hours", P("Hal Holiday") && P("Hal Holiday").leaveDays === 3 && P("Hal Holiday").leaveMissing === 3 && sh.totals.leaveMissing >= 3, P("Hal Holiday"));
-ok("a bank holiday is leave for the employed only", P("Tom Taps").perDay[FRI] && P("Tom Taps").perDay[FRI].status === "off" && !P("Sam Sheet").perDay[FRI], P("Tom Taps").perDay);
+ok("a bank holiday is paid leave for the employed, UNPAID for the self-employed",
+  P("Tom Taps").perDay[FRI] && P("Tom Taps").perDay[FRI].status === "off" && !P("Tom Taps").perDay[FRI].unpaid &&
+  P("Sam Sheet").perDay[FRI] && P("Sam Sheet").perDay[FRI].status === "off" && P("Sam Sheet").perDay[FRI].unpaid === true &&
+  P("Sam Sheet").perDay[FRI].hours === 0 && /Unpaid/.test(P("Sam Sheet").perDay[FRI].leave),
+  { tom: P("Tom Taps").perDay[FRI], sam: P("Sam Sheet").perDay[FRI] });
 r = await call(env, OFF, "POST", "/labour/leave", { date: TUE, username: "Hal Holiday", hours: 8 });
 ok("the office can enter paid leave hours", r.status === 200 && /Set 8h paid leave for Hal Holiday/.test(r.note), r.note);
 r = await call(env, DIR, "GET", "/labour/week?week=" + MON);

@@ -1,7 +1,12 @@
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -2124,6 +2129,44 @@ async function handle2(request, env, ctx, url, sess) {
     const from = iso(q.get("from")) || today;
     const to = iso(q.get("to")) || from;
     const days = await approvedLeaveInRange(env, tenantId, from, to);
+    try {
+      const marks = await bankHolidaysInRange(env, tenantId, from, to);
+      const markDates = Object.keys(marks);
+      if (markDates.length) {
+        const active = await getActiveUsers();
+        const yrs = new Set(markDates.map((d) => d.slice(0, 4)));
+        const allowByYear = {};
+        for (const y of yrs) {
+          const [rowsRes, defRow] = await Promise.all([
+            db.prepare("SELECT username, allowance FROM holiday_allowance WHERE tenant_id=? AND year=?").bind(db.tenantId, Number(y)).all(),
+            db.prepare("SELECT value FROM app_config WHERE tenant_id=? AND key=?").bind(db.tenantId, `holiday:config:${y}`).first()
+          ]);
+          const m = {};
+          for (const r of rowsRes.results || []) if (Number.isFinite(Number(r.allowance))) m[r.username] = Number(r.allowance);
+          let def = 28;
+          try {
+            if (defRow && defRow.value) def = Number((JSON.parse(defRow.value) || {}).defaultAllowance ?? 28);
+          } catch {
+          }
+          allowByYear[y] = { m, def };
+        }
+        const allowanceFor = (u, date) => {
+          const a = allowByYear[date.slice(0, 4)] || { m: {}, def: 28 };
+          const v = a.m[u];
+          return Number.isFinite(v) ? v : a.def;
+        };
+        for (const u of active) {
+          const ud = days[u] || (days[u] = {});
+          for (const date of markDates) {
+            if (ud[date]) continue;
+            const mk = marks[date];
+            const paid = allowanceFor(u, date) > 0;
+            ud[date] = paid ? { type: "Bank", half: "", bank: true, label: mk.kind === "shutdown" ? "Company shutdown" : "Bank holiday" } : { type: "Unpaid", half: "", bank: true, label: (mk.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " \u2013 Unpaid" };
+          }
+        }
+      }
+    } catch {
+    }
     return json4({ ok: true, from, to, days });
   }
   if (["/holiday/approve", "/holiday/reject"].includes(path) && method === "POST") {
@@ -15604,13 +15647,21 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   for (const [k, username] of candidates) {
     const e = P.effOf(username), mine = leaveBy.get(k) || {}, stored = storedLeave.get(k) || {}, ts = tsLeave.get(k) || {};
     for (const date of dates) {
-      const lv = mine[date], bh = !e.selfEmployed && bank[date] ? bank[date] : null;
-      if (!lv && !bh) continue;
+      const lv = mine[date], rawBank = bank[date] || null, bh = !e.selfEmployed && rawBank ? rawBank : null;
+      if (!lv && !rawBank) continue;
       {
         const pp = people.get(k);
         if (pp && pp.perDay[date] && pp.perDay[date].absence) continue;
       }
       const has = stored[date] != null ? stored[date] : ts[date] != null ? ts[date] : null;
+      if (!bh && !lv && rawBank && e.selfEmployed) {
+        if (workedOn.has(k + "|" + date) || has != null || isWeekend2(date)) continue;
+        const p3 = rowFor(username);
+        p3.leaveDays += 1;
+        p3.perDay[date] = { status: "off", leave: (rawBank.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " \u2013 Unpaid", half: "", hours: 0, bank: true, unpaid: true };
+        continue;
+      }
+      if (!lv && !bh) continue;
       const halfWorked = workedOn.has(k + "|" + date) && !!(lv && lv.half) && !bh && !/unpaid/i.test(lv.type || "");
       if (workedOn.has(k + "|" + date) && has == null && !(halfWorked && stdLeave(cfg, e, date, true) != null)) {
         if (lv && lv.half && !bh && !e.selfEmployed && !/unpaid/i.test(lv.type || "")) {
@@ -15774,10 +15825,10 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
   for (const date of days) {
     let d = stored.get(date);
     const fd = frow && frow.perDay ? frow.perDay[date] : null;
-    const lv = leave[date] || null, bh = !e.selfEmployed && bank[date] ? bank[date] : null;
+    const lv = leave[date] || null, rawBank = bank[date] || null, bh = !e.selfEmployed && rawBank ? rawBank : null;
     if (d && preOf(d) && (date > today || lv)) d = null;
     const o = { date, state: date > today ? "future" : "notyet", query: qs.get(date) || null };
-    if (bh) o.bank = bh.label || "Bank holiday";
+    if (rawBank) o.bank = rawBank.label || (rawBank.kind === "shutdown" ? "Company shutdown" : "Bank holiday");
     if (d && PAID(d.status)) {
       const rule = ruleOfDay(d, cfg, P, username);
       const c = computeDay(d, rule, e, cfg);
@@ -15827,11 +15878,17 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
         }
       }
     }
-    if (o.state !== "entered" && !o.absence && (lv || bh)) {
-      const hours = fd && fd.status === "off" ? fd.hours : d && d.leaveHours != null ? Number(d.leaveHours) : !bh && /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, !bh && lv && lv.half);
-      o.state = "leave";
-      o.leave = { type: bh ? bh.label || "Bank holiday" : lv.type || "Holiday", half: !bh && lv && lv.half || "", hours: hours == null ? null : hours };
-      if (hours != null) tot.leaveHours += Number(hours) || 0;
+    const unpaidBank = rawBank && e.selfEmployed && !lv;
+    if (o.state !== "entered" && !o.absence && (lv || bh || unpaidBank)) {
+      if (unpaidBank) {
+        o.state = "leave";
+        o.leave = { type: (rawBank.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " \u2013 Unpaid", half: "", hours: 0, unpaid: true };
+      } else {
+        const hours = fd && fd.status === "off" ? fd.hours : d && d.leaveHours != null ? Number(d.leaveHours) : !bh && /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, !bh && lv && lv.half);
+        o.state = "leave";
+        o.leave = { type: bh ? bh.label || "Bank holiday" : lv.type || "Holiday", half: !bh && lv && lv.half || "", hours: hours == null ? null : hours };
+        if (hours != null) tot.leaveHours += Number(hours) || 0;
+      }
     } else if (o.state === "entered" && lv && lv.half) {
       const h2 = d && d.leaveHours != null ? Number(d.leaveHours) : /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, true);
       o.leave = { type: lv.type || "Holiday", half: lv.half, hours: h2 };
@@ -18282,7 +18339,7 @@ async function handle11(request, env, ctx, url, sess) {
     const cfg = await getCfg3(env, tid);
     const P = await loadPeople(env, tid, cfg);
     const t = await rangeTally(env, tid, first2, last, cfg, P);
-    return reply({ ok: true, month: monthStr, days: t.days, canMoney: canMoney2, startDate: cfg.startDate || "" });
+    return reply({ ok: true, month: monthStr, days: t.days, bank: t.bank || {}, canMoney: canMoney2, startDate: cfg.startDate || "" });
   }
   if (sub === "/week" && method === "GET") {
     const weekStart = mondayOf5(DATE_RE2.test(q.get("week") || "") ? q.get("week") : londonDay3());
@@ -60513,9 +60570,9 @@ function simEmpat(sites, m, opts) {
     } else break;
   }
   const lastWork = now2;
-  if (lastWork > DAY_END) warnings.push("day runs to " + function(t) {
+  if (lastWork > DAY_END) warnings.push("day runs to " + (function(t) {
     return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0");
-  }(lastWork) + " \u2014 past the ~16:30 target; consider dropping a site to another day");
+  })(lastWork) + " \u2014 past the ~16:30 target; consider dropping a site to another day");
   const back = tv(loc, 0);
   if (back > 0) {
     steps.push({ t: now2, kind: "travel", mins: back });
@@ -68411,7 +68468,7 @@ var worker = {
     }
   }
 };
-var src_default = worker;
+var index_default = worker;
 async function remindDailyApprovals(env) {
   const now2 = /* @__PURE__ */ new Date();
   const lonHour = Number(now2.toLocaleString("en-GB", { timeZone: "Europe/London", hour: "2-digit", hour12: false }).replace(/\D/g, "")) || 0;
@@ -68689,7 +68746,7 @@ function isSignedJobExport(pathname) {
 }
 export {
   clientMayCall,
-  src_default as default,
+  index_default as default,
   isPublic,
   isSignedJobExport
 };
