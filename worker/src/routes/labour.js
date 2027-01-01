@@ -1913,10 +1913,19 @@ async function buildSheet(env, tid, from, to, cfg, P) {
   for (const [k, username] of candidates) {
     const e = P.effOf(username), mine = leaveBy.get(k) || {}, stored = storedLeave.get(k) || {}, ts = tsLeave.get(k) || {};
     for (const date of dates) {
-      const lv = mine[date], bh = (!e.selfEmployed && bank[date]) ? bank[date] : null;
-      if (!lv && !bh) continue;
+      const lv = mine[date], rawBank = bank[date] || null, bh = (!e.selfEmployed && rawBank) ? rawBank : null;
+      if (!lv && !rawBank) continue;
       { const pp = people.get(k); if (pp && pp.perDay[date] && pp.perDay[date].absence) continue; }   // the office gave that day its own reason
       const has = stored[date] != null ? stored[date] : (ts[date] != null ? ts[date] : null);
+      // Self-employed on a bank holiday (no paid-leave path): show it, UNPAID, 0h —
+      // so the sheet reads "Bank Holiday – Unpaid" instead of a blank day. No pay.
+      if (!bh && !lv && rawBank && e.selfEmployed) {
+        if (workedOn.has(k + "|" + date) || has != null || isWeekend(date)) continue;   // worked it → paid as worked; not a working day
+        const p = rowFor(username); p.leaveDays += 1;
+        p.perDay[date] = { status: "off", leave: (rawBank.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " – Unpaid", half: "", hours: 0, bank: true, unpaid: true };
+        continue;
+      }
+      if (!lv && !bh) continue;   // self-employed with only a bank day is handled above
       const halfWorked = workedOn.has(k + "|" + date) && !!(lv && lv.half) && !bh && !/unpaid/i.test(lv.type || "");
       if (workedOn.has(k + "|" + date) && has == null && !(halfWorked && stdLeave(cfg, e, date, true) != null)) {
         // They worked it — paid as a worked day. But HALF a day booked off and half
@@ -2057,10 +2066,10 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
   const out = [], tot = { worked: 0, paidMins: 0, otMins: 0, leaveHours: 0, miles: 0, priceN: 0 };
   for (const date of days) {
     let d = stored.get(date); const fd = frow && frow.perDay ? frow.perDay[date] : null;
-    const lv = leave[date] || null, bh = (!e.selfEmployed && bank[date]) ? bank[date] : null;
+    const lv = leave[date] || null, rawBank = bank[date] || null, bh = (!e.selfEmployed && rawBank) ? rawBank : null;
     if (d && preOf(d) && (date > today || lv)) d = null;   // entered ahead (college day / week snooze): not shown before its day, and a holiday booked since wins
     const o = { date, state: date > today ? "future" : "notyet", query: qs.get(date) || null };
-    if (bh) o.bank = bh.label || "Bank holiday";
+    if (rawBank) o.bank = rawBank.label || (rawBank.kind === "shutdown" ? "Company shutdown" : "Bank holiday");
     if (d && PAID(d.status)) {
       const rule = ruleOfDay(d, cfg, P, username);
       const c = computeDay(d, rule, e, cfg);
@@ -2086,10 +2095,15 @@ async function myWeek(env, tid, who, monday, cfg, P, origin) {
         }
       }
     }
-    if (o.state !== "entered" && !o.absence && (lv || bh)) {
-      const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : (!bh && /unpaid/i.test(lv.type || "")) ? null : stdLeave(cfg, e, date, !bh && lv && lv.half));
-      o.state = "leave"; o.leave = { type: bh ? (bh.label || "Bank holiday") : (lv.type || "Holiday"), half: (!bh && lv && lv.half) || "", hours: hours == null ? null : hours };
-      if (hours != null) tot.leaveHours += Number(hours) || 0;
+    const unpaidBank = rawBank && e.selfEmployed && !lv;   // self-employed bank holiday, no booking → show unpaid, 0h
+    if (o.state !== "entered" && !o.absence && (lv || bh || unpaidBank)) {
+      if (unpaidBank) {
+        o.state = "leave"; o.leave = { type: (rawBank.kind === "shutdown" ? "Company Shutdown" : "Bank Holiday") + " – Unpaid", half: "", hours: 0, unpaid: true };
+      } else {
+        const hours = fd && fd.status === "off" ? fd.hours : ((d && d.leaveHours != null) ? Number(d.leaveHours) : (!bh && /unpaid/i.test(lv.type || "")) ? null : stdLeave(cfg, e, date, !bh && lv && lv.half));
+        o.state = "leave"; o.leave = { type: bh ? (bh.label || "Bank holiday") : (lv.type || "Holiday"), half: (!bh && lv && lv.half) || "", hours: hours == null ? null : hours };
+        if (hours != null) tot.leaveHours += Number(hours) || 0;
+      }
     } else if (o.state === "entered" && lv && lv.half) { const h2 = (d && d.leaveHours != null) ? Number(d.leaveHours) : /unpaid/i.test(lv.type || "") ? null : stdLeave(cfg, e, date, true); o.leave = { type: lv.type || "Holiday", half: lv.half, hours: h2 }; if (h2 != null) tot.leaveHours += h2; }
     out.push(o);
   }
@@ -4001,7 +4015,7 @@ export async function handle(request, env, ctx, url, sess) {
     const cfg = await getCfg(env, tid);
     const P = await loadPeople(env, tid, cfg);
     const t = await rangeTally(env, tid, first, last, cfg, P);
-    return reply({ ok: true, month: monthStr, days: t.days, canMoney, startDate: cfg.startDate || "" });
+    return reply({ ok: true, month: monthStr, days: t.days, bank: t.bank || {}, canMoney, startDate: cfg.startDate || "" });
   }
 
   // ── weekly sheet ──

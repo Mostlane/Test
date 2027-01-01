@@ -193,10 +193,11 @@
   .cell.done{background:var(--okbg);border-color:var(--okln)}
   .cell.todo{background:var(--warnbg);border-color:var(--warnln)}
   .cell.held{background:var(--badbg);border-color:var(--badln)}
+  .cell.bankhol{background:repeating-linear-gradient(45deg,#f0fdf4,#f0fdf4 7px,#dcfce7 7px,#dcfce7 14px)}
   .cell .cnum{font-weight:800;font-size:13px;color:var(--fg)}
   .cell .cst{display:flex;flex-direction:column;gap:2px;margin-top:auto}
   .cell .cst .ln{font-size:10.5px;font-weight:700;line-height:1.25}
-  .cell .cst .ln.ok{color:#166534} .cell .cst .ln.todo{color:#92400e} .cell .cst .ln.held{color:#b91c1c} .cell .cst .ln.off{color:var(--soft)}
+  .cell .cst .ln.ok{color:#166534} .cell .cst .ln.todo{color:#92400e} .cell .cst .ln.held{color:#b91c1c} .cell .cst .ln.off{color:var(--soft)} .cell .cst .ln.bank{color:#166534}
   .calkey{font-size:11.5px;color:var(--muted);line-height:1.55;margin:8px 4px 0}
   .calkey b{color:var(--brand);font-weight:700;white-space:nowrap}
   .dp-back{position:fixed;inset:0;background:rgba(10,20,40,.42);z-index:3000;display:flex;align-items:center;justify-content:center;padding:24px 14px}
@@ -525,7 +526,7 @@
   var CFG=null, DAYS=[], SUGG=[], ALLU=[], CANMONEY=isFull, LOCKED=false, WEEKST="open", BANK="", TODAY=new Date();
   var selDate=prevWorking(TODAY);
   var AUTOSTEP=6;      // the page picked the day itself → step back past bank holidays too (a day someone chose is left alone)
-  var CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1), CALDATA={};
+  var CALMONTH=new Date(TODAY.getFullYear(),TODAY.getMonth(),1), CALDATA={}, BANKDATA={};
   var WK=null, WKMON=mondayOfDate(TODAY);
   function mondayOfDate(d){ var x=new Date(d); var dow=(x.getDay()+6)%7; x.setDate(x.getDate()-dow); x.setHours(12,0,0,0); return x; }
   function applyRole(){ $$("#tabs button").forEach(function(b){ if(b.dataset.tab==="cost"||b.dataset.tab==="report") b.hidden=!CANMONEY; }); }
@@ -776,7 +777,7 @@
     $("#calGrid").innerHTML='<div class="building" style="grid-column:1/-1">Loading…</div>';
     return api("/labour/month?month="+monthKey(CALMONTH)).then(function(r){
       if(!(r.ok&&r.j)){ $("#calGrid").innerHTML='<div class="building" style="grid-column:1/-1">'+esc(errText(r,"Couldn't load — try again."))+'</div>'; return; }
-      CALDATA=r.j.days||{}; drawCalendar();
+      CALDATA=r.j.days||{}; BANKDATA=r.j.bank||{}; drawCalendar();
     });
   }
   // Every SiteLog sign-in with no sign-out that still needs its finish typed in.
@@ -813,10 +814,11 @@
     var todayIso=iso(TODAY);
     for(var i=0;i<lead;i++){ var bl=document.createElement("div"); bl.className="cell blank"; grid.appendChild(bl); }
     for(var dn=1;dn<=dim;dn++){
-      var dateObj=new Date(y,m,dn), ds=iso(dateObj), jsDow=dateObj.getDay(), info=CALDATA[ds];
+      var dateObj=new Date(y,m,dn), ds=iso(dateObj), jsDow=dateObj.getDay(), info=CALDATA[ds], bh=BANKDATA[ds];
       var future=ds>todayIso;
-      var cls="cell"; if(jsDow===0||jsDow===6)cls+=" weekend"; if(future)cls+=" future"; if(ds===todayIso)cls+=" today";
+      var cls="cell"; if(jsDow===0||jsDow===6)cls+=" weekend"; if(future)cls+=" future"; if(ds===todayIso)cls+=" today"; if(bh)cls+=" bankhol";
       var lines="";
+      if(bh) lines+='<div class="ln bank">🌴 '+esc(bh.label||"Bank holiday")+'</div>';
       if(info&&(info.expected>0||info.off>0||info.none>0)){
         if(!future){ if(info.held>0)cls+=" held"; else if(info.outstanding>0)cls+=" todo"; else if(info.confirmed>0||info.none>0)cls+=" done"; }
         if(info.confirmed>0) lines+='<div class="ln ok">✓ '+info.confirmed+'</div>';
@@ -832,9 +834,10 @@
     }
   }
   function dayPopup(ds){
-    var info=CALDATA[ds]||{}, future=ds>iso(TODAY), dd=new Date(ds+"T00:00:00"), title;
+    var info=CALDATA[ds]||{}, bh=BANKDATA[ds], future=ds>iso(TODAY), dd=new Date(ds+"T00:00:00"), title;
     try{ title=dd.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); }catch(e){ title=ds; }
     var rows="";
+    if(bh) rows+='<div class="dp-row"><span>🌴</span><span><b>'+esc(bh.label||"Bank holiday")+'</b> — paid for anyone with holiday allowance; self-employed show "Bank Holiday – Unpaid"</span></div>';
     if(info.confirmed>0) rows+='<div class="dp-row"><span>✓</span><span><b>'+info.confirmed+'</b> confirmed</span></div>';
     if(info.outstanding>0) rows+='<div class="dp-row"><span>'+(future?"📅":"•")+'</span><span><b>'+info.outstanding+'</b> '+(future?"booked in":"still to confirm")+'</span></div>';
     if(info.held>0) rows+='<div class="dp-row"><span>⛔</span><span><b>'+info.held+'</b> held — waiting on a sign-out</span></div>';

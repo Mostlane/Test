@@ -970,6 +970,17 @@ async function loadJobs(){
 let holidayMap = {}, holFrom = "", holTo = "";
 function ymd(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 function holFor(username, dateObj){ const m=holidayMap[String(username||"").toLowerCase()]; return m ? m[ymd(dateObj)] : null; }
+// How a holiday / bank-holiday marker reads. A real booking keeps its wording; a
+// bank-holiday or shutdown marker (h.bank, from the holiday config) shows the
+// server's label — 🌴 when paid, 🚫 when unpaid ("Bank Holiday – Unpaid").
+function holLabel(h){
+  if(h && h.bank){
+    const unpaid = h.type === "Unpaid";
+    return { emoji: unpaid ? "🚫" : "🌴", text: h.label || (unpaid ? "Bank Holiday – Unpaid" : "Bank holiday") };
+  }
+  const text = (h && h.half) ? h.half + " leave" : (h && h.type==="Unpaid") ? "Unpaid leave" : (h && h.type==="Other") ? "Leave" : "On holiday";
+  return { emoji: "🌴", text };
+}
 async function loadHolidays(){
   const from = new Date(selectedDate); from.setDate(from.getDate()-60);
   const to = new Date(selectedDate); to.setDate(to.getDate()+90);
@@ -1184,7 +1195,7 @@ function renderDayView(container){
     name.title = "See how " + engineer.name + " is getting on today";
     name.addEventListener("click", () => openEngDay(engineer.username, engineer.name, dayDate));
     const holD = holFor(engineer.username, dayDate);
-    if(holD){ row.classList.add("on-holiday"); const bd=document.createElement("span"); bd.className="hol-badge-inline"; bd.textContent="🌴 "+(holD.half?holD.half+" leave":"Holiday"); name.appendChild(bd); }
+    if(holD){ row.classList.add("on-holiday"); const bd=document.createElement("span"); bd.className="hol-badge-inline"; const hl=holLabel(holD); bd.textContent=hl.emoji+" "+hl.text; name.appendChild(bd); }
     row.appendChild(name);
 
     const track = document.createElement("div");
@@ -1303,7 +1314,7 @@ function renderDayView(container){
       if(job.priority) ctxBits.push(job.priority);
       if(job.assignedEngineers.length > 1) ctxBits.push(job.assignedEngineers.length + " engineers");
       const extra = [];
-      if(holD) extra.push("⚠ " + engineer.name + " is on " + (holD.half ? holD.half + " leave" : "holiday") + " this day");
+      if(holD) extra.push("⚠ " + engineer.name + " — " + holLabel(holD).text + " this day");
       if(hid) extra.push("🙈 Hidden from the engineer" + (job.releaseView && job.releaseView.label ? " — " + job.releaseView.label : ""));
       if(retClk) extra.push("🔦 Return for the 3-hour light check ~" + retClk);
       el.title = [ctxBits.join("  ·  "), ...jobInfoLines(job), ...(extra.length ? ["", ...extra] : [])].join("\n");
@@ -1319,8 +1330,8 @@ function renderDayView(container){
     if(holD){
       const ban = document.createElement("div");
       ban.className = "day-holiday-banner";
-      const lbl = holD.half ? holD.half + " leave" : (holD.type==="Unpaid" ? "Unpaid leave" : holD.type==="Other" ? "Leave" : "On holiday");
-      ban.textContent = "🌴 " + engineer.name + " — " + lbl + (placements.length ? "  ·  ⚠ " + placements.length + " job" + (placements.length===1?"":"s") + " still booked" : "");
+      const hl = holLabel(holD);
+      ban.textContent = hl.emoji + " " + engineer.name + " — " + hl.text + (placements.length ? "  ·  ⚠ " + placements.length + " job" + (placements.length===1?"":"s") + " still booked" : "");
       track.appendChild(ban);
     }
 
@@ -1388,7 +1399,7 @@ function renderWeekView(container){
         dayCell.classList.add("on-holiday");
         const b = document.createElement("div");
         b.className = "hol-badge";
-        b.textContent = "🌴 " + (hol.half ? hol.half + " leave" : (hol.type==="Unpaid"?"Unpaid":hol.type==="Other"?"Leave":"Holiday"));
+        const hl = holLabel(hol); b.textContent = hl.emoji + " " + hl.text;
         dayCell.appendChild(b);
       }
 
@@ -1405,7 +1416,7 @@ function renderWeekView(container){
           const hid = hiddenFromEng(job);
           chip.textContent = (hid ? "🙈 " : "") + (hol ? "⚠ " : "") + (done ? "✓ " : "") + (job.ref ? job.ref + " " : "") + job.title + (job.visitCount > 1 ? " 🔁" + job.visitCount : "");
           const wkExtra = [];
-          if(hol) wkExtra.push("⚠ " + engineer.name + " is on " + (hol.half ? hol.half + " leave" : "holiday") + " this day");
+          if(hol) wkExtra.push("⚠ " + engineer.name + " — " + holLabel(hol).text + " this day");
           if(hid) wkExtra.push("🙈 Hidden from the engineer" + (job.releaseView && job.releaseView.label ? " — " + job.releaseView.label : ""));
           chip.title = [(done ? "✓ Complete" : ghost ? "Closed (history)" : job.status) + (job.priority ? "  ·  " + job.priority : ""),
                         ...jobInfoLines(job), ...(wkExtra.length ? ["", ...wkExtra] : [])].join("\n");
