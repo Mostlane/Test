@@ -197,6 +197,19 @@
   .cell .cst{display:flex;flex-direction:column;gap:2px;margin-top:auto}
   .cell .cst .ln{font-size:10.5px;font-weight:700;line-height:1.25}
   .cell .cst .ln.ok{color:#166534} .cell .cst .ln.todo{color:#92400e} .cell .cst .ln.held{color:#b91c1c} .cell .cst .ln.off{color:var(--soft)}
+  .calkey{font-size:11.5px;color:var(--muted);line-height:1.55;margin:8px 4px 0}
+  .calkey b{color:var(--brand);font-weight:700;white-space:nowrap}
+  .dp-back{position:fixed;inset:0;background:rgba(10,20,40,.42);z-index:3000;display:flex;align-items:center;justify-content:center;padding:24px 14px}
+  .dp-card{background:#fff;border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.28);max-width:360px;width:100%;overflow:hidden}
+  .dp-head{background:var(--brand);color:#fff;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .dp-head b{font-size:15px}
+  .dp-x{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;width:30px;height:30px;font-size:15px;cursor:pointer;flex:none}
+  .dp-body{padding:12px 16px}
+  .dp-row{display:flex;align-items:center;gap:8px;font-size:14px;padding:5px 0;color:var(--fg)}
+  .dp-none{color:var(--muted);font-size:13.5px;padding:4px 0}
+  .dp-btns{display:flex;gap:8px;padding:0 16px 16px}
+  .dp-btns button{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:#fff;font:inherit;font-weight:700;cursor:pointer;color:var(--fg)}
+  .dp-btns .go{background:var(--brand);color:#fff;border-color:var(--brand)}
   @media(max-width:560px){.cell{min-height:58px;padding:5px;gap:3px} .cell .cnum{font-size:12px} .cell .cst .ln{font-size:9.5px} .caldow span{font-size:9px}}
 
   /* weekly payroll */
@@ -414,11 +427,12 @@
     <div id="nosignBox" hidden></div>
     <div class="calhdr">
       <button class="dstep" id="calPrev" aria-label="Previous month">‹</button>
-      <div class="calmid"><div class="calbig" id="calBig">—</div><div class="calsub">Tap a day to open it</div></div>
+      <div class="calmid"><div class="calbig" id="calBig">—</div><div class="calsub">Tap a day for a summary</div></div>
       <button class="dstep" id="calNext" aria-label="Next month">›</button>
       <button class="qbtn" id="calThis">This month</button>
     </div>
     <div class="callegend"><span class="lg"><span class="dot done"></span>All confirmed</span><span class="lg"><span class="dot todo"></span>Still to do</span><span class="lg"><span class="dot held"></span>Held</span><span class="lg"><span class="dot none"></span>Nothing logged</span></div>
+    <div class="calkey">Each day shows who's on. <b>📅 booked</b> = booked in ahead · <b>• to do</b> = worked or booked, still to confirm · <b>✓</b> = confirmed · <b>⛔ held</b> = waiting on a sign-out · <b>🌴</b> = off.</div>
     <div class="caldow" id="calDow"></div>
     <div class="calgrid" id="calGrid"></div>
   </section>
@@ -813,9 +827,27 @@
       var cell=document.createElement("div");
       cell.className=cls;
       cell.innerHTML='<div class="cnum">'+dn+'</div><div class="cst">'+lines+'</div>';
-      (function(dd){ cell.onclick=function(){ openDay(dd); }; })(ds);
+      (function(dd){ cell.onclick=function(){ dayPopup(dd); }; })(ds);
       grid.appendChild(cell);
     }
+  }
+  function dayPopup(ds){
+    var info=CALDATA[ds]||{}, future=ds>iso(TODAY), dd=new Date(ds+"T00:00:00"), title;
+    try{ title=dd.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long",year:"numeric"}); }catch(e){ title=ds; }
+    var rows="";
+    if(info.confirmed>0) rows+='<div class="dp-row"><span>✓</span><span><b>'+info.confirmed+'</b> confirmed</span></div>';
+    if(info.outstanding>0) rows+='<div class="dp-row"><span>'+(future?"📅":"•")+'</span><span><b>'+info.outstanding+'</b> '+(future?"booked in":"still to confirm")+'</span></div>';
+    if(info.held>0) rows+='<div class="dp-row"><span>⛔</span><span><b>'+info.held+'</b> held — waiting on a sign-out</span></div>';
+    if(info.off>0) rows+='<div class="dp-row"><span>🌴</span><span><b>'+info.off+'</b> off</span></div>';
+    if(!rows) rows='<div class="dp-none">Nothing logged for this day yet.</div>';
+    var back=document.createElement("div"); back.className="dp-back";
+    back.innerHTML='<div class="dp-card" role="dialog" aria-modal="true"><div class="dp-head"><b>'+esc(title)+'</b><button type="button" class="dp-x" aria-label="Close">✕</button></div><div class="dp-body">'+rows+'</div><div class="dp-btns"><button type="button" class="cl">Close</button><button type="button" class="go">Open this day →</button></div></div>';
+    function close(){ back.remove(); }
+    back.addEventListener("click",function(e){ if(e.target===back) close(); });
+    back.querySelector(".dp-x").onclick=close;
+    back.querySelector(".cl").onclick=close;
+    back.querySelector(".go").onclick=function(){ close(); openDay(ds); };
+    document.body.appendChild(back);
   }
 
   // ── weekly payroll ──
